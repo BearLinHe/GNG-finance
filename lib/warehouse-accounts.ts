@@ -51,6 +51,12 @@ export function currentAccountingPeriod(date = new Date()) {
   return accountingPeriod(date.getFullYear(), date.getMonth() + 1 + (date.getDate() > 25 ? 1 : 0));
 }
 
+export function recentAccountingPeriods(date = new Date()): WarehousePeriod[] {
+  const closingMonth = currentAccountingPeriod(date).end;
+  const year = Number(closingMonth.slice(0, 4)), month = Number(closingMonth.slice(5, 7));
+  return Array.from({ length: 12 }, (_, i) => accountingPeriod(year, month - i));
+}
+
 export function validatePeriod({ start, end }: WarehousePeriod) {
   for (const date of [start, end]) {
     if (typeof date !== "string" || !/^\d{4}-\d\d-\d\d$/.test(date) ||

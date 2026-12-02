@@ -28,6 +28,7 @@ import {
   XCircle
 } from "lucide-react";
 import { money } from "@/lib/money";
+import { recentAccountingPeriods } from "@/lib/warehouse-accounts";
 import OperatingStandards, { type StandardCategory } from "./operating-standards";
 import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
@@ -651,9 +652,12 @@ export default function Home() {
   const [search, setSearch] = useState("");
   const [containerSearch, setContainerSearch] = useState("");
   const [containerCustomerFilter, setContainerCustomerFilter] = useState("");
-  const [containerDateField, setContainerDateField] = useState<InitialDateField>("orderDate");
+  const [containerDateField, setContainerDateField] = useState<InitialDateField>("pickupDate");
   const [containerDateFrom, setContainerDateFrom] = useState("");
   const [containerDateTo, setContainerDateTo] = useState("");
+  const pickupPeriods = activeModule === "external" && tab === "container" ? recentAccountingPeriods() : [];
+  const pickupPeriod = containerDateField === "pickupDate"
+    ? pickupPeriods.find(p => p.start === containerDateFrom && p.end === containerDateTo) : undefined;
   const [initialKind, setInitialKind] = useState<InitialBillKind>("unload");
   const [containerKind, setContainerKind] = useState<InitialBillKind>("unload");
   const [standardCategory, setStandardCategory] = useState<StandardCategory>("warehouse");
@@ -1664,8 +1668,9 @@ export default function Home() {
               />
             </div>
             <div className="field">
-              <label>日期类型</label>
+              <label htmlFor="profit-date-field">日期类型</label>
               <select
+                id="profit-date-field"
                 value={containerDateField}
                 onChange={(event) => {
                   setContainerDateField(event.target.value as InitialDateField);
@@ -1678,8 +1683,28 @@ export default function Home() {
               </select>
             </div>
             <div className="field">
-              <label>开始日期</label>
+              <label htmlFor="profit-pickup-period">提柜核算周期</label>
+              <select id="profit-pickup-period"
+                value={pickupPeriod?.end ?? (containerDateFrom || containerDateTo ? "custom" : "")}
+                onChange={event => {
+                  const period = pickupPeriods.find(p => p.end === event.target.value);
+                  containerLoadSeq.current++;
+                  setContainerDateField("pickupDate");
+                  setContainerDateFrom(period?.start ?? "");
+                  setContainerDateTo(period?.end ?? "");
+                  setContainerPage(1);
+                }}>
+                <option value="">全部日期</option>
+                {!pickupPeriod && (containerDateFrom || containerDateTo) && <option value="custom" disabled>自定义日期</option>}
+                {pickupPeriods.map((p, i) => <option key={p.end} value={p.end}>
+                  {i === 0 ? "本期 · " : i === 1 ? "上期 · " : ""}{p.start.replaceAll("-", "/")} 至 {p.start.slice(0, 4) === p.end.slice(0, 4) ? p.end.slice(5).replace("-", "/") : p.end.replaceAll("-", "/")}
+                </option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="profit-date-from">开始日期</label>
               <input
+                id="profit-date-from"
                 type="date"
                 value={containerDateFrom}
                 onChange={(event) => {
@@ -1689,8 +1714,9 @@ export default function Home() {
               />
             </div>
             <div className="field">
-              <label>结束日期</label>
+              <label htmlFor="profit-date-to">结束日期</label>
               <input
+                id="profit-date-to"
                 type="date"
                 value={containerDateTo}
                 onChange={(event) => {
@@ -1706,12 +1732,12 @@ export default function Home() {
                 onClick={() => {
                   setContainerSearch("");
                   setContainerCustomerFilter("");
-                  setContainerDateField("orderDate");
+                  setContainerDateField("pickupDate");
                   setContainerDateFrom("");
                   setContainerDateTo("");
                   setContainerPage(1);
                 }}
-                disabled={loading || (!containerSearch && !containerCustomerFilter && !containerDateFrom && !containerDateTo)}
+                disabled={!containerSearch && !containerCustomerFilter && !containerDateFrom && !containerDateTo && containerDateField === "pickupDate"}
               >
                 <XCircle size={16} />
                 清空
@@ -2073,13 +2099,16 @@ export default function Home() {
                       <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条</strong>
                     </div>
                     <div className="matched-expense-list">
+                      {selectedContainerProfit.expenseLines.length > 0 && (
+                        <div className="matched-expense-columns" aria-hidden="true">
+                          <span>费用项目</span><span>计入依据</span><span>计入金额</span>
+                        </div>
+                      )}
                       {selectedContainerProfit.expenseLines.map((line) => (
                         <div className={`matched-expense-row ${line.matched ? "" : "unmatched"}`} key={line.key}>
-                          <div>
-                            <strong>{line.standardName}</strong>
-                            <span>{line.condition}{line.warehousePoint ? ` · ${line.warehousePoint}` : ""}</span>
-                          </div>
-                          <div><small>{money(line.unitAmount)} × {line.quantity}</small><strong>{money(line.amount)}</strong></div>
+                          <strong className="matched-expense-name">{line.standardName}</strong>
+                          <span className="matched-expense-basis">{line.condition}{line.warehousePoint ? ` · ${line.warehousePoint}` : ""}</span>
+                          <div className="matched-expense-amount"><small>{money(line.unitAmount)} × {line.quantity}</small><strong>{money(line.amount)}</strong></div>
                         </div>
                       ))}
                       {!selectedContainerProfit.expenseLines.length ? <div className="inspector-empty">未匹配到本柜所属周期的支出</div> : null}

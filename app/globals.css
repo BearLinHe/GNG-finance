@@ -2417,6 +2417,21 @@ button {
   grid-template-columns: minmax(320px, 1fr) 96px;
 }
 
+.toolbar.container-profit-toolbar {
+  grid-template-columns: minmax(120px, 1fr) minmax(110px, 1fr) minmax(100px, .7fr)
+    minmax(220px, 1.3fr) repeat(2, minmax(136px, .8fr)) 96px;
+}
+
+.container-profit-toolbar .field {
+  min-width: 0;
+}
+
+@media (min-width: 1101px) and (max-width: 1439px) {
+  .toolbar.container-profit-toolbar {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(220px, 1.2fr);
+  }
+}
+
 .search-input-wrap {
   position: relative;
 }
@@ -3338,7 +3353,33 @@ tr.selected td {
 }
 
 .profit-inspector {
-  width: min(680px, calc(100vw - 24px));
+  width: min(100%, clamp(920px, 75%, 1480px));
+  container: profit-detail / inline-size;
+}
+
+.profit-inspector .inspector-titlebar {
+  flex-shrink: 0;
+  min-height: 72px;
+}
+
+.profit-inspector .inspector-titlebar h2 { font-size: 20px; }
+.profit-inspector .inspector-section-head h4 { font-size: 18px; }
+.profit-inspector .inspector-titlebar span,
+.profit-inspector .inspector-section-head p,
+.profit-inspector .inspector-dates span { font-size: 13px; }
+.profit-inspector .inspector-dates strong { font-size: 16px; }
+.profit-inspector .drawer-close { width: 44px; height: 44px; flex-shrink: 0; }
+.profit-inspector .inspector-body { flex: 1; overscroll-behavior: contain; }
+.profit-inspector .inspector-footer { position: static; margin-top: 16px; }
+.profit-inspector .source-invoice-heading { flex-wrap: wrap; }
+.profit-inspector .source-invoice-heading strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.profit-inspector .source-invoice-amount strong { font-size: 17px; }
+.profit-inspector :is(.mode-tag, .invoice-type-tag, .invoice-status-badge, .settlement-label) {
+  font-size: 12px;
 }
 
 .profit-detail-hero {
@@ -3352,14 +3393,15 @@ tr.selected td {
 
 .profit-detail-hero h3 {
   margin: 9px 0 4px;
-  font-size: 23px;
+  font-size: 28px;
+  overflow-wrap: anywhere;
   letter-spacing: 0;
 }
 
 .profit-detail-hero p {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -3372,11 +3414,11 @@ tr.selected td {
   display: block;
   margin-bottom: 5px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .profit-detail-result strong {
-  font-size: 25px;
+  font-size: 30px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3399,13 +3441,13 @@ tr.selected td {
 
 .profit-equation span {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 700;
 }
 
 .profit-equation strong {
   margin-top: 5px;
-  font-size: 15px;
+  font-size: 20px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3439,49 +3481,61 @@ tr.selected td {
   border-top: 1px solid var(--line);
 }
 
+.matched-expense-columns { display: none; }
+
 .matched-expense-row {
-  min-height: 66px;
-  padding: 11px 2px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
+  padding: 14px 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  gap: 5px 14px;
+  align-items: start;
   border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
 
-.matched-expense-row > div:first-child {
-  min-width: 0;
+.matched-expense-name {
+  font-size: 15px;
+  line-height: 1.5;
 }
 
-.matched-expense-row > div:first-child strong,
-.matched-expense-row > div:first-child span,
-.matched-expense-row > div:last-child small,
-.matched-expense-row > div:last-child strong {
-  display: block;
+.matched-expense-basis {
+  grid-column: 1 / -1;
+  color: #475569;
+  font-size: 14px;
+  line-height: 1.6;
 }
 
-.matched-expense-row > div:first-child strong {
-  margin-bottom: 5px;
-  font-size: 12px;
-}
-
-.matched-expense-row > div:first-child span,
-.matched-expense-row > div:last-child small {
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.matched-expense-row > div:last-child {
-  flex: 0 0 auto;
+.matched-expense-amount {
+  grid-area: 1 / 2;
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
-.matched-expense-row > div:last-child strong {
+.matched-expense-amount small { display: block; font-size: 12px; color: var(--muted); }
+.matched-expense-amount strong {
+  display: block;
   margin-top: 4px;
   color: #9a3412;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+}
+
+@container profit-detail (min-width: 800px) {
+  .matched-expense-columns, .matched-expense-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) minmax(124px, .48fr);
+    gap: 20px;
+    padding-inline: 12px;
+    align-items: center;
+  }
+  .matched-expense-columns {
+    background: #f3f6f8;
+    color: #475569;
+    padding-block: 9px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .matched-expense-columns > :last-child { text-align: right; }
+  .matched-expense-basis, .matched-expense-amount { grid-area: auto; }
 }
 
 .matched-expense-row.unmatched {
@@ -4168,12 +4222,13 @@ tr.selected td {
   }
 
   .profit-detail-hero {
-    align-items: flex-start;
-    flex-direction: column;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px 16px;
   }
 
   .profit-detail-result {
-    text-align: left;
+    margin-left: auto;
   }
 
   .profit-equation {
@@ -4184,6 +4239,16 @@ tr.selected td {
   .profit-equation i {
     display: none;
   }
+
+  .profit-equation > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 12px;
+  }
+
+  .profit-equation strong { margin-top: 0; }
 
   .detail-hero {
     display: grid;
