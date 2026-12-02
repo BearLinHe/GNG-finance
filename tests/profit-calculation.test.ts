@@ -1,11 +1,50 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculateContainerExpenses, getMonthlyExpenseAllocationScope } from "../lib/profit-calculation";
+import { calculateContainerExpenses, calculatePeriodLedgerExpenses, getMonthlyExpenseAllocationScope } from "../lib/profit-calculation";
 import type { ExpenseStandard } from "../lib/system-db";
 
 type ProfitFacts = Parameters<typeof calculateContainerExpenses>[0];
 
 const periodKey = "pickup:2026-08-26:2026-09-25";
+
+test("new warehouse ledger replaces all legacy estimates and conserves cents across the full unload period", () => {
+  const cost = standard({is_period_ledger:true,account_code:"107.2.4",category:"warehouse",operation_mode:"unload",amount:100});
+  const legacy = standard({amount:135000});
+  const order = facts({unloadDate:"2026-08-26"});
+  const key = "unload:2026-08-26:2026-09-25";
+  assert.deepEqual([1,2,3].map(position => calculatePeriodLedgerExpenses({...order,
+    periodAllocations:{[key]:{containerCount:3,position}}}, [legacy,cost]).totalExpense), [33.34,33.33,33.33]);
+  assert.equal(calculatePeriodLedgerExpenses(order,[legacy]).hasAllocatedCosts,false);
+  assert.equal(calculatePeriodLedgerExpenses({...order,unloadDate:"2026-09-26"},[cost]).hasAllocatedCosts,false);
+  assert.equal(calculatePeriodLedgerExpenses({...order,periodAllocations:{}},[cost]).hasAllocatedCosts,false);
+  assert.equal(calculatePeriodLedgerExpenses({...order,periodAllocations:{[key]:{containerCount:1,position:1}}},[{...cost,amount:0}]).hasAllocatedCosts,true);
+  assert.equal(getMonthlyExpenseAllocationScope(standard({is_period_ledger:true,category:"domestic"})),"unload");
+});
+
+test("October period costs follow unload dates inclusively and exclude direct orders, even with rejection receipts", () => {
+  const start = "2026-09-26", end = "2026-10-25", key = `unload:${start}:${end}`;
+  for (const category of ["warehouse", "transport", "domestic"] as const) {
+    const cost = standard({ is_period_ledger:true, category, operation_mode:"unload", period_start:start, period_end:end });
+    const calculate = (unloadDate: string, overrides: Partial<ProfitFacts> = {}) => calculatePeriodLedgerExpenses(facts({
+      unloadDate, pickupDate:"2026-10-26", periodAllocations:{[key]:{position:1,containerCount:2}}, ...overrides
+    }), [cost]);
+    for (const day of [start,end]) assert.equal(calculate(day).totalExpense,50);
+    for (const day of ["2026-09-25","2026-10-26"]) assert.equal(calculate(day,{pickupDate:start}).hasAllocatedCosts,false);
+    for (const directRejectionUnload of [true,false]) {
+      assert.equal(calculate(start,{operationMode:"direct_delivery",directRejectionUnload}).expenseLines.length,0);
+    }
+  }
+});
+
+test("multiple accounts conserve each balance without concentrating rounding cents on the first unload", () => {
+  const key = "unload:2026-09-26:2026-10-25";
+  const costs = [1,2,3,4].map(id => standard({id,amount:10,is_period_ledger:true,category:"warehouse",
+    operation_mode:"unload",period_start:"2026-09-26",period_end:"2026-10-25"}));
+  const results = [1,2,3].map(position => calculatePeriodLedgerExpenses(facts({unloadDate:"2026-10-01",
+    periodAllocations:{[key]:{containerCount:3,position}}}),costs));
+  assert.deepEqual(results.map(r => r.totalExpense),[13.34,13.33,13.33]);
+  costs.forEach((_,i) => assert.equal(results.reduce((c,r) => c+Math.round(r.expenseLines[i].amount*100),0),1000));
+});
 
 function standard(overrides: Partial<ExpenseStandard> = {}): ExpenseStandard {
   return {

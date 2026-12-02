@@ -181,7 +181,7 @@ type ContainerProfitSummary = {
     source: string;
   }>;
   totalExpense: number;
-  netProfit: number;
+  netProfit: number | null;
   expenseLines: Array<{
     key: string;
     category: "transport" | "warehouse" | "domestic";
@@ -201,14 +201,15 @@ type ContainerProfitRow = InitialBillRow & {
   expenses: ContainerProfitSummary["expenses"];
   expenseLines: ContainerProfitSummary["expenseLines"];
   expenseAmount: number;
-  netProfit: number;
+  netProfit: number | null;
   unmatchedExpenseCount: number;
 };
 
 type ContainerProfitPageSummary = {
   income: number;
   expense: number;
-  profit: number;
+  profit: number | null;
+  pendingCount: number;
   profitableCount: number;
   lossCount: number;
   breakEvenCount: number;
@@ -218,6 +219,7 @@ const emptyContainerProfitPageSummary: ContainerProfitPageSummary = {
   income: 0,
   expense: 0,
   profit: 0,
+  pendingCount: 0,
   profitableCount: 0,
   lossCount: 0,
   breakEvenCount: 0
@@ -236,6 +238,8 @@ type ContainerProfitsResponse = {
 };
 
 const initialBillsCache = new Map<string, InitialBillsResponse>();
+const profitText = (n: number | null) => n === null ? "待核算" : money(n);
+const profitTone = (n: number | null) => n === null ? "" : n >= 0 ? "positive" : "negative";
 const containerProfitsCache = new Map<string, ContainerProfitsResponse>();
 
 function rememberResponse<T>(cache: Map<string, T>, key: string, value: T) {
@@ -383,7 +387,7 @@ const amountTypeLabels: Record<string, string> = {
 };
 
 const expenseCategoryLabels: Record<ExpenseCategory, string> = {
-  transport: "运输支出",
+  transport: "车队支出",
   warehouse: "仓库支出",
   domestic: "国内支出",
   other: "其他支出"
@@ -652,7 +656,7 @@ export default function Home() {
   const [containerDateTo, setContainerDateTo] = useState("");
   const [initialKind, setInitialKind] = useState<InitialBillKind>("unload");
   const [containerKind, setContainerKind] = useState<InitialBillKind>("unload");
-  const [standardCategory, setStandardCategory] = useState<StandardCategory>("transport");
+  const [standardCategory, setStandardCategory] = useState<StandardCategory>("warehouse");
   const [initialContainerFilter, setInitialContainerFilter] = useState("");
   const [initialCustomerFilter, setInitialCustomerFilter] = useState("");
   const [initialProductFilter, setInitialProductFilter] = useState("");
@@ -1085,8 +1089,8 @@ export default function Home() {
       : tab === "container"
       ? `${operationModeLabels[containerKind]}柜收入汇总全部有效账单，支出按适用条件自动匹配标准`
       : tab === "fees"
-      ? `维护${expenseCategoryLabels[standardCategory]}的固定标准与月度费用`
-      : "维护运输、仓库和国内支出的计费标准与适用条件";
+      ? standardCategory === "warehouse" ? "周期实账与单柜支出标准" : `${expenseCategoryLabels[standardCategory]}周期明细`
+      : "仓库、车队与国内支出";
 
   const initialTotalPages = Math.max(1, Math.ceil(initialTotalCount / initialPageSize));
   const initialPageStart = initialTotalCount === 0 ? 0 : (initialPage - 1) * initialPageSize + 1;
@@ -1235,7 +1239,7 @@ export default function Home() {
       header: "匹配支出",
       cell: ({ row }) => (
         <div className="amount-cell expense-amount">
-          <strong>{money(row.original.expenseAmount)}</strong>
+          <strong>{row.original.expenseLines.length ? money(row.original.expenseAmount) : "未登记"}</strong>
           <span>{row.original.expenseLines.filter((line) => line.matched).length} 条支出标准</span>
         </div>
       )
@@ -1243,8 +1247,8 @@ export default function Home() {
     {
       header: "净盈亏",
       cell: ({ row }) => (
-        <div className={`profit-value ${row.original.netProfit >= 0 ? "positive" : "negative"}`}>
-          <strong>{money(row.original.netProfit)}</strong>
+        <div className={`profit-value ${profitTone(row.original.netProfit)}`}>
+          <strong>{profitText(row.original.netProfit)}</strong>
           <span>收入 - 支出</span>
         </div>
       )
@@ -1450,7 +1454,7 @@ export default function Home() {
               <span className="nav-parent-caret">{expandedNav === "standards" ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
             </button>
             {expandedNav === "standards" ? <div className="nav-submenu standards-submenu" id="expense-standard-nav">
-              {(["transport", "warehouse", "domestic"] as StandardCategory[]).map((category) => (
+              {(["warehouse", "transport", "domestic"] as StandardCategory[]).map((category) => (
                 <button
                   key={category}
                   className={`nav-subitem ${tab === "fees" && standardCategory === category ? "active" : ""}`}
@@ -1548,7 +1552,7 @@ export default function Home() {
         </div>
 
         {!navigationReady ? <div className="muted" role="status">读取中...</div> : activeModule === "sav" ? <SavContainerAccounting /> : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
-        {tab === "fees" ? <OperatingStandards category={standardCategory} /> : null}
+        {tab === "fees" ? <OperatingStandards key={standardCategory} category={standardCategory} onSaved={() => containerProfitsCache.clear()} /> : null}
 
         {tab === "fees" ? null : tab === "initial" ? (
           <div className="toolbar initial-toolbar">
@@ -1753,10 +1757,10 @@ export default function Home() {
               <strong>{money(containerProfitPageSummary.expense)}</strong>
               <small>按支出标准自动计算</small>
             </div>
-            <div className={`profit-overview-item result ${containerProfitPageSummary.profit >= 0 ? "positive" : "negative"}`}>
+            <div className={`profit-overview-item result ${profitTone(containerProfitPageSummary.profit)}`}>
               <span>本页净盈亏</span>
-              <strong>{money(containerProfitPageSummary.profit)}</strong>
-              <small>盈利 {containerProfitPageSummary.profitableCount} · 亏损 {containerProfitPageSummary.lossCount} · 持平 {containerProfitPageSummary.breakEvenCount}</small>
+              <strong>{profitText(containerProfitPageSummary.profit)}</strong>
+              <small>盈利 {containerProfitPageSummary.profitableCount} · 亏损 {containerProfitPageSummary.lossCount} · 持平 {containerProfitPageSummary.breakEvenCount} · 待核算 {containerProfitPageSummary.pendingCount}</small>
             </div>
           </div>
         ) : null}
@@ -2020,18 +2024,18 @@ export default function Home() {
                         <h3>{selectedContainerProfit.containerNumber}</h3>
                         <p>{selectedContainerProfit.customerName || "未关联客户"}</p>
                       </div>
-                      <div className={`profit-detail-result ${selectedContainerProfit.netProfit >= 0 ? "positive" : "negative"}`}>
+                      <div className={`profit-detail-result ${profitTone(selectedContainerProfit.netProfit)}`}>
                         <span>净盈亏</span>
-                        <strong>{money(selectedContainerProfit.netProfit)}</strong>
+                        <strong>{profitText(selectedContainerProfit.netProfit)}</strong>
                       </div>
                     </div>
 
                     <div className="profit-equation">
                       <div className="income"><span>账单收入</span><strong>{money(selectedContainerProfit.incomeAmount)}</strong></div>
                       <i>−</i>
-                      <div className="expense"><span>匹配支出</span><strong>{money(selectedContainerProfit.expenseAmount)}</strong></div>
+                      <div className="expense"><span>匹配支出</span><strong>{selectedContainerProfit.expenseLines.length ? money(selectedContainerProfit.expenseAmount) : "未登记"}</strong></div>
                       <i>=</i>
-                      <div className={selectedContainerProfit.netProfit >= 0 ? "positive" : "negative"}><span>净盈亏</span><strong>{money(selectedContainerProfit.netProfit)}</strong></div>
+                      <div className={profitTone(selectedContainerProfit.netProfit)}><span>净盈亏</span><strong>{profitText(selectedContainerProfit.netProfit)}</strong></div>
                     </div>
 
                     <div className="inspector-dates">
@@ -2065,7 +2069,7 @@ export default function Home() {
                     </div>
 
                     <div className="inspector-section-head">
-                      <div><h4>支出明细</h4><p>该柜号满足条件后自动产生的标准支出</p></div>
+                      <div><h4>支出明细</h4><p>本柜分摊的周期实账</p></div>
                       <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条</strong>
                     </div>
                     <div className="matched-expense-list">
@@ -2078,7 +2082,7 @@ export default function Home() {
                           <div><small>{money(line.unitAmount)} × {line.quantity}</small><strong>{money(line.amount)}</strong></div>
                         </div>
                       ))}
-                      {!selectedContainerProfit.expenseLines.length ? <div className="inspector-empty">当前柜号尚未满足任何支出标准</div> : null}
+                      {!selectedContainerProfit.expenseLines.length ? <div className="inspector-empty">未匹配到本柜所属周期的支出</div> : null}
                     </div>
                     <div className="inspector-footer"><span className="readonly-note">源数据库只读；支出由本系统标准自动计算</span></div>
                   </div>

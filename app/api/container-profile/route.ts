@@ -2,18 +2,16 @@ import { NextResponse } from "next/server";
 import {
   getSourceContainerExpenseFacts,
   getSourceContainerProfile,
-  getSourceInitialBillExact,
-  getSourceOperationMonthAllocations,
-  getSourceOperationPeriodAllocations
+  getSourceInitialBillExact
 } from "@/lib/source-db";
 import {
   getBillsBySourceOrderIds,
   listContainerAmountItems,
-  listExpenseStandards,
-  listTransportPricingRules,
-  listWarehousePickupPricingRules
+  listExpenseStandards
 } from "@/lib/system-db";
-import { calculateContainerExpenses, getMonthlyExpenseAllocationScope } from "@/lib/profit-calculation";
+import { calculatePeriodLedgerExpenses } from "@/lib/profit-calculation";
+
+import { loadPeriodAllocations } from "@/lib/container-period-expenses";
 
 export const dynamic = "force-dynamic";
 
@@ -27,12 +25,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ profile: null, items: [] });
     }
 
-    const [items, sourceInitialBill, localBills, transportRules, warehousePickupRules, expenseFactsByOrder, expenseStandards] = await Promise.all([
+    const [items, sourceInitialBill, localBills, expenseFactsByOrder, expenseStandards] = await Promise.all([
       listContainerAmountItems(profile.sourceOrderId),
       getSourceInitialBillExact(profile.sourceOrderId),
       getBillsBySourceOrderIds([profile.sourceOrderId]),
-      listTransportPricingRules(),
-      listWarehousePickupPricingRules(),
       getSourceContainerExpenseFacts([profile.sourceOrderId]),
       listExpenseStandards()
     ]);
@@ -54,62 +50,15 @@ export async function GET(request: Request) {
       rejectionTrips: [],
       deliveryTrips: profile.deliveryTrips
     };
-    const expensePeriods = expenseStandards
-      .filter((standard) => standard.standard_kind === "monthly"
-        && standard.application_rule === "monthly_prorated"
-        && standard.period_start
-        && standard.period_end)
-      .map((standard) => ({
-        operationMode: getMonthlyExpenseAllocationScope(standard),
-        key: `${getMonthlyExpenseAllocationScope(standard)}:${standard.period_start}:${standard.period_end}`,
-        startDate: standard.period_start!,
-        endDate: standard.period_end!
-      }));
-    const [unloadMonthAllocations, directMonthAllocations, pickupMonthAllocations, unloadPeriodAllocations, directPeriodAllocations, pickupPeriodAllocations] = await Promise.all([
-      getSourceOperationMonthAllocations(
-        "unload",
-        profile.plannedUnloadAt ? [profile.plannedUnloadAt.slice(0, 7)] : []
-      ),
-      getSourceOperationMonthAllocations(
-        "direct_delivery",
-        profile.pickupDate ? [profile.pickupDate.slice(0, 7)] : []
-      ),
-      getSourceOperationMonthAllocations(
-        "pickup",
-        profile.pickupDate ? [profile.pickupDate.slice(0, 7)] : []
-      ),
-      getSourceOperationPeriodAllocations("unload", expensePeriods.filter((period) => period.operationMode === "unload")),
-      getSourceOperationPeriodAllocations("direct_delivery", expensePeriods.filter((period) => period.operationMode === "direct_delivery")),
-      getSourceOperationPeriodAllocations("pickup", expensePeriods.filter((period) => period.operationMode === "pickup"))
-    ]);
-    const unloadMonthlyAllocation = unloadMonthAllocations.get(profile.sourceOrderId);
-    const directMonthlyAllocation = directMonthAllocations.get(profile.sourceOrderId);
-    const pickupMonthlyAllocation = pickupMonthAllocations.get(profile.sourceOrderId);
-    const monthlyAllocation = profile.operationMode === "direct_delivery"
-      ? directMonthlyAllocation
-      : unloadMonthlyAllocation;
-    const periodAllocations: Record<string, { containerCount: number; position: number }> = {};
-    for (const allocations of [unloadPeriodAllocations, directPeriodAllocations, pickupPeriodAllocations]) {
-      allocations.forEach((values, key) => {
-        const value = values.get(profile.sourceOrderId);
-        if (value) periodAllocations[key] = value;
-      });
-    }
-    const { expenses, expenseLines, totalExpense } = calculateContainerExpenses({
+    const allocationsFor = await loadPeriodAllocations(expenseStandards);
+    const { expenses, expenseLines, totalExpense, hasAllocatedCosts } = calculatePeriodLedgerExpenses({
       ...expenseFacts,
       operationMode: profile.operationMode,
       pickupDate: profile.pickupDate,
       unloadDate: profile.plannedUnloadAt,
-      monthlyAllocationContainerCount: monthlyAllocation?.containerCount || 0,
-      monthlyAllocationPosition: monthlyAllocation?.position || 0,
-      unloadMonthlyAllocationContainerCount: unloadMonthlyAllocation?.containerCount || 0,
-      unloadMonthlyAllocationPosition: unloadMonthlyAllocation?.position || 0,
-      directMonthlyAllocationContainerCount: directMonthlyAllocation?.containerCount || 0,
-      directMonthlyAllocationPosition: directMonthlyAllocation?.position || 0,
-      pickupMonthlyAllocationContainerCount: pickupMonthlyAllocation?.containerCount || 0,
-      pickupMonthlyAllocationPosition: pickupMonthlyAllocation?.position || 0,
-      periodAllocations
-    }, transportRules, warehousePickupRules, expenseStandards);
+      monthlyAllocationContainerCount: 0, monthlyAllocationPosition: 0,
+      periodAllocations: allocationsFor(profile.sourceOrderId)
+    }, expenseStandards);
 
     return NextResponse.json({
       profile,
@@ -124,7 +73,7 @@ export async function GET(request: Request) {
         expenses,
         expenseLines,
         totalExpense: Number(totalExpense.toFixed(2)),
-        netProfit: Number((incomeAmount - totalExpense).toFixed(2))
+        netProfit: hasAllocatedCosts ? Number((incomeAmount - totalExpense).toFixed(2)) : null
       }
     });
   } catch (error) {

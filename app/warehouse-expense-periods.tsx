@@ -1,0 +1,135 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Pencil, RotateCcw, Save, Upload, X } from "lucide-react";
+import { money } from "@/lib/money";
+import { accountTotal, currentAccountingPeriod, leafAccounts, validateAccountRows, validatePeriod, warehouseAccounts,
+  type AccountAmount, type WarehouseChange, type WarehousePeriod, type WarehousePreview } from "@/lib/warehouse-accounts";
+import { useFinancePageFacts } from "./finance-page-context";
+import "./warehouse-expense-periods.css";
+
+type Posted = WarehousePeriod & AccountAmount;
+const url = "/api/warehouse-expense-periods";
+const key = (p: WarehousePeriod) => p.start + "/" + p.end;
+
+async function responseJson<T>(res: Response): Promise<T> {
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || "请求失败");
+  return body;
+}
+
+export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => void }) {
+  const [posted, setPosted] = useState<Posted[]>([]);
+  const [period, setPeriod] = useState<WarehousePeriod>(currentAccountingPeriod);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState(false);
+  const [source, setSource] = useState("");
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    setReady(false);
+    fetch(url, { cache: "no-store" }).then(responseJson<{ rows: Posted[] }>).then(data => {
+      if (!active) return;
+      setPosted(data.rows); setReady(true); setError("");
+      const latest = [...data.rows].sort((a,b) => key(b).localeCompare(key(a)))[0];
+      if (latest) setPeriod({ start: latest.start, end: latest.end });
+    }).catch(err => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [reload]);
+
+  const periods = [...new Set(posted.map(key))].sort().reverse();
+  const existing = new Map(posted.filter(r => key(r) === key(period)).map(r => [r.code, r.amount]));
+  const rawValue = (code: string) => draft[code] ?? existing.get(code)?.toString() ?? "";
+  const rows = leafAccounts.flatMap(({ code }) => rawValue(code) !== "" && Number.isFinite(Number(rawValue(code))) ?
+    [{ code, amount: Number(rawValue(code)) }] : []);
+  const changes: WarehouseChange[] = Object.entries(draft).map(([code, value]) => ({
+    code, previous: existing.get(code) ?? null, amount: value === "" ? null : Number(value)
+  })).filter(c => c.amount !== c.previous);
+  const total = (code: string) => !ready ? "—" : rows.some(r => r.code.startsWith(code + ".")) ? money(accountTotal(code, rows)) : "未登记";
+  useFinancePageFacts("fees", () => ready && !editing ? { 类别: "仓库支出", 周期: period, 已登记明细数: rows.length,
+    成本合计: total("107.2"), 费用合计: total("107.3") } : null);
+
+  function cancel() { setDraft({}); setEditing(false); setSource(""); setNotice(""); setError(""); }
+  function switchPeriod(next: WarehousePeriod) {
+    if (editing && !source && changes.length && !window.confirm("放弃尚未保存的修改，切换周期？")) return;
+    if (!source) { setDraft({}); setNotice(""); setError(""); }
+    setPeriod(next);
+  }
+  async function preview(input: File) {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const data = new FormData(); data.set("file", input);
+      const preview = await responseJson<WarehousePreview>(await fetch(url, { method: "POST", body: data }));
+      setDraft(Object.fromEntries(preview.rows.map(r => [r.code, String(r.amount)])));
+      setPeriod(preview.period ?? { start: "", end: "" });
+      setSource(input.name); setEditing(true);
+      setNotice(`已识别 ${preview.rows.length} 项明细，请核对入账周期和金额。`);
+    } catch (err) { setError(err instanceof Error ? err.message : "无法读取文件"); }
+    finally { setBusy(false); }
+  }
+  async function save() {
+    setError(""); setBusy(true);
+    try {
+      validatePeriod(period);
+      validateAccountRows(changes.map(c => ({ code: c.code, amount: c.amount ?? 0 })));
+      await responseJson(await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ period, changes, source }) }));
+      const changed = new Set(changes.map(c => c.code));
+      setPosted(old => [...old.filter(r => key(r) !== key(period) || !changed.has(r.code)),
+        ...changes.flatMap(c => c.amount === null ? [] : [{ ...period, code: c.code, amount: c.amount }])]);
+      onSaved(); cancel(); setNotice("已保存，单柜盈亏将使用本周期的新支出。");
+    } catch (err) { setError(err instanceof Error ? err.message : "保存失败"); }
+    finally { setBusy(false); }
+  }
+  return <section className="period-ledger">
+    <div className="ledger-toolbar">
+      <div className="field"><label htmlFor="wh-period">已登记周期</label>
+        <select id="wh-period" disabled={busy} value={periods.includes(key(period)) ? key(period) : ""}
+          onChange={e => { const [start,end] = e.target.value.split("/"); switchPeriod(start ? {start,end} : currentAccountingPeriod()); }}>
+          <option value="">自定义周期</option>{periods.map(p => <option key={p} value={p}>{p.replace("/", " 至 ")}</option>)}
+        </select></div>
+      <div className="field"><label htmlFor="wh-start">开始日期</label><input type="date" id="wh-start" disabled={busy}
+        value={period.start} onChange={e => switchPeriod({ ...period, start: e.target.value })}/></div>
+      <div className="field"><label htmlFor="wh-end">结束日期</label><input type="date" id="wh-end" disabled={busy}
+        value={period.end} onChange={e => switchPeriod({ ...period, end: e.target.value })}/></div>
+      <div className="ledger-actions">
+        <input hidden type="file" accept=".xlsx" ref={file} onChange={e => { const selected = e.target.files?.[0]; e.target.value = ""; if (selected) void preview(selected); }}/>
+        {editing ? <>
+          <button className="button ghost" disabled={busy} onClick={cancel}><X size={16}/>取消</button>
+          <button className="button primary" disabled={!ready || busy || !changes.length || !period.start || !period.end || period.start > period.end} onClick={() => void save()}><Save size={16}/>{busy ? "保存中" : `确认保存（${changes.length}）`}</button>
+        </> : <>
+          <button className="button ghost" disabled={!ready || busy} onClick={() => { setEditing(true); setNotice(""); }}><Pencil size={16}/>手工录入</button>
+          <button className="button primary" disabled={!ready || busy} onClick={() => file.current?.click()}><Upload size={16}/>{busy ? "读取中" : "导入 Excel"}</button>
+        </>}
+      </div>
+    </div>
+    {error && <div role="alert" className="error">{error} <button className="icon-button" title="重新读取" disabled={busy} onClick={() => {
+      if (!changes.length || window.confirm("放弃未保存的修改并重新读取？")) { cancel(); setReload(n => n + 1); }
+    }}><RotateCcw size={15}/></button></div>}
+    {notice && <p className="ledger-notice" role="status">{source && <strong>{source} · </strong>}{notice}</p>}
+    {editing && changes.some(c => c.amount === null) && <p className="ledger-notice">确认后将移除已清空的科目：{changes.filter(c => c.amount === null).map(c => c.code).join("、")}</p>}
+    <div className="ledger-summary">
+      <div><span>成本合计</span><strong>{total("107.2")}</strong></div>
+      <div><span>费用合计</span><strong>{total("107.3")}</strong></div>
+      <div><span>{editing ? "预览支出合计" : "周期支出合计"}</span><strong>{!ready ? "—" : rows.length ? money(accountTotal("107", rows)) : "未登记"}</strong></div>
+    </div>
+    <div className="ledger-caption"><h2>仓库支出明细</h2><span>{!ready && !error ? "读取中" : `${rows.length} / ${leafAccounts.length} 项已${editing ? "填写" : "登记"}`} · 按周期拆柜数均摊</span></div>
+    <table className="ledger-table"><thead><tr><th>科目 / 编码</th><th>周期金额（USD）</th></tr></thead>
+      <tbody>{warehouseAccounts.map(({code, name, leaf}) => {
+        const depth = code.split(".").length - 2;
+        return <tr key={code} className={depth === 0 ? "ledger-section" : leaf ? "" : "ledger-group"}>
+          <th scope="row" style={{ paddingInlineStart: 12 + depth * 14 }}><span>{name}</span> <small>{code}</small></th>
+          <td>{leaf && editing ? <input type="number" step="0.01" min="0" aria-label={name + " 金额"} placeholder="未登记"
+            disabled={busy} value={rawValue(code)} onChange={e => setDraft(old => ({...old, [code]: e.target.value}))}/> :
+            leaf ? existing.has(code) ? money(existing.get(code)!) : "—" : total(code)}</td>
+        </tr>;
+      })}</tbody>
+    </table>
+  </section>;
+}

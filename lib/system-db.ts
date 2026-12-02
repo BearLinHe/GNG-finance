@@ -1,5 +1,6 @@
 import { Pool, type PoolClient } from "pg";
 import { toNumber } from "./money";
+import { checkWarehouseChanges, leafAccounts, validateAccountRows, validatePeriod, type WarehouseChange, type WarehousePeriod } from "./warehouse-accounts";
 
 const amountSourceKeys = ["operator", "finance", "warehouse", "transport"] as const;
 const amountSourceKeySet = new Set<string>(amountSourceKeys);
@@ -121,6 +122,8 @@ export type WarehousePickupPricingRule = {
 
 export type ExpenseStandard = {
   id: number;
+  account_code?: string | null;
+  is_period_ledger?: boolean;
   category: "transport" | "warehouse" | "domestic";
   standard_kind: "fixed" | "monthly";
   standard_name: string;
@@ -348,41 +351,10 @@ async function ensureSystemSchemaOnce() {
       schemaQuery("alter table expense_standards add column if not exists operation_mode varchar(40)");
       schemaQuery("alter table expense_standards add column if not exists period_start date");
       schemaQuery("alter table expense_standards add column if not exists period_end date");
-      schemaQuery(`
-        insert into expense_standards (
-          category, standard_kind, standard_name, amount, unit,
-          application_rule, operation_mode, description
-        )
-        select
-          'warehouse', 'fixed', '拆柜工人费', 200, '柜',
-          'per_container', 'unload', '拆柜作业每柜默认工人支出'
-        where not exists (
-          select 1
-          from expense_standards
-          where category = 'warehouse'
-            and standard_kind = 'fixed'
-            and standard_name = '拆柜工人费'
-            and is_active = true
-        )
-      `);
-      schemaQuery(`
-        insert into expense_standards (
-          category, standard_kind, standard_name, amount, unit,
-          application_rule, operation_mode, description
-        )
-        select
-          'warehouse', 'monthly', '仓租', 135000, '月',
-          'monthly_prorated', 'unload', '每月 $150,000 × 0.9，按当月拆柜日期的拆柜柜数平均分摊'
-        where not exists (
-          select 1
-          from expense_standards
-          where category = 'warehouse'
-            and standard_kind = 'monthly'
-            and standard_name = '仓租'
-            and application_rule = 'monthly_prorated'
-            and is_active = true
-        )
-      `);
+      schemaQuery("alter table expense_standards add column if not exists account_code varchar(32)");
+      schemaQuery("alter table expense_standards add column if not exists is_period_ledger boolean not null default false");
+      schemaQuery(`create unique index if not exists idx_warehouse_account_period
+        on expense_standards(account_code, period_start, period_end) where account_code is not null and is_active`);
       schemaQuery(`
         insert into transport_pricing_rules (rule_code, rule_name, rule_type, warehouse_point, amount, condition_key)
         values
@@ -1464,6 +1436,8 @@ function normalizeExpenseStandard(row: Record<string, unknown>): ExpenseStandard
   };
   return {
     id: Number(row.id),
+    account_code: row.account_code ? String(row.account_code) : null,
+    is_period_ledger: row.is_period_ledger === true,
     category: String(row.category) as ExpenseStandard["category"],
     standard_kind: String(row.standard_kind) as ExpenseStandard["standard_kind"],
     standard_name: String(row.standard_name),
@@ -1478,7 +1452,8 @@ function normalizeExpenseStandard(row: Record<string, unknown>): ExpenseStandard
       : row.application_rule === "monthly_manual"
       ? "monthly_manual"
       : "per_container",
-    operation_mode: row.category === "transport" && row.standard_kind === "monthly" && row.application_rule === "monthly_prorated"
+    operation_mode: row.is_period_ledger === true ? "unload"
+      : row.category === "transport" && row.standard_kind === "monthly" && row.application_rule === "monthly_prorated"
       ? null
       : row.operation_mode === "unload" || row.operation_mode === "direct_delivery"
       ? row.operation_mode
@@ -1500,7 +1475,7 @@ export async function listExpenseStandards(params?: {
       `
         select *
         from expense_standards
-        where is_active = true
+        where is_active = true and is_period_ledger
           and ($1::text is null or category = $1)
           and ($2::text is null or standard_kind = $2)
         order by billing_month desc nulls last, standard_name asc, id desc
@@ -1552,12 +1527,9 @@ export async function saveExpenseStandard(params: {
               unit = $5, billing_month = $6::date, vendor_name = $7,
               application_rule = $8, description = $9, period_start = $10::date,
               period_end = $11::date,
-              operation_mode = case
-                when $1 = 'transport' and $2 = 'monthly' and $8 = 'monthly_prorated' then null
-                else coalesce($12, operation_mode)
-              end,
+              operation_mode = $12,
               updated_at = now()
-          where id = $13 and is_active = true
+          where id = $13 and is_active = true and is_period_ledger and account_code is null and category = $1
           returning *
         `,
         [...values, params.id]
@@ -1566,8 +1538,8 @@ export async function saveExpenseStandard(params: {
         `
           insert into expense_standards (
             category, standard_kind, standard_name, amount, unit, billing_month,
-            vendor_name, application_rule, description, period_start, period_end, operation_mode
-          ) values ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10::date, $11::date, $12)
+            vendor_name, application_rule, description, period_start, period_end, operation_mode, is_period_ledger
+          ) values ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10::date, $11::date, $12, true)
           returning *
         `,
         values
@@ -1581,10 +1553,46 @@ export async function deleteExpenseStandard(id: number) {
   await ensureSystemSchema();
   return withSystemClient(async (client) => {
     const result = await client.query(
-      "update expense_standards set is_active = false, updated_at = now() where id = $1 returning id",
+      "update expense_standards set is_active = false, updated_at = now() where id = $1 and is_period_ledger and account_code is null returning id",
       [id]
     );
     return result.rows[0] ? Number(result.rows[0].id) : null;
+  });
+}
+
+export async function saveWarehousePeriod(period: WarehousePeriod, changes: WarehouseChange[], source: string) {
+  validatePeriod(period);
+  if (!Array.isArray(changes)) throw new Error("缺少支出明细");
+  validateAccountRows(changes.map(c => ({ code: c.code, amount: c.amount === null ? 0 : c.amount })));
+  await ensureSystemSchema();
+  await withSystemClient(async client => {
+    await client.query("begin");
+    try {
+      await client.query("select pg_advisory_xact_lock(19431, 107)");
+      const codes = changes.map(c => c.code);
+      const existing = await client.query(`select account_code, amount,
+          (period_start = $2::date and period_end = $3::date) as exact
+        from expense_standards where is_active and account_code = any($1::text[])
+        and period_start <= $3::date and period_end >= $2::date`, [codes, period.start, period.end]);
+      checkWarehouseChanges(changes, existing.rows.map(r => ({ code: r.account_code, amount: Number(r.amount), exact: r.exact })));
+      const removed = changes.filter(c => c.amount === null).map(c => c.code);
+      if (removed.length) await client.query(`update expense_standards set is_active = false, updated_at = now()
+        where is_active and account_code = any($1::text[]) and period_start = $2::date and period_end = $3::date`,
+        [removed, period.start, period.end]);
+      const posted = changes.filter(c => c.amount !== null).map(c => ({
+        code: c.code, name: leafAccounts.find(a => a.code === c.code)!.name, amount: c.amount
+      }));
+      if (posted.length) await client.query(`insert into expense_standards
+        (account_code, standard_name, amount, category, standard_kind, unit, billing_month, period_start, period_end,
+         application_rule, operation_mode, description, is_period_ledger)
+        select code, name, amount, 'warehouse', 'monthly', '周期', date_trunc('month', $3::date)::date,
+          $2::date, $3::date, 'monthly_prorated', 'unload', $4, true
+        from jsonb_to_recordset($1::jsonb) as x(code text, name text, amount numeric)
+        on conflict (account_code, period_start, period_end) where account_code is not null and is_active
+        do update set amount = excluded.amount, description = excluded.description, updated_at = now()`,
+        [JSON.stringify(posted), period.start, period.end, source]);
+      await client.query("commit");
+    } catch (error) { await client.query("rollback"); throw error; }
   });
 }
 

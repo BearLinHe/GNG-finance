@@ -15,7 +15,7 @@ const choices = {
   standardCategory: ['transport', 'warehouse', 'domestic'],
   oakView: ['vehicles', 'maintenance', 'labor', 'insurance', 'income', 'fuel', 'other', 'activities', 'rules', 'jobs', 'settlements', 'assistant']
 } as const;
-const defaults: WorkspaceNavigation = { module: 'external', tab: 'initial', initialKind: 'unload', containerKind: 'unload', standardCategory: 'transport', oakView: 'vehicles' };
+const defaults: WorkspaceNavigation = { module: 'external', tab: 'initial', initialKind: 'unload', containerKind: 'unload', standardCategory: 'warehouse', oakView: 'vehicles' };
 
 export function readWorkspaceNavigation(search: string, stored: string | null = null): WorkspaceNavigation {
   let saved: Record<string, unknown> = {};

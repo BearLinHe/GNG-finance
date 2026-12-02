@@ -35,7 +35,7 @@ type ProfitFacts = SourceContainerExpenseFacts & {
 };
 
 const expenseCategories: Array<{ key: ExpenseCategoryKey; label: string }> = [
-  { key: "transport", label: "运输支出" },
+  { key: "transport", label: "车队支出" },
   { key: "warehouse", label: "仓库支出" },
   { key: "domestic", label: "国内支出" }
 ];
@@ -45,8 +45,9 @@ function normalizedPoint(value: string | null | undefined) {
 }
 
 export function getMonthlyExpenseAllocationScope(
-  standard: Pick<ExpenseStandard, "category" | "operation_mode">
+  standard: Pick<ExpenseStandard, "category" | "operation_mode" | "is_period_ledger">
 ): SourceAllocationScope {
+  if (standard.is_period_ledger) return "unload";
   if (standard.category === "transport") return "pickup";
   return standard.operation_mode === "direct_delivery" ? "direct_delivery" : "unload";
 }
@@ -130,8 +131,26 @@ export function calculateContainerExpenses(
     });
   }
 
-  for (const standard of fixedStandards) {
+  appendPeriodCosts(facts, fixedStandards, expenseLines);
+  appendDeliveryCosts(facts, transportRules, warehousePickupRules, expenseLines);
+  return summarizeExpenses(expenseLines);
+}
+
+// The new ledger has no fallback to the old per-container quotes or recurring estimates.
+export function calculatePeriodLedgerExpenses(facts: ProfitFacts, standards: ExpenseStandard[]) {
+  const expenseLines: MatchedExpenseLine[] = [];
+  const ledger = standards.filter(s => s.is_period_ledger && s.period_start && s.period_end).sort((a,b) => a.id - b.id);
+  appendPeriodCosts(facts, ledger, expenseLines);
+  return { ...summarizeExpenses(expenseLines), hasAllocatedCosts: expenseLines.length > 0 && expenseLines.every(line => line.matched) };
+}
+
+function appendPeriodCosts(facts: ProfitFacts, standards: ExpenseStandard[], expenseLines: MatchedExpenseLine[]) {
+  const isUnload = facts.operationMode === "unload", isDirect = facts.operationMode === "direct_delivery";
+  const isDirectRejectionUnload = isDirect && facts.directRejectionUnload;
+  const remainderOffsets = new Map<string, number>();
+  for (const standard of standards) {
     if (standard.standard_kind !== "monthly" || standard.application_rule !== "monthly_prorated") continue;
+    if (standard.is_period_ledger && !isUnload) continue;
     const allocationScope = getMonthlyExpenseAllocationScope(standard);
     if (allocationScope === "pickup" && !isUnload && !isDirect) continue;
     if (allocationScope !== "pickup" && standard.operation_mode && standard.operation_mode !== facts.operationMode
@@ -185,7 +204,11 @@ export function calculateContainerExpenses(
         ? facts.directMonthlyAllocationPosition ?? facts.monthlyAllocationPosition
         : facts.unloadMonthlyAllocationPosition ?? facts.monthlyAllocationPosition,
     1);
-    const allocatedAmount = (baseCents + (position <= remainderCents ? 1 : 0)) / 100;
+    // Rotate the extra cents across ledger lines, so both each line and the whole period balance.
+    const offset = periodKey && standard.is_period_ledger ? remainderOffsets.get(periodKey) ?? 0 : 0;
+    if (periodKey && standard.is_period_ledger) remainderOffsets.set(periodKey, (offset + remainderCents) % containerCount);
+    const receivesCent = (position - 1 - offset + containerCount) % containerCount < remainderCents;
+    const allocatedAmount = (baseCents + (receivesCent ? 1 : 0)) / 100;
     const periodLabel = standard.period_start && standard.period_end
       ? `${standard.period_start.slice(5).replace("-", "/")}-${standard.period_end.slice(5).replace("-", "/")}`
       : null;
@@ -204,6 +227,11 @@ export function calculateContainerExpenses(
     });
   }
 
+}
+
+function appendDeliveryCosts(facts: ProfitFacts, transportRules: TransportPricingRule[], warehousePickupRules: WarehousePickupPricingRule[], expenseLines: MatchedExpenseLine[]) {
+  const isUnload = facts.operationMode === "unload", isDirect = facts.operationMode === "direct_delivery";
+  const isDirectRejectionUnload = isDirect && facts.directRejectionUnload;
   if (isUnload || isDirectRejectionUnload) {
     type DeliveryMethod = "卡派" | "自提";
     type MethodGroup = {
@@ -359,6 +387,9 @@ export function calculateContainerExpenses(
     }
   }
 
+}
+
+function summarizeExpenses(expenseLines: MatchedExpenseLine[]) {
   const expenses = expenseCategories.map((category) => {
     const rows = expenseLines.filter((item) => item.category === category.key && item.matched);
     return {

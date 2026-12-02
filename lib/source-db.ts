@@ -1069,8 +1069,7 @@ export async function getSourceOperationMonthAllocations(
   return combined;
 }
 
-export async function getSourceOperationPeriodAllocations(
-  operationMode: SourceAllocationScope,
+export async function getLedgerUnloadPeriodAllocations(
   periods: SourceExpensePeriod[],
   bypassCache = false
 ) {
@@ -1086,7 +1085,7 @@ export async function getSourceOperationPeriodAllocations(
 
   const now = Date.now();
   const missingPeriods = normalizedPeriods.filter((period) => {
-    const cached = sourcePeriodAllocationCache.get(`${operationMode}:${period.key}`);
+    const cached = sourcePeriodAllocationCache.get(`ledger-unload:${period.key}`);
     if (!bypassCache && cached && cached.expiresAt > now) {
       combined.set(period.key, cached.value);
       return false;
@@ -1099,25 +1098,18 @@ export async function getSourceOperationPeriodAllocations(
     `
       with periods as (
         select *
-        from jsonb_to_recordset($2::jsonb) as p(key text, start_date date, end_date date)
+        from jsonb_to_recordset($1::jsonb) as p(key text, start_date date, end_date date)
       ),
       operation_dates as (
         select
           o.order_id,
-          case
-            when $1::text = 'unload' then min(ir.planned_unload_at)::date
-            else o.pickup_date::date
-          end as allocation_date
+          min(ir.planned_unload_at)::date as allocation_date
         from public.orders o
-        left join wms.inbound_receipt ir on ir.order_id = o.order_id
-        where (
-            ($1::text = 'unload' and (o.operation_mode = 'unload' or ir.inbound_source = 'direct_rejection_unload'))
-            or ($1::text = 'direct_delivery' and o.operation_mode = 'direct_delivery')
-            or ($1::text = 'pickup' and o.operation_mode in ('unload', 'direct_delivery'))
-          )
+        join wms.inbound_receipt ir on ir.order_id = o.order_id
+        where o.operation_mode = 'unload' and ir.planned_unload_at is not null
           and lower(trim(coalesce(o.status, ''))) not in ('archived', 'cancelled', 'canceled')
           and exists (select 1 from public.order_detail od where od.order_id = o.order_id)
-        group by o.order_id, o.pickup_date
+        group by o.order_id
       ),
       matched as (
         select p.key, d.order_id
@@ -1131,7 +1123,7 @@ export async function getSourceOperationPeriodAllocations(
         row_number() over (partition by key order by order_id)::int as position
       from matched
     `,
-    [operationMode, JSON.stringify(missingPeriods.map((period) => ({
+    [JSON.stringify(missingPeriods.map((period) => ({
       key: period.key,
       start_date: period.startDate,
       end_date: period.endDate
@@ -1146,7 +1138,7 @@ export async function getSourceOperationPeriodAllocations(
         containerCount: Number(row.container_count),
         position: Number(row.position)
       }));
-    sourcePeriodAllocationCache.set(`${operationMode}:${period.key}`, {
+    sourcePeriodAllocationCache.set(`ledger-unload:${period.key}`, {
       expiresAt: now + SOURCE_FACT_CACHE_TTL_MS,
       value: values
     });
@@ -1472,6 +1464,7 @@ export async function getSourceContainerProfile(query: string) {
           from wms.inbound_receipt ir
           left join wms.unload_bill ub on ub.inbound_receipt_id = ir.inbound_receipt_id
           where ir.order_id = o.order_id
+          order by ir.planned_unload_at asc nulls last, ir.inbound_receipt_id
           limit 1
         ) inbound on true
         where o.order_number ilike $1
