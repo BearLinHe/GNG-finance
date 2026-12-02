@@ -1,4 +1,9 @@
 .period-ledger { display: grid; gap: 16px; min-width: 0; }
+@media (min-width: 681px) {
+  .table-workspace-main:has(> .period-ledger) { overflow-y: auto; scrollbar-gutter: stable; }
+  .table-workspace-main > .period-ledger { flex: none; }
+  .period-ledger > .table-wrap { max-height: none; }
+}
 .ledger-toolbar, .ledger-actions, .ledger-caption { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ledger-toolbar { align-items: flex-end; }
 .ledger-toolbar .field { min-width: 0; }
@@ -16,6 +21,7 @@
 .ledger-table { width: 100%; min-width: 0; border-collapse: collapse; background: #fff; font-size: 13px; }
 .ledger-table th, .ledger-table td { padding: 9px 12px; text-align: left; border-bottom: 1px solid #dce4e9; }
 .ledger-table th { font-weight: 500; }
+.ledger-table tbody th { position: static; }
 .ledger-table td { font-variant-numeric: tabular-nums; }
 .ledger-table th small { display: inline-block; margin-left: 6px; font-weight: 400; }
 .ledger-table th:last-child, .ledger-table td:last-child { text-align: right; }

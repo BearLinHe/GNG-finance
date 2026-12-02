@@ -113,6 +113,9 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
       if (!changes.length || window.confirm("放弃未保存的修改并重新读取？")) { cancel(); setReload(n => n + 1); }
     }}><RotateCcw size={15}/></button></div>}
     {notice && <p className="ledger-notice" role="status">{source && <strong>{source} · </strong>}{notice}</p>}
+    {ready && !editing && !busy && !error && !notice && existing.size === 0 && period.start && period.end &&
+      <p className="ledger-notice" role="status">{period.start > period.end ? "结束日期不能早于开始日期。" :
+        `${period.start} 至 ${period.end} 暂无已保存的仓库支出，可导入 Excel 或手工录入。`}</p>}
     {editing && changes.some(c => c.amount === null) && <p className="ledger-notice">确认后将移除已清空的科目：{changes.filter(c => c.amount === null).map(c => c.code).join("、")}</p>}
     <div className="ledger-summary">
       <div><span>成本合计</span><strong>{total("107.2")}</strong></div>
