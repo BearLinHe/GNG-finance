@@ -5,6 +5,27 @@ import type { ExpenseStandard } from "../lib/system-db";
 
 type ProfitFacts = Parameters<typeof calculateContainerExpenses>[0];
 
+test("direct freight replaces all three pooled costs without changing the common-cost pool", () => {
+  const start="2026-09-26",end="2026-10-25";
+  const common=standard({id:4,category:"warehouse",is_period_ledger:true,account_code:"107.3.3",period_start:start,period_end:end,operation_mode:"unload"});
+  const direct=["107.2.1.1","107.2.1.2","107.2.2.1"].map((account_code,i)=>({
+    ...common,id:i+1,account_code,freight_revision:"a",freight_total_cents:10000,freight_pending:[{ref:"pending",cents:4400}]
+  }));
+  const f=facts({unloadDate:start,periodAllocations:{[`unload:${start}:${end}`]:{position:1,containerCount:2}}});
+  const list=[common,...direct];
+  const line={ref:"预约 123",container:"TEST1",basis:"按排车板数 1/2",cents:1650};
+  const result=calculatePeriodLedgerExpenses({...f,freight:{1:[{...line,ref:"提柜"},{...line,ref:"还柜"}],2:[line]}},list);
+  assert.equal(result.totalExpense,99.5);
+  assert.equal(result.hasAllocatedCosts,true);
+  assert.equal(result.expenseLines.length,4);
+  assert.equal(calculatePeriodLedgerExpenses(f,list).totalExpense,50);
+  for(const s of [{...direct[0],freight_revision:null},{...direct[0],amount:101}]){
+    const r=calculatePeriodLedgerExpenses(f,[common,s]);assert.equal(r.totalExpense,50);assert.equal(r.hasAllocatedCosts,false);
+  }
+  const cross=calculatePeriodLedgerExpenses({...f,unloadDate:"2026-09-21",freight:{3:[line]}},list);
+  assert.equal(cross.totalExpense,16.5);assert.equal(cross.hasAllocatedCosts,false);
+});
+
 const periodKey = "pickup:2026-08-26:2026-09-25";
 
 test("new warehouse ledger replaces all legacy estimates and conserves cents across the full unload period", () => {

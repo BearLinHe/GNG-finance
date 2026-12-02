@@ -1,5 +1,6 @@
 import { Pool, type PoolClient } from "pg";
 import { toNumber } from "./money";
+import { freightTableSql, type FreightByStandard, type FreightLine } from "./warehouse-freight";
 import { checkWarehouseChanges, leafAccounts, validateAccountRows, validatePeriod, type WarehouseChange, type WarehousePeriod } from "./warehouse-accounts";
 
 const amountSourceKeys = ["operator", "finance", "warehouse", "transport"] as const;
@@ -122,6 +123,9 @@ export type WarehousePickupPricingRule = {
 
 export type ExpenseStandard = {
   id: number;
+  freight_revision?: string | null;
+  freight_total_cents?: number | null;
+  freight_pending?: {ref:string; cents:number}[];
   account_code?: string | null;
   is_period_ledger?: boolean;
   category: "transport" | "warehouse" | "domestic";
@@ -353,6 +357,7 @@ async function ensureSystemSchemaOnce() {
       schemaQuery("alter table expense_standards add column if not exists period_end date");
       schemaQuery("alter table expense_standards add column if not exists account_code varchar(32)");
       schemaQuery("alter table expense_standards add column if not exists is_period_ledger boolean not null default false");
+      schemaQuery(freightTableSql);
       schemaQuery(`create unique index if not exists idx_warehouse_account_period
         on expense_standards(account_code, period_start, period_end) where account_code is not null and is_active`);
       schemaQuery(`
@@ -1437,6 +1442,9 @@ function normalizeExpenseStandard(row: Record<string, unknown>): ExpenseStandard
   return {
     id: Number(row.id),
     account_code: row.account_code ? String(row.account_code) : null,
+    freight_revision: row.freight_revision ? String(row.freight_revision) : null,
+    freight_total_cents: row.freight_total_cents == null ? null : Number(row.freight_total_cents),
+    freight_pending: Array.isArray(row.freight_pending) ? row.freight_pending : [],
     is_period_ledger: row.is_period_ledger === true,
     category: String(row.category) as ExpenseStandard["category"],
     standard_kind: String(row.standard_kind) as ExpenseStandard["standard_kind"],
@@ -1473,9 +1481,10 @@ export async function listExpenseStandards(params?: {
   return withSystemClient(async (client) => {
     const result = await client.query(
       `
-        select *
-        from expense_standards
-        where is_active = true and is_period_ledger
+        select s.*, f.revision as freight_revision, f.total_cents as freight_total_cents, f.pending as freight_pending
+        from expense_standards s
+        left join warehouse_freight_actuals f using (account_code, period_start, period_end)
+        where s.is_active = true and s.is_period_ledger
           and ($1::text is null or category = $1)
           and ($2::text is null or standard_kind = $2)
         order by billing_month desc nulls last, standard_name asc, id desc
@@ -1484,6 +1493,33 @@ export async function listExpenseStandards(params?: {
     );
     return result.rows.map(normalizeExpenseStandard);
   });
+}
+
+export async function loadOrderFreight(standards: ExpenseStandard[], orderIds: number[]) {
+  const result = new Map<number, FreightByStandard>();
+  const sets = standards.filter(s => s.freight_revision);
+  if (!sets.length || !orderIds.length) return result;
+  await withSystemClient(async client => {
+    const {rows} = await client.query<{id:number; selected:Record<string, FreightLine[]>; revision:string}>(
+      `select s.id::int, f.revision, (
+         select coalesce(jsonb_object_agg(k, f.by_order -> k::text), '{}'::jsonb)
+         from unnest($2::int[]) k where f.by_order ? k::text
+       ) as selected
+       from expense_standards s join warehouse_freight_actuals f using (period_start, period_end, account_code)
+       where s.id=any($1::bigint[])`,
+      [sets.map(s=>s.id), orderIds]);
+    if (rows.length !== sets.length) throw new Error("分柜明细刚刚更新，请刷新");
+    for (const row of rows) {
+      if (!sets.some(s => s.id === row.id && s.freight_revision === row.revision)) throw new Error("分柜明细刚刚更新，请刷新");
+      for (const [id, lines] of Object.entries(row.selected)) {
+        const orderId = Number(id);
+        const byStandard = result.get(orderId) ?? {};
+        byStandard[row.id] = lines;
+        result.set(orderId, byStandard);
+      }
+    }
+  });
+  return result;
 }
 
 export async function saveExpenseStandard(params: {

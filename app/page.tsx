@@ -2069,7 +2069,7 @@ export default function Home() {
                     </div>
 
                     <div className="inspector-section-head">
-                      <div><h4>支出明细</h4><p>本柜分摊的周期实账</p></div>
+                      <div><h4>支出明细</h4><p>本柜实际运费及周期分摊支出</p></div>
                       <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条</strong>
                     </div>
                     <div className="matched-expense-list">

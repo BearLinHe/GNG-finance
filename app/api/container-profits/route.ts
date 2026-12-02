@@ -5,7 +5,7 @@ import {
   searchSourceContainerProfitRows
 } from "@/lib/source-db";
 import {
-  listExpenseStandards
+  listExpenseStandards, loadOrderFreight
 } from "@/lib/system-db";
 
 import { loadPeriodAllocations } from "@/lib/container-period-expenses";
@@ -49,7 +49,7 @@ export async function GET(request: Request) {
     const operationMode = ["unload", "direct_delivery"].includes(requestedMode) ? requestedMode : undefined;
     const forceRefresh = url.searchParams.get("refresh") === "1";
     const expenseStandards = await listExpenseStandards();
-    const standardsVersion = expenseStandards.map(s => [s.id, s.updated_at]);
+    const standardsVersion = expenseStandards.map(s => [s.id, s.updated_at, s.freight_revision]);
     const cacheKey = JSON.stringify({ page, pageSize, search, customerName, dateField, dateFrom, dateTo, operationMode, standardsVersion });
     const cached = responseCache.get(cacheKey);
     if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
@@ -66,6 +66,7 @@ export async function GET(request: Request) {
       forceRefresh
     );
     const allocationsFor = await loadPeriodAllocations(expenseStandards, forceRefresh);
+    const freight = await loadOrderFreight(expenseStandards, sourceRows.map(r => r.sourceOrderId));
 
     const rows = sourceRows.map((row) => {
       const facts = expenseFacts.get(row.sourceOrderId) || {
@@ -80,6 +81,7 @@ export async function GET(request: Request) {
       };
       const expense = calculatePeriodLedgerExpenses({
         ...facts,
+        freight: freight.get(row.sourceOrderId),
         operationMode: row.operationMode,
         pickupDate: row.pickupDate,
         unloadDate: row.unloadDate,

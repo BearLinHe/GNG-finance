@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Pencil, RotateCcw, Save, Upload, X } from "lucide-react";
 import { money } from "@/lib/money";
+import { freightAccounts } from "@/lib/warehouse-freight";
 import { accountTotal, currentAccountingPeriod, leafAccounts, validateAccountRows, validatePeriod, warehouseAccounts,
   type AccountAmount, type WarehouseChange, type WarehousePeriod, type WarehousePreview } from "@/lib/warehouse-accounts";
 import { useFinancePageFacts } from "./finance-page-context";
 import "./warehouse-expense-periods.css";
 
-type Posted = WarehousePeriod & AccountAmount;
+type Posted = WarehousePeriod & AccountAmount & {freightTotalCents?:number|null; pending?:{ref:string; cents:number}[]};
 const url = "/api/warehouse-expense-periods";
 const key = (p: WarehousePeriod) => p.start + "/" + p.end;
 
@@ -44,7 +45,8 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
   }, [reload]);
 
   const periods = [...new Set(posted.map(key))].sort().reverse();
-  const existing = new Map(posted.filter(r => key(r) === key(period)).map(r => [r.code, r.amount]));
+  const periodRows = posted.filter(r => key(r) === key(period));
+  const existing = new Map(periodRows.map(r => [r.code, r.amount]));
   const rawValue = (code: string) => draft[code] ?? existing.get(code)?.toString() ?? "";
   const rows = leafAccounts.flatMap(({ code }) => rawValue(code) !== "" && Number.isFinite(Number(rawValue(code))) ?
     [{ code, amount: Number(rawValue(code)) }] : []);
@@ -82,7 +84,7 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
         body: JSON.stringify({ period, changes, source }) }));
       const changed = new Set(changes.map(c => c.code));
       setPosted(old => [...old.filter(r => key(r) !== key(period) || !changed.has(r.code)),
-        ...changes.flatMap(c => c.amount === null ? [] : [{ ...period, code: c.code, amount: c.amount }])]);
+        ...changes.flatMap(c => c.amount === null ? [] : [{ ...old.find(r=>key(r)===key(period)&&r.code===c.code), ...period, code: c.code, amount: c.amount }])]);
       onSaved(); cancel(); setNotice("已保存，单柜盈亏将使用本周期的新支出。");
     } catch (err) { setError(err instanceof Error ? err.message : "保存失败"); }
     finally { setBusy(false); }
@@ -113,6 +115,10 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
       if (!changes.length || window.confirm("放弃未保存的修改并重新读取？")) { cancel(); setReload(n => n + 1); }
     }}><RotateCcw size={15}/></button></div>}
     {notice && <p className="ledger-notice" role="status">{source && <strong>{source} · </strong>}{notice}</p>}
+    {ready && !editing && periodRows.filter(r=>freightAccounts[r.code]).map(r=>
+      r.amount && r.freightTotalCents !== Math.round(r.amount*100)
+        ? <p className="ledger-notice" key={r.code}>{freightAccounts[r.code]}：{r.freightTotalCents == null ? "尚无分柜明细" : "分柜明细与科目金额不符"}，未按柜数均摊。</p>
+        : r.pending?.map(p=><p className="ledger-notice" key={r.code+p.ref}>{freightAccounts[r.code]}预约 {p.ref}：{money(p.cents/100)} 待定，未计入任何海柜。</p>))}
     {ready && !editing && !busy && !error && !notice && existing.size === 0 && period.start && period.end &&
       <p className="ledger-notice" role="status">{period.start > period.end ? "结束日期不能早于开始日期。" :
         `${period.start} 至 ${period.end} 暂无已保存的仓库支出，可导入 Excel 或手工录入。`}</p>}
@@ -122,12 +128,12 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
       <div><span>费用合计</span><strong>{total("107.3")}</strong></div>
       <div><span>{editing ? "预览支出合计" : "周期支出合计"}</span><strong>{!ready ? "—" : rows.length ? money(accountTotal("107", rows)) : "未登记"}</strong></div>
     </div>
-    <div className="ledger-caption"><h2>仓库支出明细</h2><span>{!ready && !error ? "读取中" : `${rows.length} / ${leafAccounts.length} 项已${editing ? "填写" : "登记"}`} · 按周期拆柜数均摊</span></div>
+    <div className="ledger-caption"><h2>仓库支出明细</h2><span>{!ready && !error ? "读取中" : `${rows.length} / ${leafAccounts.length} 项已${editing ? "填写" : "登记"}`} · 运费按柜计入，其他支出按周期拆柜数均摊</span></div>
     <table className="ledger-table"><thead><tr><th>科目 / 编码</th><th>周期金额（USD）</th></tr></thead>
       <tbody>{warehouseAccounts.map(({code, name, leaf}) => {
         const depth = code.split(".").length - 2;
         return <tr key={code} className={depth === 0 ? "ledger-section" : leaf ? "" : "ledger-group"}>
-          <th scope="row" style={{ paddingInlineStart: 12 + depth * 14 }}><span>{name}</span> <small>{code}</small></th>
+          <th scope="row" style={{ paddingInlineStart: 12 + depth * 14 }}><span>{name}</span> <small>{code}{freightAccounts[code] ? " · 按柜实账" : ""}</small></th>
           <td>{leaf && editing ? <input type="number" step="0.01" min="0" aria-label={name + " 金额"} placeholder="未登记"
             disabled={busy} value={rawValue(code)} onChange={e => setDraft(old => ({...old, [code]: e.target.value}))}/> :
             leaf ? existing.has(code) ? money(existing.get(code)!) : "—" : total(code)}</td>

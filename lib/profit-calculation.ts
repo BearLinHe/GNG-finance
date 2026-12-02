@@ -1,4 +1,5 @@
 import type { SourceAllocationScope, SourceContainerExpenseFacts } from "@/lib/source-db";
+import { freightAccounts, type FreightByStandard } from "./warehouse-freight";
 import type {
   ExpenseStandard,
   TransportPricingRule,
@@ -32,6 +33,7 @@ type ProfitFacts = SourceContainerExpenseFacts & {
   pickupMonthlyAllocationContainerCount?: number;
   pickupMonthlyAllocationPosition?: number;
   periodAllocations?: Record<string, { containerCount: number; position: number }>;
+  freight?: FreightByStandard;
 };
 
 const expenseCategories: Array<{ key: ExpenseCategoryKey; label: string }> = [
@@ -140,7 +142,32 @@ export function calculateContainerExpenses(
 export function calculatePeriodLedgerExpenses(facts: ProfitFacts, standards: ExpenseStandard[]) {
   const expenseLines: MatchedExpenseLine[] = [];
   const ledger = standards.filter(s => s.is_period_ledger && s.period_start && s.period_end).sort((a,b) => a.id - b.id);
-  appendPeriodCosts(facts, ledger, expenseLines);
+  const direct = (s: ExpenseStandard) => s.category === "warehouse" && !!freightAccounts[s.account_code ?? ""];
+  appendPeriodCosts(facts, ledger.filter(s => !direct(s)), expenseLines);
+  const hasSharedPeriod = expenseLines.length > 0;
+  for (const s of ledger.filter(direct)) {
+    const lines = facts.freight?.[s.id] ?? [];
+    const day = facts.unloadDate?.slice(0,10);
+    const inPeriod = facts.operationMode === "unload" && day && day >= s.period_start! && day <= s.period_end!;
+    if (!s.freight_revision || s.freight_total_cents !== Math.round(s.amount * 100)) {
+      if ((inPeriod || lines.length) && (s.amount || lines.length || s.freight_total_cents)) expenseLines.push({
+        key:`actual-${s.id}-pending`,category:s.category,standardName:s.standard_name,
+        condition:s.freight_revision ? "分柜明细与周期实账金额不符，待核对" : "未导入分柜明细，不按柜数均摊",
+        quantity:0,unitAmount:0,amount:0,matched:false,warehousePoint:null
+      });
+      continue;
+    }
+    for (const [i,l] of lines.entries()) {
+      const amount = l.cents / 100;
+      expenseLines.push({key:`actual-${s.id}-${i}`, category:s.category, standardName:s.standard_name,
+        condition:`${s.period_start} 至 ${s.period_end} · ${l.container} · ${l.ref} · ${l.basis}`,
+        quantity:1,unitAmount:amount,amount,matched:true,warehousePoint:l.point ?? null});
+    }
+  }
+  if (facts.operationMode === "unload" && !hasSharedPeriod && expenseLines.some(l=>l.matched)) {
+    expenseLines.push({key:"shared-period-missing",category:"warehouse",standardName:"拆柜周期公共支出",
+      condition:"已有按柜实账，拆柜周期尚无公共支出分摊",quantity:0,unitAmount:0,amount:0,matched:false,warehousePoint:null});
+  }
   return { ...summarizeExpenses(expenseLines), hasAllocatedCosts: expenseLines.length > 0 && expenseLines.every(line => line.matched) };
 }
 

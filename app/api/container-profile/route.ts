@@ -7,7 +7,7 @@ import {
 import {
   getBillsBySourceOrderIds,
   listContainerAmountItems,
-  listExpenseStandards
+  listExpenseStandards, loadOrderFreight
 } from "@/lib/system-db";
 import { calculatePeriodLedgerExpenses } from "@/lib/profit-calculation";
 
@@ -51,8 +51,10 @@ export async function GET(request: Request) {
       deliveryTrips: profile.deliveryTrips
     };
     const allocationsFor = await loadPeriodAllocations(expenseStandards);
+    const freight = await loadOrderFreight(expenseStandards, [profile.sourceOrderId]);
     const { expenses, expenseLines, totalExpense, hasAllocatedCosts } = calculatePeriodLedgerExpenses({
       ...expenseFacts,
+      freight: freight.get(profile.sourceOrderId),
       operationMode: profile.operationMode,
       pickupDate: profile.pickupDate,
       unloadDate: profile.plannedUnloadAt,
