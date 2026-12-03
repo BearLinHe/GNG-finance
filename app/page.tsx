@@ -2238,6 +2238,7 @@ export default function Home() {
           if(tab==='initial')facts={业务:operationModeLabels[initialKind],页码:initialPage,符合筛选的订单数:initialTotalCount,本页订单数:initialRows.length,本页有效账单数:initialRows.reduce((n,r)=>n+r.invoiceCount,0),本页账单金额:Number(initialRows.reduce((n,r)=>n+Number(r.sourceInvoiceTotalAmount),0).toFixed(2))};
           if(tab==='container')facts={业务:operationModeLabels[containerKind],页码:containerPage,符合筛选的柜数:containerProfitTotalCount,本页柜数:containerProfitRows.length,仅本页合计:containerProfitPageSummary,本页有未匹配费用的柜数:containerProfitRows.filter(r=>r.unmatchedExpenseCount>0).length};
         }
+        if(activeModule==='external' && tab==='container')facts={...facts,筛选条件:{operationMode:containerKind,dateField:containerDateField,dateFrom:containerDateFrom||null,dateTo:containerDateTo||null,search:containerSearch.trim()||null,customerName:containerCustomerFilter.trim()||null}};
         return {module:activeModule,title:pageTitle,facts:JSON.stringify(facts ?? {状态:'无可用的页面摘要，不推断账目'})};
       }}/>}
     </div>

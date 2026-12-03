@@ -9,6 +9,7 @@ import { confirmWorkBatch, discardWorkBatch } from '@/lib/finance-work-review-db
 import {withPreviewSession} from '@/lib/finance-assistant-previews';
 
 export const dynamic='force-dynamic';
+export const maxDuration=120;
 const respond=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'no-store'}});
 const forbidden=()=>respond({error:'此环境或请求来源未启用财务助手'},403);
 async function withVisitor(r:Request,handler:()=>NextResponse|Promise<NextResponse>){
@@ -43,7 +44,7 @@ async function handleRequest(r:Request){
     if(body.action!=='review' && (body.action!=='chat'||!['read','draft','assistant'].includes(body.mode)))throw new AssistantInputError('请求无效');
     const turns=validTurns(body.messages);
     if(!process.env.OPENAI_API_KEY)return respond({error:'尚未配置服务端 OPENAI_API_KEY，请联系管理员。'},503);
-    const model=process.env.OPENAI_MODEL||'gpt-4.1-mini';
+    const model=process.env.OPENAI_MODEL?.trim()||'gpt-6.2-astra';
     if(body.action==='review')return respond(await chat(turns,false,process.env.OPENAI_API_KEY,model,undefined,undefined,await readTaskReviewContext(incomeId(body.taskId))));
     return respond(await chat(turns,body.mode==='draft',process.env.OPENAI_API_KEY,model,undefined,validateAssistantPage(body.page),undefined,body.mode==='assistant'||body.mode==='draft'));
   }catch(e){

@@ -1,0 +1,30 @@
+import { loadPeriodAllocations } from './container-period-expenses';
+import { calculatePeriodLedgerExpenses } from './profit-calculation';
+import { getSourceContainerExpenseFacts, type SourceInitialBill } from './source-db';
+import { loadOrderFreight, type ExpenseStandard } from './system-db';
+
+// Both the grid and period analysis must price each source order against the same ledger.
+export async function priceContainerRows(sourceRows: SourceInitialBill[], standards: ExpenseStandard[], refresh = false) {
+  const ids = sourceRows.map(row => row.sourceOrderId);
+  const [factsByOrder, allocationsFor, freight] = await Promise.all([
+    getSourceContainerExpenseFacts(ids, refresh), loadPeriodAllocations(standards, refresh), loadOrderFreight(standards, ids)
+  ]);
+  return sourceRows.map(row => {
+    const facts = factsByOrder.get(row.sourceOrderId) ?? {
+      sourceOrderId: row.sourceOrderId, directRejectionUnload: false, pickupOut: false, returnEmpty: false,
+      warehouseAllocations: [], methodAllocations: [], rejectionTrips: [], deliveryTrips: []
+    };
+    const expense = calculatePeriodLedgerExpenses({
+      ...facts, freight: freight.get(row.sourceOrderId), operationMode: row.operationMode,
+      pickupDate: row.pickupDate, unloadDate: row.unloadDate,
+      monthlyAllocationContainerCount: 0, monthlyAllocationPosition: 0, periodAllocations: allocationsFor(row.sourceOrderId)
+    }, standards);
+    const incomeAmount = Number(row.sourceInvoiceTotalAmount || 0);
+    return {
+      ...row, directRejectionUnload: facts.directRejectionUnload, incomeAmount: Number(incomeAmount.toFixed(2)),
+      expenses: expense.expenses, expenseLines: expense.expenseLines, expenseAmount: expense.totalExpense,
+      netProfit: expense.hasAllocatedCosts ? Number((incomeAmount - expense.totalExpense).toFixed(2)) : null,
+      unmatchedExpenseCount: expense.expenseLines.filter(line => !line.matched).length
+    };
+  });
+}

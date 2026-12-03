@@ -50,16 +50,31 @@ test('page snapshots reject unknown modules, long payloads and credentials',()=>
   assert.deepEqual(validateAssistantPage(base),base);
   for(const fields of [{module:'other'},{facts:'x'.repeat(7001)},{facts:'sk-proj-'+'x'.repeat(30)}])assert.throws(()=>validateAssistantPage({...base,...fields}));
 });
-test('container pages provide only the displayed snapshot; no transport drafts',async()=>{
+test('only OAK exposes full-period customer analysis; neither container page permits expense drafts',async()=>{
   for(const module of ['sav','external'] as const) {
     const page={module,title:'单柜核算',facts:JSON.stringify({本页柜数:10})};
     const {sent,deps}=simulate([[call('current_page',{})],[message]]);
     const reply=await chat(turns,false,'test-token','test-model',deps,page);
-    assert.deepEqual(sent[0].tools.map((t:{name:string})=>t.name),['current_page']);
+    assert.deepEqual(sent[0].tools.map((t:{name:string})=>t.name),module==='external'?['current_page','customer_profit_ranking']:['current_page']);
     assert.deepEqual(JSON.parse(sent[1].input.at(-1).output),page);
     assert.deepEqual(reply.evidence,['页面摘要 · 单柜核算']);
     await assert.rejects(chat(turns,true,'test-token','test-model',deps,page),/只支持查询/);
   }
+});
+test('OAK customer analysis reads the selected scope and uses full-period evidence without a draft',async()=>{
+  const scope={dateFrom:'2026-09-26',dateTo:'2026-10-25',operationMode:'unload',dateField:'pickupDate',search:'',customerName:''};
+  const page={module:'external' as const,title:'拆柜单柜盈亏',facts:JSON.stringify({筛选条件:scope,本页柜数:100})};
+  const {sent,deps}=simulate([[call('current_page',{})],[call('customer_profit_ranking',scope)],[message]]);
+  deps.customerProfit=async args=>{
+    assert.deepEqual(args,scope);
+    return {scope,containers:270,confirmedContainers:260,pendingContainers:10,unnamedContainers:0,customers:3,rankedCustomers:2,
+      highest:[{customer:'甲',confirmed:200,pending:3,confirmedNetUSD:500}],lowest:[{customer:'乙',confirmed:60,pending:2,confirmedNetUSD:-300}]};
+  };
+  const reply=await chat(turns,false,'test-token','test-model',deps,page,undefined,true);
+  assert.equal(JSON.parse(sent[2].input.at(-1).output).lowest[0].confirmedNetUSD,-300);
+  assert.match(reply.evidence!.at(-1)!,/全部 270 柜，10 柜待核算/);
+  assert.equal(reply.workDraft,undefined);
+  assert.equal(reply.draft,undefined);
 });
 function simulate(outputs:unknown[][]) {
   const sent:Record<string,any>[]=[];

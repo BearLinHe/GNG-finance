@@ -1,14 +1,7 @@
 import { NextResponse } from "next/server";
-import { calculatePeriodLedgerExpenses } from "@/lib/profit-calculation";
-import {
-  getSourceContainerExpenseFacts,
-  searchSourceContainerProfitRows
-} from "@/lib/source-db";
-import {
-  listExpenseStandards, loadOrderFreight
-} from "@/lib/system-db";
-
-import { loadPeriodAllocations } from "@/lib/container-period-expenses";
+import { priceContainerRows } from "@/lib/container-profit-rows";
+import { searchSourceContainerProfitRows } from "@/lib/source-db";
+import { listExpenseStandards } from "@/lib/system-db";
 
 export const dynamic = "force-dynamic";
 
@@ -61,46 +54,7 @@ export async function GET(request: Request) {
     const sourceRows = await searchSourceContainerProfitRows({
       search, customerName, dateField, dateFrom, dateTo, operationMode, page, pageSize
     });
-    const expenseFacts = await getSourceContainerExpenseFacts(
-      sourceRows.map((row) => row.sourceOrderId),
-      forceRefresh
-    );
-    const allocationsFor = await loadPeriodAllocations(expenseStandards, forceRefresh);
-    const freight = await loadOrderFreight(expenseStandards, sourceRows.map(r => r.sourceOrderId));
-
-    const rows = sourceRows.map((row) => {
-      const facts = expenseFacts.get(row.sourceOrderId) || {
-        sourceOrderId: row.sourceOrderId,
-        directRejectionUnload: false,
-        pickupOut: false,
-        returnEmpty: false,
-        warehouseAllocations: [],
-        methodAllocations: [],
-        rejectionTrips: [],
-        deliveryTrips: []
-      };
-      const expense = calculatePeriodLedgerExpenses({
-        ...facts,
-        freight: freight.get(row.sourceOrderId),
-        operationMode: row.operationMode,
-        pickupDate: row.pickupDate,
-        unloadDate: row.unloadDate,
-        monthlyAllocationContainerCount: 0, monthlyAllocationPosition: 0,
-        periodAllocations: allocationsFor(row.sourceOrderId)
-      }, expenseStandards);
-      const incomeAmount = Number(row.sourceInvoiceTotalAmount || 0);
-
-      return {
-        ...row,
-        directRejectionUnload: facts.directRejectionUnload,
-        incomeAmount: Number(incomeAmount.toFixed(2)),
-        expenses: expense.expenses,
-        expenseLines: expense.expenseLines,
-        expenseAmount: expense.totalExpense,
-        netProfit: expense.hasAllocatedCosts ? Number((incomeAmount - expense.totalExpense).toFixed(2)) : null,
-        unmatchedExpenseCount: expense.expenseLines.filter((line) => !line.matched).length
-      };
-    });
+    const rows = await priceContainerRows(sourceRows, expenseStandards, forceRefresh);
 
     const payload = {
       rows,
