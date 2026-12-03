@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardList, FileSpreadsheet, History, ListChecks, Plus, Send, X } from 'lucide-react';
-import type { AssistantPage, AssistantReply, AssistantTurn, CustomerRankingView } from '@/lib/finance-assistant';
+import type { AssistantPage, AssistantReply, CustomerRankingView } from '@/lib/finance-assistant';
+import {chatHistoryKey,readChatHistory,writeChatHistory,type ChatMessage,type RememberedLookup} from '@/lib/finance-chat-history';
 import {attachLookup,lookupSelection} from '@/lib/finance-lookup-context';
 import styles from './oak-finance-assistant.module.css';
 
-type Message=AssistantTurn & { scope:AssistantPage['module']; selection?:string; reply?:AssistantReply; saved?:string[]; cancelled?:boolean };
 const scopes={'oak-transport':'OAK 运输部',external:'OAK 单柜',sav:'SAV 单柜'};
 const path='/api/finance-assistant';
 const examples=['比较 David Gao 在 2026 年 8 月和 9 月的工资、油费和盈亏，列出待核对项。','总结 2026 年 9 月完整账期的车队油费和保险，给出分项合计。'];
@@ -57,15 +57,32 @@ async function sheetText(file:File){
 export default function FinanceAssistant({module,readPage}:{module:AssistantPage['module'];readPage:()=>AssistantPage}){
   const transport=module==='oak-transport';
   const [mode,setMode]=useState<'read'|'draft'>('read'),[ready,setReady]=useState<boolean|null>(null);
-  const [messages,setMessages]=useState<Message[]>([]),[prompt,setPrompt]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [messages,setMessages]=useState<ChatMessage[]>([]),[prompt,setPrompt]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [historyReady,setHistoryReady]=useState(false),[storageFailed,setStorageFailed]=useState(false);
   const [attachment,setAttachment]=useState('');const fileInput=useRef<HTMLInputElement>(null),end=useRef<HTMLDivElement>(null);
-  const lastLookup=useRef<{selection:string;lookup:NonNullable<AssistantReply['lookup']>}>();
+  const lastLookup=useRef<RememberedLookup>();
+  useEffect(()=>{
+    try{
+      const restored=readChatHistory(window.sessionStorage.getItem(chatHistoryKey));
+      setMessages(restored.messages);lastLookup.current=restored.lastLookup;
+    }catch{setStorageFailed(true);}
+    setHistoryReady(true);
+  },[]);
+  useEffect(()=>{
+    if(!historyReady)return;
+    try{
+      const data=writeChatHistory(messages,lastLookup.current);
+      if(data===null)window.sessionStorage.removeItem(chatHistoryKey);
+      else window.sessionStorage.setItem(chatHistoryKey,data);
+      setStorageFailed(false);
+    }catch{setStorageFailed(true);}
+  },[messages,historyReady]);
   useEffect(()=>{const controller=new AbortController();fetch(path,{signal:controller.signal,cache:'no-store'}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error);setReady(d.configured);}).catch(e=>{if(!controller.signal.aborted){setReady(false);setError(e.message);}});return ()=>controller.abort();},[]);
   function report(e:unknown){setError(e instanceof Error?e.message:'请求失败');}
   useEffect(()=>{const history=end.current?.parentElement;if(history)history.scrollTop=history.scrollHeight;},[messages.length]);
   useEffect(()=>setMode('read'),[module]);
   async function send(sample=false){
-    if(busy||(!sample&&(!ready||!prompt.trim())))return;
+    if(!historyReady||busy||(!sample&&(!ready||!prompt.trim())))return;
     const content=sample?'查看 David 的本地试算':prompt.trim()+(attachment?'\n\n'+attachment:'');
     const selected=readPage(), selection=lookupSelection(selected);
     const past=messages.filter(m=>m.scope===module && (module!=='external'||m.selection===selection)).slice(-8).map(({role,content,reply})=>({
@@ -77,9 +94,12 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
     setBusy(true);setError('');
     try{
       if(lastLookup.current?.selection!==selection)lastLookup.current=undefined;
+      const question:ChatMessage={role:'user',scope:module,selection,content,
+        questionOnly:!sample&&attachment?prompt.trim()+'（已附 Excel，附件原文未保留）':undefined};
+      setMessages(current=>[...current,question]);
       const reply=await post<AssistantReply>(sample?{action:'sample'}:{action:'chat',mode:transport&&mode==='draft'?'draft':'assistant',page:attachLookup(selected,lastLookup.current),messages:[...past,{role:'user',content}]});
       if(reply.lookup)lastLookup.current={selection,lookup:reply.lookup};
-      setMessages(current=>[...current.map(m=>m.scope===module&&(m.reply?.draft||m.reply?.workDraft)&&!m.saved?{...m,cancelled:true}:m),{role:'user',scope:module,selection,content},{role:'assistant',scope:module,selection,content:reply.text,reply}]);
+      setMessages(current=>[...current.map(m=>m.scope===module&&(m.reply?.draft||m.reply?.workDraft)&&!m.saved?{...m,cancelled:true}:m),{role:'assistant',scope:module,selection,content:reply.text,reply}]);
       if(!sample){setPrompt('');setAttachment('');}
     }catch(e){report(e);}finally{setBusy(false);}
   }
@@ -98,14 +118,16 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
     catch(e){report(e);}finally{setBusy(false);}
   }
   return <section className={styles.workspace} aria-label="财务助手">
+    {storageFailed&&<p className={styles.notice} role="status">浏览器未能保存当前对话，刷新后可能无法恢复。</p>}
     {ready===false&&<p className={styles.notice}>未连接 AI。请检查服务端 OPENAI_API_KEY。</p>}
     <div className={styles.history} aria-live="polite">
-      {!messages.length&&<div className={styles.start}><ClipboardList size={22}/><h3>{transport?'核算查询':'单柜核算查询'}</h3>
+      {historyReady&&!messages.length&&<div className={styles.start}><ClipboardList size={22}/><h3>{transport?'核算查询':'单柜核算查询'}</h3>
         <div><button className="button ghost" disabled={busy} onClick={()=>{setMode('read');setPrompt('请总结当前页面的核算数据，并说明统计范围。');}}>总结当前页</button>
         {transport&&<button className="button ghost" disabled={busy} onClick={()=>void send(true)}><History size={15}/>David 周期试算</button>}
         <button className="button ghost" disabled={busy} onClick={()=>{setMode('read');setPrompt('查一下刘嘉耀 2026 年 9 月 15 日的工单，列出待核对的收入。');}}>按司机核对工单</button>
         {transport&&examples.map((s,i)=><button key={s} className="button ghost" disabled={busy} onClick={()=>{setMode('read');setPrompt(s);}}>{i?'车队费用汇总':'比较司机盈亏'}</button>)}</div></div>}
       {messages.map((m,i)=><article key={i} className={styles.turn}><b>{m.role==='user'?'你':'财务助手'} · {scopes[m.scope]}</b><p>{m.content}</p>
+        {m.historyNote&&<small>{m.historyNote}</small>}
         {m.reply?.rankings?.map((ranking,n)=><CustomerRanking key={n} {...ranking}/>)}
         {m.reply?.evidence?.map((s,n)=><small key={n}>{s}</small>)}
         {m.reply?.workDraft&&<><ol className={styles.workPreview} aria-label="OAK 工单收入变更预览">{m.reply.workDraft.rows.map(r=><li key={r.id}>
@@ -123,7 +145,7 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
     {error&&<p role="alert" className="error">{error}</p>}
     <form className={styles.composer} onSubmit={e=>{e.preventDefault();void send();}}>
       <div className={styles.controls}>{transport?<><button type="button" className="button ghost" aria-pressed={mode==='read'} disabled={busy} onClick={()=>setMode('read')}><ClipboardList size={15}/>查询 / 核对</button><button type="button" className="button ghost" aria-pressed={mode==='draft'} disabled={busy} onClick={()=>setMode('draft')}><ListChecks size={15}/>拟改账</button></>:<small>单柜查询 · OAK 工单核对</small>}
-      <button type="button" className={`icon-button ${styles.newChat}`} title="新对话" aria-label="新对话" disabled={busy} onClick={()=>{lastLookup.current=undefined;setMessages([]);setError('');setPrompt('');setAttachment('');}}><Plus size={16}/></button></div>
+      <button type="button" className={`icon-button ${styles.newChat}`} title="新对话" aria-label="新对话" disabled={busy||!historyReady} onClick={()=>{lastLookup.current=undefined;setMessages([]);setError('');setPrompt('');setAttachment('');}}><Plus size={16}/></button></div>
       <textarea aria-label="给财务助手的消息" maxLength={7000} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={!transport||mode==='read'?'询问账目，或告诉我哪位司机、哪天的工单要怎么核对':'输入车号、费用周期和金额'}/>
       {attachment&&<details><summary>{attachment.split('\n')[0]} · 发送前预览</summary><pre>{attachment}</pre></details>}
       <footer><div className={styles.controls}><input type="file" hidden ref={fileInput} accept=".xlsx" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;setBusy(true);setError('');setAttachment('');try{setAttachment(await sheetText(file));}catch(err){setError((err as Error).message);}finally{setBusy(false);}}}/><button type="button" className="icon-button" title="附加 Excel" disabled={busy} onClick={()=>fileInput.current?.click()}><FileSpreadsheet size={17}/></button>{attachment&&<button type="button" className="icon-button" title="移除附件" disabled={busy} onClick={()=>setAttachment('')}><X size={15}/></button>}<small>发送至 OpenAI</small></div><button className="button primary" disabled={!ready||busy||!prompt.trim()}><Send size={15}/>发送</button></footer>

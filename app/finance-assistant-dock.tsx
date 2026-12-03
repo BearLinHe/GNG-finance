@@ -7,11 +7,19 @@ import type { AssistantPage } from '@/lib/finance-assistant';
 import styles from './oak-finance-assistant.module.css';
 
 const FinanceAssistant = dynamic(() => import('./oak-finance-assistant'), { loading: () => <p role="status">正在打开助手…</p> });
+const openKey='gng-finance-assistant-open-v1';
 export default function FinanceAssistantDock({ initialOpen, module, title, readPage }: {
   initialOpen:boolean; module:AssistantPage['module']; title:string; readPage:()=>AssistantPage
 }) {
   const [open,setOpen]=useState(initialOpen), [visited,setVisited]=useState(initialOpen);
   const panel=useRef<HTMLDialogElement>(null), launcher=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    try{if(window.sessionStorage.getItem(openKey)==='1'){setVisited(true);setOpen(true);}}catch{/* Storage is optional. */}
+  },[]);
+  function changeOpen(next:boolean){
+    if(next)setVisited(true);setOpen(next);
+    try{if(next)window.sessionStorage.setItem(openKey,'1');else window.sessionStorage.removeItem(openKey);}catch{/* The panel still works. */}
+  }
   useEffect(()=>{
     const el=panel.current;
     if(!el || !open)return;
@@ -21,9 +29,9 @@ export default function FinanceAssistantDock({ initialOpen, module, title, readP
     display();size();media.addEventListener('change',display);window.visualViewport?.addEventListener('resize',size);window.visualViewport?.addEventListener('scroll',size);
     return ()=>{media.removeEventListener('change',display);window.visualViewport?.removeEventListener('resize',size);window.visualViewport?.removeEventListener('scroll',size);el.close();launcher.current?.focus({preventScroll:true});};
   },[open]);
-  const close=()=>setOpen(false);
+  const close=()=>changeOpen(false);
   return <>
-    <button type="button" className={styles.launcher} ref={launcher} aria-label={open?'收起财务助手':'打开财务助手'} title={open?'收起财务助手':'打开财务助手'} aria-expanded={open} aria-controls="finance-assistant-panel" aria-haspopup="dialog" onClick={()=>{setVisited(true);setOpen(!open);}}>
+    <button type="button" className={styles.launcher} ref={launcher} aria-label={open?'收起财务助手':'打开财务助手'} title={open?'收起财务助手':'打开财务助手'} aria-expanded={open} aria-controls="finance-assistant-panel" aria-haspopup="dialog" onClick={()=>changeOpen(!open)}>
       {open?<X size={19}/>:<MessagesSquare size={19}/>}<span>财务助手</span>
     </button>
     <dialog id="finance-assistant-panel" className={styles.panel} ref={panel} aria-label="财务助手" onCancel={e=>{e.preventDefault();close();}} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();close();}}}>

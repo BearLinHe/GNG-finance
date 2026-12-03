@@ -704,6 +704,16 @@ export default function Home() {
     let stored: string | null = null;
     try { stored = window.sessionStorage.getItem(workspaceNavigationKey); } catch { /* URL navigation still works without storage. */ }
     const restored = readWorkspaceNavigation(window.location.search, stored);
+    if(restored.module==='external'&&restored.tab==='container')try{
+      const f=JSON.parse(window.sessionStorage.getItem('gng-profit-filters-v1')??'null');
+      if(f?.kind===restored.containerKind){
+        if(typeof f.search==='string')setContainerSearch(f.search);
+        if(typeof f.customer==='string')setContainerCustomerFilter(f.customer);
+        if(['orderDate','etaDate','pickupDate','unloadDate','returnDeadline'].includes(f.field))setContainerDateField(f.field);
+        if(typeof f.from==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(f.from))setContainerDateFrom(f.from);
+        if(typeof f.to==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(f.to))setContainerDateTo(f.to);
+      }
+    }catch{/* Use the default filters if this tab has no usable snapshot. */}
     setActiveModule(restored.module); setTab(restored.tab); setOakView(restored.oakView === 'assistant' ? 'vehicles' : restored.oakView);
     setLegacyAssistant(restored.module==='oak-transport' && restored.oakView==='assistant');
     setInitialKind(restored.initialKind); setContainerKind(restored.containerKind); setStandardCategory(restored.standardCategory);
@@ -718,6 +728,11 @@ export default function Home() {
     const next = workspaceNavigationUrl(window.location.href,state);
     if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== next) window.history.replaceState(window.history.state,'',next);
   }, [navigationReady,activeModule,tab,initialKind,containerKind,standardCategory,oakView]);
+  useEffect(()=>{
+    if(!navigationReady||activeModule!=='external'||tab!=='container')return;
+    try{window.sessionStorage.setItem('gng-profit-filters-v1',JSON.stringify({kind:containerKind,field:containerDateField,
+      from:containerDateFrom,to:containerDateTo,customer:containerCustomerFilter,search:containerSearch}));}catch{/* Filters are still usable in memory. */}
+  },[navigationReady,activeModule,tab,containerKind,containerDateField,containerDateFrom,containerDateTo,containerCustomerFilter,containerSearch]);
 
   async function loadInitialBills(page = initialPage, pageSize = initialPageSize, force = false) {
     const requestId = initialLoadSeq.current + 1;
