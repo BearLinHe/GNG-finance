@@ -22,6 +22,7 @@ export function validateAssistantPage(raw:unknown):AssistantPage|undefined {
 }
 export type CustomerRankingView = {
   scope:{dateFrom:string;dateTo:string;dateField:string;operationMode:string;search:string;customerName:string};
+  rankRange?:{from:number;to:number};
   leaderboard:{rank:number;customer:string;confirmedNetUSD:number;confirmed:number;pending:number}[];
   pendingOnly:{customer:string;pending:number}[];
 };

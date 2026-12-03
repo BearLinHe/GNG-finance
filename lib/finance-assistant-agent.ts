@@ -27,11 +27,18 @@ export function validTurns(raw:unknown):AssistantTurn[] {
 }
 
 type Dependencies = { fetcher:typeof fetch; driver:typeof queryDriver; ledger:typeof queryLedger; preview:typeof previewDraft; findWork?:typeof findDriverWork; workPreview?:typeof previewWorkBatch; customerProfit?:typeof customerProfitRanking };
-const customerTool = tool('customer_profit_ranking','跨所有页查询 OAK 客户完整净盈亏排名。指定日期时传起止日期；当前周期且页面未选日期时，两个日期传 null，由系统读取最近已登记的仓库核算周期。',{
+const customerTool = tool('customer_profit_ranking','跨所有页查询 OAK 客户净盈亏排名。查具体名次时用 rankFrom、rankTo 读取该区间每位客户的姓名、净盈亏和柜数（含两端及并列）；只要总榜摘要时两者传 null。当前周期且未选日期时两个日期传 null。',{
   dateFrom:optionalText,dateTo:optionalText,dateField:{type:'string',enum:containerDateFields},operationMode:{type:'string',enum:['unload','direct_delivery']},
   search:optionalText,customerName:optionalText,
+  rankFrom:{type:['integer','null'],minimum:1},rankTo:{type:['integer','null'],minimum:1},
 });
-const rankingInstructions='问客户盈利最高、最低或排名，必须先读 current_page，再查 customer_profit_ranking。优先采用用户指定日期，其次采用页面起止日期。特别注意：「当前周期」「本期」且页面显示全部日期（起止都为空），表示最近已登记的仓库核算周期，直接调用排名工具并把两个日期传 null，不要猜自然月，不要追问；只有缺单边日期、没有已登记周期或范围确实不明确才询问。只有明确要求历史全部日期时不可用最近周期冒充全量。保留业务、日期类型、客户和搜索筛选。按工具实际返回日期、覆盖柜数和已确认净盈亏直接说明最高、最低（含并列）和金额，待核不计零，排名不是利润率或单柜平均。有待核柜时注明排名只代表已核算部分。完整排行榜由页面随回复自动列出，不用重复抄表或承诺稍后提供。没有已核算的客户时不报赢家。';
+function requestedRanks(from:unknown,to:unknown) {
+  if(from==null && to==null)return undefined;
+  if(typeof from!=='number'||typeof to!=='number'||!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<1||from>to)
+    throw new AssistantInputError('请提供有效的起止名次；查单个名次时起止填同一数字。');
+  return {from,to};
+}
+const rankingInstructions='问客户盈亏排名，先读 current_page，再查 customer_profit_ranking。明确指定的日期和筛选优先；追问上一张榜的名次时沿用上次查询范围，重新查账，不根据聊天记录猜金额。新查询优先采用页面日期；「当前周期」「本期」且起止均空时，两日期传 null 读取最近登记账期，不猜自然月。不要用最近周期冒充全部历史。保留业务、日期类型、客户和搜索筛选。问最高最低时说明已确认净盈亏和并列；待核不计零。要求具体名次或区间（包括追问“给我2-33的信息”），务必填写对应的 rankFrom 和 rankTo，单名次两者相同，从返回的 leaderboard 回答；若只拿到首末摘要，重新用名次范围查，不让用户导出或上传。名次区间按已排好的名次筛选，不重新编号。区间明细随回复显示；用户明确要求文字时可直接列出。仅实际无匹配名次时说明。';
 const batchTools=[
   tool('find_driver_work','精确查找 OAK 一位司机某天的工单和同批次主作业，按原表实际日期。',{driver:textProp,date:textProp}),
   tool('preview_work_reviews','一次预览本次指令的全部核对项，不保存。taskId 须出自本轮最新查询的当天工单。',{rows:{type:'array',items:object({
@@ -104,9 +111,15 @@ export async function chat(turns:AssistantTurn[],write:boolean,apiKey:string,mod
         evidence.push(`作业 · ${review.task.workDate} · ${review.task.reference || review.task.driverName}`);
       } else if(call.name==='current_page' && page){result=page;evidence.push(`页面摘要 · ${page.title}`);}
       else if(call.name==='customer_profit_ranking' && oakContainers){
-        const {leaderboard,pendingOnly,...ranking}=await (deps.customerProfit??customerProfitRanking)(args);
-        rankings.push({scope:ranking.scope,leaderboard,pendingOnly});
-        result=ranking;evidence.push(`OAK 客户盈亏 · ${ranking.scope.dateFrom} 至 ${ranking.scope.dateTo} · 全部 ${ranking.containers} 柜，${ranking.pendingContainers} 柜待核算`);
+        const {rankFrom,rankTo,...filters}=args;
+        const range=requestedRanks(rankFrom,rankTo);
+        const {leaderboard,pendingOnly,...ranking}=await (deps.customerProfit??customerProfitRanking)(filters);
+        const rows=range?leaderboard.filter(r=>r.rank>=range.from && r.rank<=range.to):leaderboard;
+        rankings.push({scope:ranking.scope,leaderboard:rows,pendingOnly:range?[]:pendingOnly,...(range?{rankRange:range}:{})});
+        // The table always contains all matches. Limit only the detail sent to the model.
+        result=range?{...ranking,rankRange:range,leaderboard:rows.slice(0,100),matchedCustomers:rows.length,
+          remainingInTable:Math.max(0,rows.length-100)}:ranking;
+        evidence.push(`OAK 客户盈亏 · ${ranking.scope.dateFrom} 至 ${ranking.scope.dateTo} · 全部 ${ranking.containers} 柜，${ranking.pendingContainers} 柜待核算`);
       }
       else if(call.name==='driver_profit'){result=await deps.driver(args);evidence.push(`司机盈亏 · ${args.driver} · ${args.dateFrom} 至 ${args.dateTo}`);}
       else if(call.name==='period_ledger'){result=await deps.ledger(args);evidence.push(`期间明细 · ${args.vehicleNumber??'全部车辆'} · ${args.dateFrom} 至 ${args.dateTo}`);}

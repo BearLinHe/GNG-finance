@@ -94,6 +94,28 @@ function simulate(outputs:unknown[][]) {
   };
   return {deps,sent};
 }
+test('follow-up for ranks 2–33 returns the same 32 verified rows to the model and table, including tied ranks',async()=>{
+  const scope={dateFrom:'2026-09-26',dateTo:'2026-10-25',operationMode:'unload',dateField:'pickupDate',search:'',customerName:''};
+  const page={module:'external' as const,title:'拆柜单柜盈亏',facts:'{}'};
+  const history=validTurns([{role:'assistant',content:'上次排行榜查询范围：'+JSON.stringify([scope])},{role:'user',content:'你给我 2 - 33 的信息呀'}]);
+  const rows=Array.from({length:34},(_,i)=>({rank:i===2?2:i+1,customer:'测试'+i,confirmedNetUSD:i===2?14:15-i,confirmed:2,pending:0}));
+  for(const [from,to] of [[2,33],[2,2],[3,3],[35,40]]) {
+    const {deps,sent}=simulate([[call('current_page',{})],[call('customer_profit_ranking',{...scope,rankFrom:from,rankTo:to})],[message]]);
+    deps.customerProfit=async filters=>{
+      assert.deepEqual(filters,scope);
+      return {scope,containers:69,confirmedContainers:68,pendingContainers:1,unnamedContainers:0,customers:35,rankedCustomers:34,
+        highest:[rows[0]],lowest:[rows[33]],leaderboard:rows,pendingOnly:[{customer:'未核',pending:1}]};
+    };
+    const reply=await chat(history,false,'test-key','test-model',deps,page,undefined,true);
+    const model=JSON.parse(sent[2].input.at(-1).output);
+    const expected=rows.filter(r=>r.rank>=from && r.rank<=to);
+    assert.deepEqual(model.leaderboard,expected);
+    assert.deepEqual(reply.rankings,[{scope,rankRange:{from,to},leaderboard:expected,pendingOnly:[]}]);
+    assert.equal(model.matchedCustomers,expected.length);
+    assert.equal(model.remainingInTable,0);
+    if(from===2 && to===33) assert.equal(model.matchedCustomers,32);
+  }
+});
 test('read mode returns evidence and only exposes read tools; rows are not summed by the model',async()=>{
   const {sent,deps}=simulate([[call('period_ledger',{...range,vehicleNumber:'007',category:'fuel'})],[message]]);
   const r=await chat(turns,false,'test-token','test-model',deps);

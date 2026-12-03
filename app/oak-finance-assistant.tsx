@@ -11,9 +11,9 @@ const examples=['比较 David Gao 在 2026 年 8 月和 9 月的工资、油费�
 const usd=(v:number)=>v.toLocaleString('en-US',{style:'currency',currency:'USD'});
 const names={fuel:'油费', insurance:'保险', other:'其他费用'};
 const dateLabels:Record<string,string>={pickupDate:'提柜日期',unloadDate:'拆柜日期',orderDate:'订单日期',etaDate:'ETA',returnDeadline:'还柜期限'};
-function CustomerRanking({scope,leaderboard,pendingOnly}:CustomerRankingView) {
+function CustomerRanking({scope,leaderboard,pendingOnly,rankRange}:CustomerRankingView) {
   return <details open className={styles.ranking}>
-    <summary>客户净盈亏排名 · {leaderboard.length} 位</summary>
+    <summary>客户净盈亏排名{rankRange && ` · 第 ${rankRange.from}–${rankRange.to} 名`} · {leaderboard.length} 位</summary>
     <small>{scope.operationMode==='unload'?'拆柜':'直送'} · {dateLabels[scope.dateField]} · {scope.dateFrom} 至 {scope.dateTo}{scope.customerName && ' · '+scope.customerName}{scope.search && ' · '+scope.search}</small>
     {leaderboard.length>0 && <div className={styles.rankingScroll} tabIndex={0} aria-label="客户盈亏排名">
       <table aria-label="按已核算净盈亏降序"><thead><tr><th>名次</th><th>客户</th><th>已核算 / 待核柜</th><th>净盈亏 USD</th></tr></thead>
@@ -65,7 +65,11 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
   async function send(sample=false){
     if(busy||(!sample&&(!ready||!prompt.trim())))return;
     const content=sample?'查看 David 的本地试算':prompt.trim()+(attachment?'\n\n'+attachment:'');
-    const past=messages.filter(m=>m.scope===module).slice(-8).map(({role,content})=>({role,content}));
+    const past=messages.filter(m=>m.scope===module).slice(-8).map(({role,content,reply})=>({
+      role,content:role==='assistant' && reply?.rankings?.length
+        ? content+'\n上次排行榜查询范围：'+JSON.stringify(reply.rankings.map(({scope,rankRange})=>({...scope,rankRange})))
+        : content
+    }));
     while(past.length && past.reduce((n,m)=>n+m.content.length,content.length)>23500)past.shift();
     setBusy(true);setError('');
     try{
