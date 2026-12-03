@@ -4,6 +4,7 @@ import { checkBatch, localAssistantRequest, prepareEdit, recheckEdit, validateAs
 import { chat, validTurns } from '../lib/finance-assistant-agent';
 import { confirmDraft, discardDraft } from '../lib/finance-assistant-db';
 import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
+import {attachLookup,lookupFilters,lookupSelection} from '../lib/finance-lookup-context';
 
 const range={dateFrom:'2026-11-01',dateTo:'2026-11-30'};
 const raw={...range,vehicleNumber:'007',category:'fuel',recordId:null,amount:44.55,note:'test'};
@@ -55,7 +56,7 @@ test('only OAK exposes full-period customer analysis; neither container page per
     const page={module,title:'单柜核算',facts:JSON.stringify({本页柜数:10})};
     const {sent,deps}=simulate([[call('current_page',{})],[message]]);
     const reply=await chat(turns,false,'test-token','test-model',deps,page);
-    assert.deepEqual(sent[0].tools.map((t:{name:string})=>t.name),module==='external'?['current_page','customer_profit_ranking']:['current_page']);
+    assert.deepEqual(sent[0].tools.map((t:{name:string})=>t.name),module==='external'?['current_page','customer_profit_ranking','customer_containers','container_freight_trace']:['current_page']);
     assert.deepEqual(JSON.parse(sent[1].input.at(-1).output),page);
     assert.deepEqual(reply.evidence,['页面摘要 · 单柜核算']);
     await assert.rejects(chat(turns,true,'test-token','test-model',deps,page),/只支持查询/);
@@ -134,6 +135,41 @@ test('model cannot apply writes; draft tool is rejected in read mode',async()=>{
   assert.equal(r.draft?.rows[0].amount,44.55);
   assert.match(r.text,/尚未入账/);
   assert.deepEqual(draft.sent[0].tools.map((t:{name:string})=>t.name),['driver_profit','period_ledger','prepare_changes']);
+});
+
+test('read-only customer to container to appointment drilldown inherits filters across turns',async()=>{
+  const scope={dateFrom:'2026-09-26',dateTo:'2026-10-25',dateField:'pickupDate',operationMode:'unload',customerName:'测试甲',search:''};
+  const page={module:'external' as const,title:'拆柜单柜盈亏',facts:JSON.stringify({筛选条件:scope})};
+  const {deps}=simulate([[call('customer_containers',{customerName:null})],[message]]);
+  deps.containers=async args=>{
+    assert.deepEqual(args,scope);
+    return {scope,total:1,pending:0,confirmedNetUSD:-10,page:1,hasMore:false,containers:[{sourceOrderId:42,containerNumber:'TEST123',customerName:'测试甲',incomeAmount:20,expenseAmount:30,netProfit:-10}]};
+  };
+  const run=await chat(turns,false,'test','model',deps,page);
+  assert.deepEqual(run.lookup,{scope});
+  const savedPage=attachLookup(page,{selection:lookupSelection(page),lookup:run.lookup!});
+  const trace=simulate([[call('container_freight_trace',{containerNumber:'TEST123',point:'SCK8'})],[message]]);
+  trace.deps.trace=async args=>{
+    assert.equal(args.customerName,scope.customerName);assert.equal(args.dateFrom,scope.dateFrom);
+    assert.equal(args.containerNumber,'TEST123');assert.equal(args.point,'SCK8');
+    return {scope,containerNumber:'TEST123',point:'SCK8',ref:null,sourceOrderId:42,incomeUSD:20,expenseUSD:30,netUSD:-10,
+      cargo:[],appointments:[{id:'1',ref:'DEMO123',point:'SCK8',method:'自提',appointmentDate:null,status:'待处理',enabled:true,rejected:false,
+        totalPallets:3,orderPallets:1,linkedLines:1,delivery:[{id:'2',status:'planned'}],outbound:[]}],splits:[],charges:[],checkedRegisters:[]};
+  };
+  const reply=await chat(turns,false,'test','model',trace.deps,savedPage);
+  assert.equal(reply.draft,undefined);assert.equal(reply.workDraft,undefined);
+  assert.match(reply.evidence![0],/DEMO123/);
+  const follow=attachLookup(page,{selection:lookupSelection(page),lookup:reply.lookup!});
+  const context=lookupFilters({},follow);
+  assert.equal(context.containerNumber,'TEST123');assert.equal(context.point,'SCK8');
+  assert.equal(lookupFilters({customerName:'另一个客户'},follow).containerNumber,null);
+  assert.equal(lookupFilters({containerNumber:'NEW123'},follow).point,null);
+  assert.equal(lookupFilters({ref:'OTHER'},follow).point,null);
+  const changed={...page,facts:JSON.stringify({筛选条件:{...scope,dateTo:'2026-09-30'}})};
+  assert.deepEqual(attachLookup(changed,{selection:lookupSelection(page),lookup:reply.lookup!}),changed);
+  const wrongModule=simulate([[call('container_freight_trace',{})],[message]]);
+  await chat(turns,false,'test','model',wrongModule.deps,{...page,module:'sav'});
+  assert.match(JSON.parse(wrongModule.sent[1].input.at(-1).output).error,/不支持/);
 });
 
 test('task review only suggests fields for the selected leg and refuses unrelated anchors',async()=>{

@@ -26,7 +26,8 @@ export type CustomerRankingView = {
   leaderboard:{rank:number;customer:string;confirmedNetUSD:number;confirmed:number;pending:number}[];
   pendingOnly:{customer:string;pending:number}[];
 };
-export type AssistantReply = { text:string; evidence?:string[]; rankings?:CustomerRankingView[]; draft?:{token:string;rows:EditRow[]}; review?: IncomeReview; workDraft?:WorkDraft };
+export type ContainerLookup = {scope:CustomerRankingView['scope'];containerNumber?:string;point?:string|null;ref?:string|null};
+export type AssistantReply = { text:string; evidence?:string[]; rankings?:CustomerRankingView[]; lookup?:ContainerLookup; draft?:{token:string;rows:EditRow[]}; review?: IncomeReview; workDraft?:WorkDraft };
 export type TaskReviewContext = { task: DriverTask; anchors: DriverTask[] };
 
 export function taskReviewProposal(args: Record<string,unknown>, context: TaskReviewContext): IncomeReview {

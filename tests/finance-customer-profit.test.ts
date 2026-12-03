@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { customerProfitRanking, latestCustomerProfitPeriod, readProfitRange, summarizeCustomerProfits } from '../lib/finance-customer-profit';
+import {matchesFreightKey} from '../lib/finance-container-trace';
+
+test('a freight reference alone is not evidence for another destination or another account',()=>{
+  const pickup={ref:'REF123',account:'107.2.2.1',point:'SCK8'};
+  assert.ok(matchesFreightKey({...pickup,point:' sck8 '},[pickup]));
+  for(const mismatch of [{point:'TCY2'},{account:'107.2.1.2'},{ref:'REF124'}])
+    assert.equal(matchesFreightKey({...pickup,...mismatch},[pickup]),false);
+});
 
 const row = (sourceOrderId:number,customerName:string|null,netProfit:number|null) => ({sourceOrderId,customerName,netProfit});
 test('customer ranking sums confirmed cents, keeps ties and losses, and never ranks an unknown or pending-only customer',()=>{

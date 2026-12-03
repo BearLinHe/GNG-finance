@@ -42,11 +42,11 @@ export function latestCustomerProfitPeriod(standards:PeriodStandard[]) {
 }
 
 type SourcePageRow = {sourceOrderId:number; totalCount:number};
-export async function readProfitRange<T extends SourcePageRow>(
+export async function readProfitRange<T extends SourcePageRow, R extends ProfitRow>(
   readPage:(page:number,pageSize:number)=>Promise<T[]>,
-  price:(batch:T[])=>Promise<ProfitRow[]>
+  price:(batch:T[])=>Promise<R[]>
 ) {
-  const rows:ProfitRow[] = [], seen = new Set<number>();
+  const rows:R[] = [], seen = new Set<number>();
   const pageSize = 300;
   let expected:number|undefined;
   for(let page=1;;page++) {
@@ -62,13 +62,13 @@ export async function readProfitRange<T extends SourcePageRow>(
     if (batch.length) {
       const priced = await price(batch);
       if (priced.length!==batch.length) throw new AssistantInputError('部分柜未完成核算查询，请重试');
-      for (const {sourceOrderId,customerName,netProfit} of priced) rows.push({sourceOrderId,customerName,netProfit});
+      rows.push(...priced);
     }
     if(rows.length===expected) return rows;
   }
 }
 
-export async function customerProfitRanking(args:Record<string,unknown>) {
+export async function customerProfitScope(args:Record<string,unknown>) {
   const explicit = args.dateFrom===null && args.dateTo===null ? null : dateRange(args);
   const {operationMode,dateField} = args;
   if ((operationMode!=='unload' && operationMode!=='direct_delivery') ||
@@ -86,6 +86,12 @@ export async function customerProfitRanking(args:Record<string,unknown>) {
   if(explicit)checkRange(explicit);
   const standards = await listExpenseStandards();
   const scope = {...(explicit??checkRange(latestCustomerProfitPeriod(standards))),dateField:String(dateField),operationMode,search,customerName};
-  const rows = await readProfitRange((page,pageSize)=>searchSourceContainerProfitRows({...scope,page,pageSize}), batch=>priceContainerRows(batch,standards));
+  return {scope,standards};
+}
+
+export async function customerProfitRanking(args:Record<string,unknown>) {
+  const {scope,standards}=await customerProfitScope(args);
+  const rows = await readProfitRange((page,pageSize)=>searchSourceContainerProfitRows({...scope,page,pageSize}), async batch=>
+    (await priceContainerRows(batch,standards)).map(({sourceOrderId,customerName,netProfit})=>({sourceOrderId,customerName,netProfit})));
   return {scope,...summarizeCustomerProfits(rows)};
 }

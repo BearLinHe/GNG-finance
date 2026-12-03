@@ -783,8 +783,40 @@ export async function searchSourceInitialBills(params: {
   });
 }
 
+// Keep the order's scheduled pallets separate from the whole appointment and from actual loading.
+export function getOrderDispatchEvidence(orderId:number) {
+  return withReadonlySource(async client=>{
+    const cargo=await client.query<{detailId:string;point:string|null;estimatedPallets:number|null}>(
+      `select od.id::text "detailId",coalesce(l.location_code,l.name) point,od.estimated_pallets::float8 "estimatedPallets"
+       from public.order_detail od left join public.locations l on l.location_id=od.delivery_location_id
+       where od.order_id=$1 order by od.id`,[orderId]);
+    const trips=await client.query<{
+      id:string;ref:string|null;point:string|null;method:string|null;appointmentDate:string|null;status:string|null;
+      enabled:boolean|null;rejected:boolean|null;totalPallets:number|null;orderPallets:number|null;linkedLines:number;
+      delivery:{id:string;status:string|null}[];outbound:{id:string;status:string|null;actualLoadTime:string|null;hasBol:boolean}[];
+    }>(`with lines as (
+        select adl.appointment_id,count(*)::int n,
+          case when count(adl.estimated_pallets)=count(*) then sum(adl.estimated_pallets)::float8 end pallets
+        from oms.appointment_detail_lines adl join public.order_detail od on od.id=adl.order_detail_id
+        where od.order_id=$1 group by adl.appointment_id)
+      select a.appointment_id::text id,a.reference_number ref,coalesce(l.location_code,l.name) point,
+        a.delivery_method method,coalesce(a.confirmed_start,a.requested_start)::text "appointmentDate",
+        a.status,a.enabled,a.rejected,a.total_pallets::float8 "totalPallets",lines.pallets "orderPallets",coalesce(lines.n,0) "linkedLines",
+        coalesce((select jsonb_agg(jsonb_build_object('id',dm.delivery_id::text,'status',dm.status) order by dm.delivery_id)
+          from tms.delivery_management dm where dm.appointment_id=a.appointment_id),'[]'::jsonb) delivery,
+        coalesce((select jsonb_agg(jsonb_build_object('id',s.outbound_shipment_id::text,'status',s.status,
+          'actualLoadTime',s.actual_load_time::text,'hasBol',s.bol_document_id is not null) order by s.outbound_shipment_id)
+          from wms.outbound_shipments s where s.appointment_id=a.appointment_id),'[]'::jsonb) outbound
+      from oms.delivery_appointments a left join lines using(appointment_id)
+      left join public.locations l on l.location_id=a.location_id
+      where lines.n is not null or a.order_id=$1 order by a.appointment_id`,[orderId]);
+    return {cargo:cargo.rows,appointments:trips.rows};
+  });
+}
+
 export async function searchSourceContainerProfitRows(params: {
   search?: string;
+  exactContainer?: string;
   customerName?: string;
   dateField?: string;
   dateFrom?: string;
@@ -828,6 +860,7 @@ export async function searchSourceContainerProfitRows(params: {
             where ir.order_id = o.order_id
           ) inbound on true
           where lower(trim(coalesce(o.status, ''))) not in ('archived', 'cancelled', 'canceled')
+            and ($9::text is null or upper(trim(o.order_number)) = $9)
             and exists (
               select 1 from public.order_detail od_exists where od_exists.order_id = o.order_id
             )
@@ -976,7 +1009,7 @@ export async function searchSourceContainerProfitRows(params: {
         ) invoice on true
         order by f.order_date desc nulls last, f.order_id desc
       `,
-      [search, pageSize, offset, operationMode, customerName, dateField, dateFrom, dateTo]
+      [search, pageSize, offset, operationMode, customerName, dateField, dateFrom, dateTo, params.exactContainer || null]
     );
 
     return result.rows.map(normalizeInitialBill);

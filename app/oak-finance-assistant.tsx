@@ -2,9 +2,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardList, FileSpreadsheet, History, ListChecks, Plus, Send, X } from 'lucide-react';
 import type { AssistantPage, AssistantReply, AssistantTurn, CustomerRankingView } from '@/lib/finance-assistant';
+import {attachLookup,lookupSelection} from '@/lib/finance-lookup-context';
 import styles from './oak-finance-assistant.module.css';
 
-type Message=AssistantTurn & { scope:AssistantPage['module']; reply?:AssistantReply; saved?:string[]; cancelled?:boolean };
+type Message=AssistantTurn & { scope:AssistantPage['module']; selection?:string; reply?:AssistantReply; saved?:string[]; cancelled?:boolean };
 const scopes={'oak-transport':'OAK 运输部',external:'OAK 单柜',sav:'SAV 单柜'};
 const path='/api/finance-assistant';
 const examples=['比较 David Gao 在 2026 年 8 月和 9 月的工资、油费和盈亏，列出待核对项。','总结 2026 年 9 月完整账期的车队油费和保险，给出分项合计。'];
@@ -58,6 +59,7 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
   const [mode,setMode]=useState<'read'|'draft'>('read'),[ready,setReady]=useState<boolean|null>(null);
   const [messages,setMessages]=useState<Message[]>([]),[prompt,setPrompt]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [attachment,setAttachment]=useState('');const fileInput=useRef<HTMLInputElement>(null),end=useRef<HTMLDivElement>(null);
+  const lastLookup=useRef<{selection:string;lookup:NonNullable<AssistantReply['lookup']>}>();
   useEffect(()=>{const controller=new AbortController();fetch(path,{signal:controller.signal,cache:'no-store'}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error);setReady(d.configured);}).catch(e=>{if(!controller.signal.aborted){setReady(false);setError(e.message);}});return ()=>controller.abort();},[]);
   function report(e:unknown){setError(e instanceof Error?e.message:'请求失败');}
   useEffect(()=>{const history=end.current?.parentElement;if(history)history.scrollTop=history.scrollHeight;},[messages.length]);
@@ -65,7 +67,8 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
   async function send(sample=false){
     if(busy||(!sample&&(!ready||!prompt.trim())))return;
     const content=sample?'查看 David 的本地试算':prompt.trim()+(attachment?'\n\n'+attachment:'');
-    const past=messages.filter(m=>m.scope===module).slice(-8).map(({role,content,reply})=>({
+    const selected=readPage(), selection=lookupSelection(selected);
+    const past=messages.filter(m=>m.scope===module && (module!=='external'||m.selection===selection)).slice(-8).map(({role,content,reply})=>({
       role,content:role==='assistant' && reply?.rankings?.length
         ? content+'\n上次排行榜查询范围：'+JSON.stringify(reply.rankings.map(({scope,rankRange})=>({...scope,rankRange})))
         : content
@@ -73,8 +76,10 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
     while(past.length && past.reduce((n,m)=>n+m.content.length,content.length)>23500)past.shift();
     setBusy(true);setError('');
     try{
-      const reply=await post<AssistantReply>(sample?{action:'sample'}:{action:'chat',mode:transport&&mode==='draft'?'draft':'assistant',page:readPage(),messages:[...past,{role:'user',content}]});
-      setMessages(current=>[...current.map(m=>m.scope===module&&(m.reply?.draft||m.reply?.workDraft)&&!m.saved?{...m,cancelled:true}:m),{role:'user',scope:module,content},{role:'assistant',scope:module,content:reply.text,reply}]);
+      if(lastLookup.current?.selection!==selection)lastLookup.current=undefined;
+      const reply=await post<AssistantReply>(sample?{action:'sample'}:{action:'chat',mode:transport&&mode==='draft'?'draft':'assistant',page:attachLookup(selected,lastLookup.current),messages:[...past,{role:'user',content}]});
+      if(reply.lookup)lastLookup.current={selection,lookup:reply.lookup};
+      setMessages(current=>[...current.map(m=>m.scope===module&&(m.reply?.draft||m.reply?.workDraft)&&!m.saved?{...m,cancelled:true}:m),{role:'user',scope:module,selection,content},{role:'assistant',scope:module,selection,content:reply.text,reply}]);
       if(!sample){setPrompt('');setAttachment('');}
     }catch(e){report(e);}finally{setBusy(false);}
   }
@@ -118,7 +123,7 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
     {error&&<p role="alert" className="error">{error}</p>}
     <form className={styles.composer} onSubmit={e=>{e.preventDefault();void send();}}>
       <div className={styles.controls}>{transport?<><button type="button" className="button ghost" aria-pressed={mode==='read'} disabled={busy} onClick={()=>setMode('read')}><ClipboardList size={15}/>查询 / 核对</button><button type="button" className="button ghost" aria-pressed={mode==='draft'} disabled={busy} onClick={()=>setMode('draft')}><ListChecks size={15}/>拟改账</button></>:<small>单柜查询 · OAK 工单核对</small>}
-      <button type="button" className={`icon-button ${styles.newChat}`} title="新对话" aria-label="新对话" disabled={busy} onClick={()=>{setMessages([]);setError('');setPrompt('');setAttachment('');}}><Plus size={16}/></button></div>
+      <button type="button" className={`icon-button ${styles.newChat}`} title="新对话" aria-label="新对话" disabled={busy} onClick={()=>{lastLookup.current=undefined;setMessages([]);setError('');setPrompt('');setAttachment('');}}><Plus size={16}/></button></div>
       <textarea aria-label="给财务助手的消息" maxLength={7000} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={!transport||mode==='read'?'询问账目，或告诉我哪位司机、哪天的工单要怎么核对':'输入车号、费用周期和金额'}/>
       {attachment&&<details><summary>{attachment.split('\n')[0]} · 发送前预览</summary><pre>{attachment}</pre></details>}
       <footer><div className={styles.controls}><input type="file" hidden ref={fileInput} accept=".xlsx" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;setBusy(true);setError('');setAttachment('');try{setAttachment(await sheetText(file));}catch(err){setError((err as Error).message);}finally{setBusy(false);}}}/><button type="button" className="icon-button" title="附加 Excel" disabled={busy} onClick={()=>fileInput.current?.click()}><FileSpreadsheet size={17}/></button>{attachment&&<button type="button" className="icon-button" title="移除附件" disabled={busy} onClick={()=>setAttachment('')}><X size={15}/></button>}<small>发送至 OpenAI</small></div><button className="button primary" disabled={!ready||busy||!prompt.trim()}><Send size={15}/>发送</button></footer>

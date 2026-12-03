@@ -55,11 +55,19 @@ const shipments=new Map();
 for(const [code,sheetName,idCol,amountCol,pointCol] of [
   [truck,"OAK车队运输服务费-送目标仓","ISA/预约号","价格","目的地"],[pickup,"亚马逊自提","Shipment ID","Amount paid","Shipment delivery location"]]){
   const s=sheet(finance,sheetName);const [ic,ac,pc]=[idCol,amountCol,pointCol].map(c=>column(s,c));
+  const optionalColumn=label=>s.getRow(1).values.findIndex(v=>v===label);
+  const invoiceCol=optionalColumn("Invoice ID"),paidCol=optionalColumn("Date paid");
   s.eachRow((r,n)=>{
     if(n===1)return;const ref=text(r.getCell(ic));const amount=value(r.getCell(ac));
     if(!ref){assert.ok(!amount||!text(r.getCell(pc)),"存在有费用无预约的行");return;}
     const key=code+":"+ref;assert.ok(!shipments.has(key),"财务预约重复，需要独立趟次编号："+ref);
-    shipments.set(key,{code,ref,point:text(r.getCell(pc)),cents:cents(amount),split:0,containers:new Set()});
+    const payment={};
+    if(code===pickup && invoiceCol>0 && text(r.getCell(invoiceCol)))payment.invoiceId=text(r.getCell(invoiceCol));
+    if(code===pickup && paidCol>0){
+      const paid=value(r.getCell(paidCol));
+      if(paid)payment.paidAt=paid instanceof Date?paid.toISOString():String(paid).trim();
+    }
+    shipments.set(key,{code,ref,point:text(r.getCell(pc)),cents:cents(amount),payment,split:0,containers:new Set()});
   });
 }
 const detail=sheet(review,"本期分柜明细");
@@ -71,13 +79,13 @@ detail.eachRow((r,n)=>{
   const amount=cents(value(r.getCell(9)));fee.split+=amount;fee.containers.add(container);
   const basis=text(r.getCell(5)),weight=Number(value(r.getCell(7))),den=Number(value(r.getCell(8)));
   assert.ok(weight>0 && weight<=den);
-  byCode[code].rows.push({ref,container,cents:amount,point:fee.point,basis:`${basis} ${weight}/${den} · ${text(r.getCell(10))}`});
+  byCode[code].rows.push({ref,container,cents:amount,point:fee.point,...fee.payment,basis:`${basis} ${weight}/${den} · ${text(r.getCell(10))}`});
 });
 const decisions=sheet(review,"本次核对"), holds=new Set();
 decisions.eachRow(r=>{if(text(r.getCell(4))==="待定"){
   const ref=text(r.getCell(1)),code={"卡派":truck,"自提":pickup}[text(r.getCell(2))],key=code+":"+ref;
   const fee=shipments.get(key);assert.ok(fee && !holds.has(key) && fee.cents===cents(value(r.getCell(7))) && !fee.containers.size);
-  holds.add(key);byCode[code].pending.push({ref,cents:fee.cents,point:fee.point});
+  holds.add(key);byCode[code].pending.push({ref,cents:fee.cents,point:fee.point,...fee.payment});
 }});
 for(const [key,f] of shipments) assert.ok(holds.has(key)||f.split===f.cents && f.containers.size,"预约金额不平："+f.ref);
 for(const [code,group] of Object.entries(byCode)){
