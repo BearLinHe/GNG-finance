@@ -1,7 +1,8 @@
 import { AssistantInputError, dateRange } from './finance-assistant';
 import { priceContainerRows } from './container-profit-rows';
 import { searchSourceContainerProfitRows } from './source-db';
-import { listExpenseStandards } from './system-db';
+import { listExpenseStandards, type ExpenseStandard } from './system-db';
+import { registeredWarehousePeriods } from './warehouse-accounts';
 
 export const containerDateFields = ['pickupDate','unloadDate','orderDate','etaDate','returnDeadline'] as const;
 type ProfitRow = { sourceOrderId:number; customerName:string|null; netProfit:number|null };
@@ -19,10 +20,25 @@ export function summarizeCustomerProfits(rows:ProfitRow[]) {
     groups.set(customer,group);
   }
   const ranked = [...groups.values()].filter(c=>c.confirmed).sort((a,b)=>b.cents-a.cents||a.customer.localeCompare(b.customer));
-  const at = (value:number|undefined) => ranked.filter(c=>c.cents===value).map(({cents,...c})=>({...c,confirmedNetUSD:cents/100}));
+  let rank = 0;
+  const leaderboard = ranked.map(({cents,...c},i)=>{
+    if (!i || cents!==ranked[i-1].cents) rank=i+1;
+    return {...c,rank,confirmedNetUSD:cents/100};
+  });
+  const pendingOnly = [...groups.values()].filter(c=>!c.confirmed).map(({customer,pending})=>({customer,pending})).sort((a,b)=>a.customer.localeCompare(b.customer));
+  const at = (value:number|undefined) => leaderboard.filter(c=>c.rank===value);
   return {containers:rows.length, confirmedContainers:rows.length-pending, pendingContainers:pending,
     unnamedContainers:unnamed, customers:groups.size, rankedCustomers:ranked.length,
-    highest:at(ranked[0]?.cents), lowest:at(ranked.at(-1)?.cents)};
+    highest:at(1), lowest:at(leaderboard.at(-1)?.rank), leaderboard, pendingOnly};
+}
+
+type PeriodStandard = Pick<ExpenseStandard,'category'|'standard_kind'|'account_code'|'period_start'|'period_end'>;
+export function latestCustomerProfitPeriod(standards:PeriodStandard[]) {
+  const [period]=registeredWarehousePeriods(standards.flatMap(s=>
+    s.category==='warehouse' && s.standard_kind==='monthly' && s.account_code && s.period_start && s.period_end
+      ? [{start:s.period_start,end:s.period_end}] : []));
+  if(!period) throw new AssistantInputError('目前没有已登记的仓库核算周期，请指定起止日期。');
+  return {dateFrom:period.start,dateTo:period.end};
 }
 
 type SourcePageRow = {sourceOrderId:number; totalCount:number};
@@ -53,8 +69,7 @@ export async function readProfitRange<T extends SourcePageRow>(
 }
 
 export async function customerProfitRanking(args:Record<string,unknown>) {
-  const {dateFrom,dateTo} = dateRange(args);
-  if (Date.parse(dateTo)-Date.parse(dateFrom)>92*86400000) throw new AssistantInputError('一次最多分析 93 天，请缩小日期范围');
+  const explicit = args.dateFrom===null && args.dateTo===null ? null : dateRange(args);
   const {operationMode,dateField} = args;
   if ((operationMode!=='unload' && operationMode!=='direct_delivery') ||
       !containerDateFields.some(f=>f===dateField)) throw new AssistantInputError('请明确业务和日期类型');
@@ -63,8 +78,14 @@ export async function customerProfitRanking(args:Record<string,unknown>) {
     if (typeof v!=='string'||v.length>120) throw new AssistantInputError('筛选内容无效');
     return v.trim();
   };
-  const scope = {dateFrom,dateTo,dateField:String(dateField),operationMode,search:filter(args.search),customerName:filter(args.customerName)};
+  const search=filter(args.search),customerName=filter(args.customerName);
+  const checkRange=(range:{dateFrom:string;dateTo:string})=>{
+    if (Date.parse(range.dateTo)-Date.parse(range.dateFrom)>92*86400000) throw new AssistantInputError('一次最多分析 93 天，请缩小日期范围');
+    return range;
+  };
+  if(explicit)checkRange(explicit);
   const standards = await listExpenseStandards();
+  const scope = {...(explicit??checkRange(latestCustomerProfitPeriod(standards))),dateField:String(dateField),operationMode,search,customerName};
   const rows = await readProfitRange((page,pageSize)=>searchSourceContainerProfitRows({...scope,page,pageSize}), batch=>priceContainerRows(batch,standards));
   return {scope,...summarizeCustomerProfits(rows)};
 }

@@ -20,6 +20,15 @@
 .turn b { font-size:12px; color:#28675d; }
 .turn p, .composer pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:14px; line-height:1.6; margin:6px 0; }
 .turn small { display:block; overflow-wrap:anywhere; }
+.ranking { margin:10px 0; font-size:13px; }
+.ranking summary { cursor:pointer; font-weight:600; }
+.ranking small { margin:5px 0; }
+.rankingScroll { max-height:240px; overflow:auto; }
+.ranking table { width:100%; border-collapse:separate; border-spacing:0; font-size:12px; font-variant-numeric:tabular-nums; }
+.ranking th,.ranking td { padding:6px 4px; text-align:right; border-bottom:1px solid var(--line); }
+.ranking th { position:sticky; top:0; background:#f4f7f9; }
+.ranking th:nth-child(2),.ranking td:nth-child(2) { text-align:left; overflow-wrap:anywhere; }
+.ranking td:last-child { white-space:nowrap; }
 .workPreview { list-style:none; margin:10px 0; padding:0; }
 .workPreview li { display:grid; gap:4px; border-top:1px solid var(--line); padding:10px 0; font-size:13px; overflow-wrap:anywhere; }
 .workPreview span { color:var(--muted); font-size:12px; }

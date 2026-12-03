@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { customerProfitRanking, readProfitRange, summarizeCustomerProfits } from '../lib/finance-customer-profit';
+import { customerProfitRanking, latestCustomerProfitPeriod, readProfitRange, summarizeCustomerProfits } from '../lib/finance-customer-profit';
 
 const row = (sourceOrderId:number,customerName:string|null,netProfit:number|null) => ({sourceOrderId,customerName,netProfit});
 test('customer ranking sums confirmed cents, keeps ties and losses, and never ranks an unknown or pending-only customer',()=>{
@@ -10,7 +10,9 @@ test('customer ranking sums confirmed cents, keeps ties and losses, and never ra
   ]);
   assert.deepEqual(new Set(result.highest.map(c=>c.customer)),new Set(['甲','乙']));
   assert.equal(result.highest[0].confirmedNetUSD,15.63);
-  assert.deepEqual(result.lowest,[{customer:'丙',confirmed:1,pending:0,confirmedNetUSD:-0.42}]);
+  assert.deepEqual(result.lowest,[{customer:'丙',rank:4,confirmed:1,pending:0,confirmedNetUSD:-0.42}]);
+  assert.deepEqual(result.leaderboard.map(r=>[r.rank,r.confirmedNetUSD]),[[1,15.63],[1,15.63],[3,0],[4,-0.42]]);
+  assert.deepEqual(result.pendingOnly,[{customer:'丁',pending:1}]);
   assert.equal(result.unnamedContainers,1);
   assert.equal(result.rankedCustomers,4);
   assert.equal(result.confirmedContainers,6);
@@ -19,6 +21,13 @@ test('customer ranking sums confirmed cents, keeps ties and losses, and never ra
     const {highest,lowest}=summarizeCustomerProfits(rows);
     assert.deepEqual([highest,lowest],[[],[]]);
   }
+});
+test('current means the latest distinct registered warehouse period, not calendar month or transport periods',()=>{
+  const oct={category:'warehouse',standard_kind:'monthly',account_code:'107.2.5',period_start:'2026-09-26',period_end:'2026-10-25'} as const;
+  const future={...oct,period_start:'2026-11-26',period_end:'2026-12-25'};
+  assert.deepEqual(latestCustomerProfitPeriod([{...future,category:'transport'},oct,{...oct,period_start:'2026-08-26',period_end:'2026-09-25'},oct,
+    {...future,account_code:null},{...future,standard_kind:'fixed'}]),{dateFrom:oct.period_start,dateTo:oct.period_end});
+  assert.throws(()=>latestCustomerProfitPeriod([]),/没有已登记/);
 });
 test('last page can overturn the first 300; incomplete, duplicate and oversized ranges are rejected',async()=>{
   const data=Array.from({length:301},(_,i)=>({...row(i+1,i===300?'乙':'甲',i===300?401:1),totalCount:301}));
@@ -32,6 +41,6 @@ test('last page can overturn the first 300; incomplete, duplicate and oversized 
 });
 test('invalid scope is rejected before reading finance records',async()=>{
   const scope={dateFrom:'2026-09-26',dateTo:'2026-10-25',operationMode:'unload',dateField:'pickupDate'};
-  for(const invalid of [{dateTo:'2027-09-26'},{dateField:'wrong'},{operationMode:'other'},{search:999}])
+  for(const invalid of [{dateTo:'2027-09-26'},{dateTo:null},{dateFrom:null},{dateField:'wrong'},{operationMode:'other'},{search:999}])
     await assert.rejects(customerProfitRanking({...scope,...invalid}));
 });

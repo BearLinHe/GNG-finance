@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardList, FileSpreadsheet, History, ListChecks, Plus, Send, X } from 'lucide-react';
-import type { AssistantPage, AssistantReply, AssistantTurn } from '@/lib/finance-assistant';
+import type { AssistantPage, AssistantReply, AssistantTurn, CustomerRankingView } from '@/lib/finance-assistant';
 import styles from './oak-finance-assistant.module.css';
 
 type Message=AssistantTurn & { scope:AssistantPage['module']; reply?:AssistantReply; saved?:string[]; cancelled?:boolean };
@@ -10,6 +10,18 @@ const path='/api/finance-assistant';
 const examples=['比较 David Gao 在 2026 年 8 月和 9 月的工资、油费和盈亏，列出待核对项。','总结 2026 年 9 月完整账期的车队油费和保险，给出分项合计。'];
 const usd=(v:number)=>v.toLocaleString('en-US',{style:'currency',currency:'USD'});
 const names={fuel:'油费', insurance:'保险', other:'其他费用'};
+const dateLabels:Record<string,string>={pickupDate:'提柜日期',unloadDate:'拆柜日期',orderDate:'订单日期',etaDate:'ETA',returnDeadline:'还柜期限'};
+function CustomerRanking({scope,leaderboard,pendingOnly}:CustomerRankingView) {
+  return <details open className={styles.ranking}>
+    <summary>客户净盈亏排名 · {leaderboard.length} 位</summary>
+    <small>{scope.operationMode==='unload'?'拆柜':'直送'} · {dateLabels[scope.dateField]} · {scope.dateFrom} 至 {scope.dateTo}{scope.customerName && ' · '+scope.customerName}{scope.search && ' · '+scope.search}</small>
+    {leaderboard.length>0 && <div className={styles.rankingScroll} tabIndex={0} aria-label="客户盈亏排名">
+      <table aria-label="按已核算净盈亏降序"><thead><tr><th>名次</th><th>客户</th><th>已核算 / 待核柜</th><th>净盈亏 USD</th></tr></thead>
+        <tbody>{leaderboard.map(r=><tr key={r.customer}><td>{r.rank}</td><td>{r.customer}</td><td>{r.confirmed} / {r.pending}</td><td>{usd(r.confirmedNetUSD)}</td></tr>)}</tbody></table>
+    </div>}
+    {pendingOnly.length>0 && <small>仅有待核柜，不参与排名：{pendingOnly.map(c=>c.customer+'（'+c.pending+' 柜）').join('、')}</small>}
+  </details>;
+}
 async function post<T,>(body:unknown):Promise<T>{
   const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await response.json();if(!response.ok)throw new Error(data.error||'请求失败');return data;
@@ -85,6 +97,7 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
         <button className="button ghost" disabled={busy} onClick={()=>{setMode('read');setPrompt('查一下刘嘉耀 2026 年 9 月 15 日的工单，列出待核对的收入。');}}>按司机核对工单</button>
         {transport&&examples.map((s,i)=><button key={s} className="button ghost" disabled={busy} onClick={()=>{setMode('read');setPrompt(s);}}>{i?'车队费用汇总':'比较司机盈亏'}</button>)}</div></div>}
       {messages.map((m,i)=><article key={i} className={styles.turn}><b>{m.role==='user'?'你':'财务助手'} · {scopes[m.scope]}</b><p>{m.content}</p>
+        {m.reply?.rankings?.map((ranking,n)=><CustomerRanking key={n} {...ranking}/>)}
         {m.reply?.evidence?.map((s,n)=><small key={n}>{s}</small>)}
         {m.reply?.workDraft&&<><ol className={styles.workPreview} aria-label="OAK 工单收入变更预览">{m.reply.workDraft.rows.map(r=><li key={r.id}>
           <strong>{r.work} · {r.reference}</strong><span>{r.driver} · {r.date} · #{r.id}</span><span>{r.route}</span>

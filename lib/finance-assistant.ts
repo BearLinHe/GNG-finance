@@ -20,7 +20,12 @@ export function validateAssistantPage(raw:unknown):AssistantPage|undefined {
     throw new AssistantInputError('页面摘要无效，请刷新页面后重试');
   return {module:page.module!,title:page.title,facts:page.facts};
 }
-export type AssistantReply = { text:string; evidence?:string[]; draft?:{token:string;rows:EditRow[]}; review?: IncomeReview; workDraft?:WorkDraft };
+export type CustomerRankingView = {
+  scope:{dateFrom:string;dateTo:string;dateField:string;operationMode:string;search:string;customerName:string};
+  leaderboard:{rank:number;customer:string;confirmedNetUSD:number;confirmed:number;pending:number}[];
+  pendingOnly:{customer:string;pending:number}[];
+};
+export type AssistantReply = { text:string; evidence?:string[]; rankings?:CustomerRankingView[]; draft?:{token:string;rows:EditRow[]}; review?: IncomeReview; workDraft?:WorkDraft };
 export type TaskReviewContext = { task: DriverTask; anchors: DriverTask[] };
 
 export function taskReviewProposal(args: Record<string,unknown>, context: TaskReviewContext): IncomeReview {
