@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import ExcelJS from "exceljs";
 import { parseWarehouseWorkbook } from "../lib/warehouse-expense-import";
-import { accountingPeriod, currentAccountingPeriod, recentAccountingPeriods, accountTotal, checkWarehouseChanges, validatePeriod, validateAccountRows } from "../lib/warehouse-accounts";
+import { accountingPeriod, currentAccountingPeriod, registeredWarehousePeriods, accountTotal, checkWarehouseChanges, validatePeriod, validateAccountRows } from "../lib/warehouse-accounts";
 import { periodExpenseInput } from "../lib/period-expense-input";
 
 async function workbook(data: unknown[][], period?: string) {
@@ -55,14 +55,13 @@ test("manual entries require valid dates, cents and a leaf account", () => {
   assert.throws(()=>periodExpenseInput({...data,category:"warehouse"}));
 });
 
-test("pickup shortcuts list twelve consecutive closing periods, rolling over on the 26th", () => {
-  const before = recentAccountingPeriods(new Date(2026, 11, 25));
-  const after = recentAccountingPeriods(new Date(2026, 11, 26));
-  assert.equal(after.length, 12);
-  assert.deepEqual(after[0], { start: "2026-12-26", end: "2027-01-25" });
-  assert.deepEqual(after.slice(1), before.slice(0, 11));
-  assert.deepEqual(after[3], { start: "2026-09-26", end: "2026-10-25" });
-  assert.deepEqual(after.at(-1), { start: "2026-01-26", end: "2026-02-25" });
+test("pickup shortcuts include only distinct registered date ranges, without filling missing months", () => {
+  const october = { start: "2026-09-26", end: "2026-10-25" };
+  const custom = { start: "2026-10-01", end: "2026-10-25" };
+  const january = { start: "2026-12-26", end: "2027-01-25" };
+  assert.deepEqual(registeredWarehousePeriods([]), []);
+  assert.deepEqual(registeredWarehousePeriods([october, october]), [october]);
+  assert.deepEqual(registeredWarehousePeriods([october, january, custom, october]), [january, custom, october]);
 });
 
 test("saves are repeatable without double posting; overlapping periods and stale edits are rejected", () => {

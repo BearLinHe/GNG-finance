@@ -4,14 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { Pencil, RotateCcw, Save, Upload, X } from "lucide-react";
 import { money } from "@/lib/money";
 import { freightAccounts } from "@/lib/warehouse-freight";
-import { accountTotal, currentAccountingPeriod, leafAccounts, validateAccountRows, validatePeriod, warehouseAccounts,
+import { accountTotal, currentAccountingPeriod, leafAccounts, registeredWarehousePeriods, validateAccountRows, validatePeriod, warehouseAccounts, warehousePeriodKey as key,
   type AccountAmount, type WarehouseChange, type WarehousePeriod, type WarehousePreview } from "@/lib/warehouse-accounts";
 import { useFinancePageFacts } from "./finance-page-context";
 import "./warehouse-expense-periods.css";
 
 type Posted = WarehousePeriod & AccountAmount & {freightTotalCents?:number|null; pending?:{ref:string; cents:number}[]};
 const url = "/api/warehouse-expense-periods";
-const key = (p: WarehousePeriod) => p.start + "/" + p.end;
 
 async function responseJson<T>(res: Response): Promise<T> {
   const body = await res.json();
@@ -38,13 +37,13 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
     fetch(url, { cache: "no-store" }).then(responseJson<{ rows: Posted[] }>).then(data => {
       if (!active) return;
       setPosted(data.rows); setReady(true); setError("");
-      const latest = [...data.rows].sort((a,b) => key(b).localeCompare(key(a)))[0];
+      const latest = registeredWarehousePeriods(data.rows)[0];
       if (latest) setPeriod({ start: latest.start, end: latest.end });
     }).catch(err => { if (active) setError(err.message); });
     return () => { active = false; };
   }, [reload]);
 
-  const periods = [...new Set(posted.map(key))].sort().reverse();
+  const periods = registeredWarehousePeriods(posted).map(key);
   const periodRows = posted.filter(r => key(r) === key(period));
   const existing = new Map(periodRows.map(r => [r.code, r.amount]));
   const rawValue = (code: string) => draft[code] ?? existing.get(code)?.toString() ?? "";

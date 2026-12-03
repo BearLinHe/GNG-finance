@@ -28,7 +28,7 @@ import {
   XCircle
 } from "lucide-react";
 import { money } from "@/lib/money";
-import { recentAccountingPeriods } from "@/lib/warehouse-accounts";
+import { registeredWarehousePeriods, warehousePeriodKey, type WarehousePeriod } from "@/lib/warehouse-accounts";
 import OperatingStandards, { type StandardCategory } from "./operating-standards";
 import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
@@ -655,7 +655,9 @@ export default function Home() {
   const [containerDateField, setContainerDateField] = useState<InitialDateField>("pickupDate");
   const [containerDateFrom, setContainerDateFrom] = useState("");
   const [containerDateTo, setContainerDateTo] = useState("");
-  const pickupPeriods = activeModule === "external" && tab === "container" ? recentAccountingPeriods() : [];
+  const [pickupPeriods, setPickupPeriods] = useState<WarehousePeriod[]>([]);
+  const [pickupPeriodsError, setPickupPeriodsError] = useState(false);
+  const [periodReload, setPeriodReload] = useState(0);
   const pickupPeriod = containerDateField === "pickupDate"
     ? pickupPeriods.find(p => p.start === containerDateFrom && p.end === containerDateTo) : undefined;
   const [initialKind, setInitialKind] = useState<InitialBillKind>("unload");
@@ -962,6 +964,18 @@ export default function Home() {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (!navigationReady || activeModule !== "external" || tab !== "container") return;
+    const controller = new AbortController();
+    setPickupPeriods([]);
+    setPickupPeriodsError(false);
+    fetch("/api/warehouse-expense-periods", { cache: "no-store", signal: controller.signal })
+      .then(readJson<{ rows: WarehousePeriod[] }>)
+      .then(({ rows }) => { if (!controller.signal.aborted) setPickupPeriods(registeredWarehousePeriods(rows)); })
+      .catch(() => { if (!controller.signal.aborted) setPickupPeriodsError(true); });
+    return () => controller.abort();
+  }, [navigationReady, activeModule, tab, periodReload]);
 
   useEffect(() => {
     if (!navigationReady || activeModule !== "external" || tab !== "container") return;
@@ -1685,9 +1699,9 @@ export default function Home() {
             <div className="field">
               <label htmlFor="profit-pickup-period">提柜核算周期</label>
               <select id="profit-pickup-period"
-                value={pickupPeriod?.end ?? (containerDateFrom || containerDateTo ? "custom" : "")}
+                value={pickupPeriod ? warehousePeriodKey(pickupPeriod) : containerDateFrom || containerDateTo ? "custom" : ""}
                 onChange={event => {
-                  const period = pickupPeriods.find(p => p.end === event.target.value);
+                  const period = pickupPeriods.find(p => warehousePeriodKey(p) === event.target.value);
                   containerLoadSeq.current++;
                   setContainerDateField("pickupDate");
                   setContainerDateFrom(period?.start ?? "");
@@ -1696,10 +1710,13 @@ export default function Home() {
                 }}>
                 <option value="">全部日期</option>
                 {!pickupPeriod && (containerDateFrom || containerDateTo) && <option value="custom" disabled>自定义日期</option>}
-                {pickupPeriods.map((p, i) => <option key={p.end} value={p.end}>
-                  {i === 0 ? "本期 · " : i === 1 ? "上期 · " : ""}{p.start.replaceAll("-", "/")} 至 {p.start.slice(0, 4) === p.end.slice(0, 4) ? p.end.slice(5).replace("-", "/") : p.end.replaceAll("-", "/")}
+                {pickupPeriods.map(p => <option key={warehousePeriodKey(p)} value={warehousePeriodKey(p)}>
+                  {p.start.replaceAll("-", "/")} 至 {p.start.slice(0, 4) === p.end.slice(0, 4) ? p.end.slice(5).replace("-", "/") : p.end.replaceAll("-", "/")}
                 </option>)}
               </select>
+              {pickupPeriodsError && <button type="button" className="button ghost" onClick={() => setPeriodReload(n => n + 1)}>
+                <RefreshCw size={14} />重新读取已登记周期
+              </button>}
             </div>
             <div className="field">
               <label htmlFor="profit-date-from">开始日期</label>

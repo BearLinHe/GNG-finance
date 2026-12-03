@@ -51,10 +51,14 @@ export function currentAccountingPeriod(date = new Date()) {
   return accountingPeriod(date.getFullYear(), date.getMonth() + 1 + (date.getDate() > 25 ? 1 : 0));
 }
 
-export function recentAccountingPeriods(date = new Date()): WarehousePeriod[] {
-  const closingMonth = currentAccountingPeriod(date).end;
-  const year = Number(closingMonth.slice(0, 4)), month = Number(closingMonth.slice(5, 7));
-  return Array.from({ length: 12 }, (_, i) => accountingPeriod(year, month - i));
+export const warehousePeriodKey = (p: WarehousePeriod) => p.start + "/" + p.end;
+
+export function registeredWarehousePeriods(rows: WarehousePeriod[]): WarehousePeriod[] {
+  const periods = new Map<string, WarehousePeriod>();
+  for (const { start, end } of rows) {
+    if (start && end) periods.set(warehousePeriodKey({ start, end }), { start, end });
+  }
+  return [...periods.values()].sort((a, b) => b.end.localeCompare(a.end) || b.start.localeCompare(a.start));
 }
 
 export function validatePeriod({ start, end }: WarehousePeriod) {
