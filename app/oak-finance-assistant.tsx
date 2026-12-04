@@ -1,13 +1,17 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { Check, ClipboardList, FileSpreadsheet, History, ListChecks, Plus, Send, X } from 'lucide-react';
+import { ArrowLeft, Check, ClipboardList, FileSpreadsheet, History, ListChecks, Plus, Send, Trash2, X } from 'lucide-react';
 import type { AssistantPage, AssistantReply, CustomerRankingView } from '@/lib/finance-assistant';
 import {chatHistoryKey,readChatHistory,writeChatHistory,type ChatMessage,type RememberedLookup} from '@/lib/finance-chat-history';
 import {attachLookup,lookupSelection} from '@/lib/finance-lookup-context';
+import {deleteConversation,listConversations,loadConversation,newConversation,saveConversation,type ConversationMeta,type ConversationCursor} from '@/lib/finance-chat-archive';
+import {readWorkspaceNavigation} from '@/lib/workspace-navigation';
 import styles from './oak-finance-assistant.module.css';
 
 const scopes={'oak-transport':'OAK 运输部',external:'OAK 单柜',sav:'SAV 单柜'};
 const path='/api/finance-assistant';
+const activeKey='gng-finance-chat-active-v2';
+function pointer(id:string){try{window.sessionStorage.setItem(activeKey,id);}catch{/* History is still available in the list. */}}
 const examples=['比较 David Gao 在 2026 年 8 月和 9 月的工资、油费和盈亏，列出待核对项。','总结 2026 年 9 月完整账期的车队油费和保险，给出分项合计。'];
 const usd=(v:number)=>v.toLocaleString('en-US',{style:'currency',currency:'USD'});
 const names={fuel:'油费', insurance:'保险', other:'其他费用'};
@@ -54,37 +58,95 @@ async function sheetText(file:File){
   return `文件：${file.name}\n${lines.join('\n')}`;
 }
 
-export default function FinanceAssistant({module,readPage}:{module:AssistantPage['module'];readPage:()=>AssistantPage}){
+export default function FinanceAssistant({module,readPage,onResume}:{module:AssistantPage['module'];readPage:()=>AssistantPage;onResume:(m:ConversationMeta)=>void}){
   const transport=module==='oak-transport';
   const [mode,setMode]=useState<'read'|'draft'>('read'),[ready,setReady]=useState<boolean|null>(null);
   const [messages,setMessages]=useState<ChatMessage[]>([]),[prompt,setPrompt]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [historyReady,setHistoryReady]=useState(false),[storageFailed,setStorageFailed]=useState(false);
+  const [archiveView,setArchiveView]=useState(false),[threads,setThreads]=useState<ConversationMeta[]>([]),[title,setTitle]=useState('新对话'),[historyQuery,setHistoryQuery]=useState('');
+  const cursor=useRef<ConversationCursor>({id:'',revision:0}),latest=useRef<ChatMessage[]>([]);
+  const navigation=useRef<ConversationMeta['navigation']>(),legacyPending=useRef(false);
+  const pendingSave=useRef(Promise.resolve(true));
   const [attachment,setAttachment]=useState('');const fileInput=useRef<HTMLInputElement>(null),end=useRef<HTMLDivElement>(null);
   const lastLookup=useRef<RememberedLookup>();
+  function install(restored:Awaited<ReturnType<typeof loadConversation>>){
+    cursor.current=restored?{id:restored.meta.id,revision:restored.meta.revision}:newConversation();
+    navigation.current=restored?.meta.navigation;
+    latest.current=restored?.messages??[];lastLookup.current=restored?.lastLookup;
+    setMessages(latest.current);setTitle(restored?.meta.title??'新对话');
+    setPrompt('');setAttachment('');setMode('read');setError('');setArchiveView(false);
+    pointer(restored?.meta.id??'new');
+  }
   useEffect(()=>{
-    try{
-      const restored=readChatHistory(window.sessionStorage.getItem(chatHistoryKey));
-      setMessages(restored.messages);lastLookup.current=restored.lastLookup;
-    }catch{setStorageFailed(true);}
-    setHistoryReady(true);
+    let live=true;
+    void (async()=>{
+      cursor.current=newConversation();
+      let raw:string|null=null,active:string|null=null;
+      try{
+        try{raw=sessionStorage.getItem(chatHistoryKey);active=sessionStorage.getItem(activeKey);}catch{/* Optional tab pointer. */}
+        // Wait for a live mount before migrating, including in React Strict Mode.
+        const list=await listConversations();if(!live)return;
+        const legacy=readChatHistory(raw);
+        if(legacy.messages.length){
+          latest.current=legacy.messages;lastLookup.current=legacy.lastLookup;setMessages(legacy.messages);
+          const meta=await saveConversation(cursor.current,writeChatHistory(legacy.messages,legacy.lastLookup,true)!,readWorkspaceNavigation(location.search));
+          if(!live)return;
+          cursor.current={id:meta.id,revision:meta.revision};setTitle(meta.title);pointer(meta.id);sessionStorage.removeItem(chatHistoryKey);
+        }else{
+          const restored=active&&active!=='new'?await loadConversation(active):null;
+          if(!live)return;
+          if(restored)install(restored);
+          else if(active!=='new'&&list.length){setThreads(list);setArchiveView(true);}
+        }
+      }catch{if(live){setStorageFailed(true);if(raw){const old=readChatHistory(raw);latest.current=old.messages;setMessages(old.messages);lastLookup.current=old.lastLookup;
+        if(old.messages.length){legacyPending.current=true;pendingSave.current=Promise.resolve(false);}
+      }}}
+      finally{if(live)setHistoryReady(true);}
+    })();
+    return ()=>{live=false;};
   },[]);
-  useEffect(()=>{
-    if(!historyReady)return;
+  function persist(ms:ChatMessage[]){
+    const raw=writeChatHistory(ms,lastLookup.current,true),slot=cursor.current,nav=navigation.current??readWorkspaceNavigation(location.search);
+    if(!raw)return Promise.resolve(true);
+    pendingSave.current=pendingSave.current.then(async()=>{
+      const meta=await saveConversation(slot,raw,nav);
+      Object.assign(slot,{id:meta.id,revision:meta.revision});
+      if(cursor.current===slot){setTitle(meta.title);setStorageFailed(false);pointer(meta.id);}
+      if(legacyPending.current){try{sessionStorage.removeItem(chatHistoryKey);legacyPending.current=false;}catch{/* Keep the original if storage is unavailable. */}}
+      return true;
+    }).catch(()=>{setStorageFailed(true);return false;});
+    return pendingSave.current;
+  }
+  function updateMessages(change:(ms:ChatMessage[])=>ChatMessage[]){
+    const next=change(latest.current);latest.current=next;setMessages(next);return persist(next);
+  }
+  async function manage(action:()=>Promise<void>){
+    if(!historyReady||busy)return;
+    setBusy(true);setError('');
     try{
-      const data=writeChatHistory(messages,lastLookup.current);
-      if(data===null)window.sessionStorage.removeItem(chatHistoryKey);
-      else window.sessionStorage.setItem(chatHistoryKey,data);
-      setStorageFailed(false);
-    }catch{setStorageFailed(true);}
-  },[messages,historyReady]);
+      if(!(await pendingSave.current)&&!(await persist(latest.current)))throw new Error('当前对话未保存，无法切换。请检查浏览器存储后重试。');
+      await action();
+    }catch(e){report(e);}finally{setBusy(false);}
+  }
+  const showThreads=()=>manage(async()=>{setThreads(await listConversations());setHistoryQuery('');setArchiveView(true);});
+  const chooseThread=(id:string)=>manage(async()=>{
+    const saved=await loadConversation(id);if(!saved){setThreads(await listConversations());throw new Error('此对话已被删除');}
+    onResume(saved.meta);install(saved);
+  });
+  const removeThread=(item:ConversationMeta)=>manage(async()=>{
+    if(!window.confirm('删除这条历史对话？此操作不能撤销，不会修改账务记录。'))return;
+    await deleteConversation(item.id);if(cursor.current.id===item.id)install(null);
+    setThreads(await listConversations());setArchiveView(true);
+  });
   useEffect(()=>{const controller=new AbortController();fetch(path,{signal:controller.signal,cache:'no-store'}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error);setReady(d.configured);}).catch(e=>{if(!controller.signal.aborted){setReady(false);setError(e.message);}});return ()=>controller.abort();},[]);
   function report(e:unknown){setError(e instanceof Error?e.message:'请求失败');}
-  useEffect(()=>{const history=end.current?.parentElement;if(history)history.scrollTop=history.scrollHeight;},[messages.length]);
+  useEffect(()=>{const history=end.current?.parentElement;if(history)history.scrollTop=history.scrollHeight;},[messages,archiveView]);
   useEffect(()=>setMode('read'),[module]);
   async function send(sample=false){
     if(!historyReady||busy||(!sample&&(!ready||!prompt.trim())))return;
     const content=sample?'查看 David 的本地试算':prompt.trim()+(attachment?'\n\n'+attachment:'');
     const selected=readPage(), selection=lookupSelection(selected);
+    navigation.current=readWorkspaceNavigation(location.search);
     const past=messages.filter(m=>m.scope===module && (module!=='external'||m.selection===selection)).slice(-8).map(({role,content,reply})=>({
       role,content:role==='assistant' && reply?.rankings?.length
         ? content+'\n上次排行榜查询范围：'+JSON.stringify(reply.rankings.map(({scope,rankRange})=>({...scope,rankRange})))
@@ -96,17 +158,17 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
       if(lastLookup.current?.selection!==selection)lastLookup.current=undefined;
       const question:ChatMessage={role:'user',scope:module,selection,content,
         questionOnly:!sample&&attachment?prompt.trim()+'（已附 Excel，附件原文未保留）':undefined};
-      setMessages(current=>[...current,question]);
+      void updateMessages(current=>[...current,question]);
       const reply=await post<AssistantReply>(sample?{action:'sample'}:{action:'chat',mode:transport&&mode==='draft'?'draft':'assistant',page:attachLookup(selected,lastLookup.current),messages:[...past,{role:'user',content}]});
       if(reply.lookup)lastLookup.current={selection,lookup:reply.lookup};
-      setMessages(current=>[...current.map(m=>m.scope===module&&(m.reply?.draft||m.reply?.workDraft)&&!m.saved?{...m,cancelled:true}:m),{role:'assistant',scope:module,selection,content:reply.text,reply}]);
+      await updateMessages(current=>[...current.map(m=>m.scope===module&&(m.reply?.draft||m.reply?.workDraft)&&!m.saved?{...m,cancelled:true}:m),{role:'assistant',scope:module,selection,content:reply.text,reply}]);
       if(!sample){setPrompt('');setAttachment('');}
     }catch(e){report(e);}finally{setBusy(false);}
   }
   async function discard(i:number){
     const reply=messages[i]?.reply,token=(reply?.workDraft||reply?.draft)?.token;if(!token||busy)return;
     setBusy(true);setError('');
-    try{await post({action:reply?.workDraft?'discard-work':'discard',token});setMessages(ms=>ms.map((m,n)=>i===n?{...m,cancelled:true}:m));}
+    try{await post({action:reply?.workDraft?'discard-work':'discard',token});await updateMessages(ms=>ms.map((m,n)=>i===n?{...m,cancelled:true}:m));}
     catch(e){report(e);}finally{setBusy(false);}
   }
   async function confirm(i:number){
@@ -114,12 +176,30 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
     setBusy(true);setError('');
     try{const result=await post<{ids:string[]}>({action:reply?.workDraft?'confirm-work':'confirm',token});
       if(reply?.workDraft)window.dispatchEvent(new Event('oak-work-income-saved'));
-      setMessages(ms=>ms.map((m,n)=>i===n?{...m,saved:result.ids,content:reply?.workDraft?`已保存 ${result.ids.length} 段工单收入核对。`:`已确认入账，明细编号：${result.ids.join('、')}`}:m));}
+      await updateMessages(ms=>ms.map((m,n)=>i===n?{...m,saved:result.ids,content:reply?.workDraft?`已保存 ${result.ids.length} 段工单收入核对。`:`已确认入账，明细编号：${result.ids.join('、')}`}:m));}
     catch(e){report(e);}finally{setBusy(false);}
   }
+  const matches=threads.filter(t=>t.title.toLowerCase().includes(historyQuery.trim().toLowerCase()));
   return <section className={styles.workspace} aria-label="财务助手">
-    {storageFailed&&<p className={styles.notice} role="status">浏览器未能保存当前对话，刷新后可能无法恢复。</p>}
+    {storageFailed&&<p className={styles.notice} role="status">浏览器未能读取或保存对话历史。关闭网页前请检查浏览器存储设置。</p>}
     {ready===false&&<p className={styles.notice}>未连接 AI。请检查服务端 OPENAI_API_KEY。</p>}
+    <div className={styles.threadBar}>
+      {archiveView?<button className="icon-button" title="返回对话" aria-label="返回对话" disabled={busy} onClick={()=>setArchiveView(false)}><ArrowLeft size={16}/></button>:
+        <button className="button ghost" title="历史记录" disabled={!historyReady||busy} onClick={()=>void showThreads()}><History size={15}/>历史记录</button>}
+      <strong title={archiveView?'历史记录':title}>{archiveView?'历史记录':title}</strong>
+      <button type="button" className="icon-button" title="新对话" aria-label="新对话" disabled={!historyReady||busy} onClick={()=>void manage(async()=>install(null))}><Plus size={16}/></button>
+    </div>
+    {archiveView?<div className={styles.threadList} aria-label="已保存的对话">
+      {threads.length>0&&<input type="search" aria-label="搜索对话标题" placeholder="搜索对话标题" value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)}/>}
+      <small>仅保存在此浏览器</small>
+      {!matches.length&&<p>{threads.length?'没有匹配的对话':'暂无历史对话'}</p>}
+      {matches.map(t=><div key={t.id} className={styles.threadRow}>
+        <button disabled={busy} title={t.title} onClick={()=>void chooseThread(t.id)}>
+          <strong>{t.title}</strong><small>{scopes[t.navigation.module]} · {new Date(t.updated).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}</small>
+        </button>
+        <button className="icon-button" aria-label={'删除对话：'+t.title} title="删除对话" disabled={busy} onClick={()=>void removeThread(t)}><Trash2 size={15}/></button>
+      </div>)}
+    </div>:<>
     <div className={styles.history} aria-live="polite">
       {historyReady&&!messages.length&&<div className={styles.start}><ClipboardList size={22}/><h3>{transport?'核算查询':'单柜核算查询'}</h3>
         <div><button className="button ghost" disabled={busy} onClick={()=>{setMode('read');setPrompt('请总结当前页面的核算数据，并说明统计范围。');}}>总结当前页</button>
@@ -142,13 +222,13 @@ export default function FinanceAssistant({module,readPage}:{module:AssistantPage
       </article>)}
       {busy&&<small role="status">处理中…</small>}<div ref={end}/>
     </div>
-    {error&&<p role="alert" className="error">{error}</p>}
     <form className={styles.composer} onSubmit={e=>{e.preventDefault();void send();}}>
       <div className={styles.controls}>{transport?<><button type="button" className="button ghost" aria-pressed={mode==='read'} disabled={busy} onClick={()=>setMode('read')}><ClipboardList size={15}/>查询 / 核对</button><button type="button" className="button ghost" aria-pressed={mode==='draft'} disabled={busy} onClick={()=>setMode('draft')}><ListChecks size={15}/>拟改账</button></>:<small>单柜查询 · OAK 工单核对</small>}
-      <button type="button" className={`icon-button ${styles.newChat}`} title="新对话" aria-label="新对话" disabled={busy||!historyReady} onClick={()=>{lastLookup.current=undefined;setMessages([]);setError('');setPrompt('');setAttachment('');}}><Plus size={16}/></button></div>
+      </div>
       <textarea aria-label="给财务助手的消息" maxLength={7000} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={!transport||mode==='read'?'询问账目，或告诉我哪位司机、哪天的工单要怎么核对':'输入车号、费用周期和金额'}/>
       {attachment&&<details><summary>{attachment.split('\n')[0]} · 发送前预览</summary><pre>{attachment}</pre></details>}
       <footer><div className={styles.controls}><input type="file" hidden ref={fileInput} accept=".xlsx" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;setBusy(true);setError('');setAttachment('');try{setAttachment(await sheetText(file));}catch(err){setError((err as Error).message);}finally{setBusy(false);}}}/><button type="button" className="icon-button" title="附加 Excel" disabled={busy} onClick={()=>fileInput.current?.click()}><FileSpreadsheet size={17}/></button>{attachment&&<button type="button" className="icon-button" title="移除附件" disabled={busy} onClick={()=>setAttachment('')}><X size={15}/></button>}<small>发送至 OpenAI</small></div><button className="button primary" disabled={!ready||busy||!prompt.trim()}><Send size={15}/>发送</button></footer>
-    </form>
+    </form></>}
+    {error&&<p role="alert" className="error">{error}</p>}
   </section>;
 }

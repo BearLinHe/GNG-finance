@@ -33,6 +33,7 @@ import OperatingStandards, { type StandardCategory } from "./operating-standards
 import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
 import FinanceAssistantDock from './finance-assistant-dock';
+import type {ConversationMeta} from '@/lib/finance-chat-archive';
 import { FinancePageContext, useAssistantEnabled, type FactSource } from './finance-page-context';
 import type { AssistantPage } from '@/lib/finance-assistant';
 import {readWorkspaceNavigation,workspaceNavigationKey,workspaceNavigationUrl,type AccountingModule,type OakWorkspaceView} from "@/lib/workspace-navigation";
@@ -734,6 +735,20 @@ export default function Home() {
       from:containerDateFrom,to:containerDateTo,customer:containerCustomerFilter,search:containerSearch}));}catch{/* Filters are still usable in memory. */}
   },[navigationReady,activeModule,tab,containerKind,containerDateField,containerDateFrom,containerDateTo,containerCustomerFilter,containerSearch]);
 
+  function resumeConversationPage(meta:ConversationMeta) {
+    const nav=readWorkspaceNavigation('',JSON.stringify(meta.navigation));
+    setActiveModule(nav.module);setTab(nav.tab);setOakView(nav.oakView==='assistant'?'vehicles':nav.oakView);
+    setInitialKind(nav.initialKind);setContainerKind(nav.containerKind);setStandardCategory(nav.standardCategory);
+    setExternalNavExpanded(nav.module==='external');setExpandedNav(nav.tab==='container'?'profit':nav.tab==='fees'?'standards':'source');
+    if(nav.module==='external'&&nav.tab==='container'){
+      let f;
+      try{f=JSON.parse(meta.selection??'null')?.[2];}catch{/* Older conversations may lack filters. */}
+      setContainerSearch(typeof f?.search==='string'?f.search:'');setContainerCustomerFilter(typeof f?.customerName==='string'?f.customerName:'');
+      setContainerDateFrom(typeof f?.dateFrom==='string'?f.dateFrom:'');setContainerDateTo(typeof f?.dateTo==='string'?f.dateTo:'');
+      setContainerDateField(['orderDate','etaDate','pickupDate','unloadDate','returnDeadline'].includes(f?.dateField)?f.dateField:'pickupDate');
+      setContainerPage(1);
+    }
+  }
   async function loadInitialBills(page = initialPage, pageSize = initialPageSize, force = false) {
     const requestId = initialLoadSeq.current + 1;
     initialLoadSeq.current = requestId;
@@ -2246,7 +2261,7 @@ export default function Home() {
         </>}
         </main>
       </div>
-      {navigationReady && assistantEnabled && <FinanceAssistantDock initialOpen={legacyAssistant} module={activeModule} title={activeModule==='external'?'OAK 单柜核算 · '+pageTitle:pageTitle} readPage={():AssistantPage=>{
+      {navigationReady && assistantEnabled && <FinanceAssistantDock initialOpen={legacyAssistant} module={activeModule} title={activeModule==='external'?'OAK 单柜核算 · '+pageTitle:pageTitle} onResume={resumeConversationPage} readPage={():AssistantPage=>{
         const key=activeModule==='external'?tab:activeModule==='sav'?'sav':oakView;
         let facts:object|null=assistantFacts.current?.key===key ? assistantFacts.current.read() : null;
         if(activeModule==='external' && !loading && !error){

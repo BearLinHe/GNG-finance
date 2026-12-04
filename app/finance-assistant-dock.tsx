@@ -4,12 +4,13 @@ import dynamic from 'next/dynamic';
 import { MessagesSquare, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AssistantPage } from '@/lib/finance-assistant';
+import type { ConversationMeta } from '@/lib/finance-chat-archive';
 import styles from './oak-finance-assistant.module.css';
 
 const FinanceAssistant = dynamic(() => import('./oak-finance-assistant'), { loading: () => <p role="status">正在打开助手…</p> });
 const openKey='gng-finance-assistant-open-v1';
-export default function FinanceAssistantDock({ initialOpen, module, title, readPage }: {
-  initialOpen:boolean; module:AssistantPage['module']; title:string; readPage:()=>AssistantPage
+export default function FinanceAssistantDock({ initialOpen, module, title, readPage,onResume }: {
+  initialOpen:boolean; module:AssistantPage['module']; title:string; readPage:()=>AssistantPage;onResume:(m:ConversationMeta)=>void
 }) {
   const [open,setOpen]=useState(initialOpen), [visited,setVisited]=useState(initialOpen);
   const panel=useRef<HTMLDialogElement>(null), launcher=useRef<HTMLButtonElement>(null);
@@ -36,7 +37,7 @@ export default function FinanceAssistantDock({ initialOpen, module, title, readP
     </button>
     <dialog id="finance-assistant-panel" className={styles.panel} ref={panel} aria-label="财务助手" onCancel={e=>{e.preventDefault();close();}} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();close();}}}>
       <header className={styles.panelHead}><div className={styles.mark}><MessagesSquare size={20}/></div><div><h2>财务助手</h2><small>{title}</small></div><button className="icon-button" aria-label="关闭财务助手" title="关闭财务助手" onClick={close}><X size={18}/></button></header>
-      {visited && <FinanceAssistant module={module} readPage={readPage}/>}
+      {visited && <FinanceAssistant module={module} readPage={readPage} onResume={onResume}/>}
     </dialog>
   </>;
 }

@@ -40,7 +40,14 @@
 .composer { flex:none; display:grid; gap:8px; padding:10px 14px; border-top:1px solid var(--line); background:#f8fafb; }
 .composer textarea { background:white; border:1px solid #c8d4dd; border-radius:5px; color:var(--text); min-height:56px; height:64px; max-height:20dvh; min-width:0; width:100%; resize:vertical; padding:8px 10px; font:inherit; }
 .controls button[aria-pressed=true] { color:#185e52; background:#e2f1ed; border-color:#a6cabe; }
-.newChat { margin-inline-start:auto; }
+.threadBar { display:flex; flex:none; align-items:center; gap:8px; padding:7px 12px; border-bottom:1px solid var(--line); }
+.threadBar>strong { flex:1; min-width:0; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.threadList { flex:1; min-height:0; overflow:auto; padding:12px 14px; }
+.threadList input { display:block; width:100%; margin:0 0 8px; padding:8px 10px; border:1px solid var(--line); border-radius:5px; background:white; color:inherit; font:inherit; }
+.threadRow { display:flex; align-items:center; border-bottom:1px solid var(--line); gap:6px; }
+.threadRow>button:first-child { flex:1; min-width:0; display:grid; gap:4px; text-align:left; padding:10px 4px; background:transparent; border:0; font:inherit; color:inherit; cursor:pointer; }
+.threadRow>button:first-child:hover { background:#f2f7f6; }
+.threadRow strong { font-size:14px; overflow-wrap:anywhere; }
 .composer details { font-size:12px; min-width:0; max-height:16dvh; overflow:auto; }
 .composer footer { justify-content:space-between; }
 @media(max-width:680px) {

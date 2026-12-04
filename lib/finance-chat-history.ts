@@ -33,20 +33,20 @@ function readMessage(v:unknown):ChatMessage[] {
   return [{role:v.role,scope:v.scope,content:v.content,selection:str(v.selection)?v.selection:undefined,
     historyNote:str(v.historyNote)?v.historyNote:undefined,...(v.role==='assistant'?{reply}:{})}];
 }
-export function readChatHistory(raw:string|null):{messages:ChatMessage[];lastLookup?:RememberedLookup} {
-  if(raw&&raw.length<=maxChars)try{
+export function readChatHistory(raw:string|null,archive=false):{messages:ChatMessage[];lastLookup?:RememberedLookup} {
+  if(raw&&(archive||raw.length<=maxChars))try{
     const data:unknown=JSON.parse(raw);
     if(record(data)&&data.version===1&&Array.isArray(data.messages)){
       const last=data.lastLookup;
-      return {messages:data.messages.slice(-maxMessages).flatMap(readMessage),
+      return {messages:(archive?data.messages:data.messages.slice(-maxMessages)).flatMap(readMessage),
         lastLookup:record(last)&&str(last.selection)&&validLookup(last.lookup)?{selection:last.selection,lookup:last.lookup}:undefined};
     }
   }catch{/* Unreadable or old snapshots should not prevent chatting. */}
   return {messages:[]};
 }
-export function writeChatHistory(messages:ChatMessage[],lastLookup?:RememberedLookup):string|null {
+export function writeChatHistory(messages:ChatMessage[],lastLookup?:RememberedLookup,archive=false):string|null {
   if(!messages.length)return null;
-  const entries=messages.slice(-maxMessages).map(m=>{
+  const entries=(archive?messages:messages.slice(-maxMessages)).map(m=>{
     const preview=m.reply?.draft||m.reply?.workDraft;
     const note=preview&&!m.saved?(m.cancelled?'该预览已取消。':'历史预览不可确认。如仍需改账，请先核对账本，再重新生成预览。'):m.historyNote;
     return {scope:m.scope,role:m.role,selection:m.selection,content:m.questionOnly??m.content,historyNote:note,
@@ -56,6 +56,7 @@ export function writeChatHistory(messages:ChatMessage[],lastLookup?:RememberedLo
     ?v.replace(/sk-(?:proj-)?[A-Za-z0-9_-]{20,}|postgres(?:ql)?:\/\/[^\s"<>]+:[^\s"<>]+@[^\s"<>]+/gi,'[已隐藏凭据]'):v);
   // Drop oldest entries first. Never cut a table in half and present it as complete.
   let data=encode();
+  if(archive)return data;
   while(data.length>maxChars && entries.length>1){entries.shift();data=encode();}
   if(data.length>maxChars){entries[0].reply=undefined;entries[0].historyNote='本次明细表较大，刷新后仅保留文字回复。';data=encode();}
   return data;

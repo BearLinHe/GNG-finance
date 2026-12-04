@@ -37,3 +37,20 @@ test('empty, corrupt or unsupported histories are harmless; retain the newest 10
   const corrupt=JSON.stringify({version:1,messages:[{...answer,reply:{rankings:[{scope,leaderboard:[{}]}]}}]});
   assert.deepEqual(readChatHistory(corrupt).messages[0].reply?.rankings,[]);
 });
+test('a persistent conversation retains its first question and complete replies beyond the old tab limits',()=>{
+  const turns=Array.from({length:121},(_,i)=>({...question,content:i+':'+ 'x'.repeat(9000)}));
+  const restored=readChatHistory(writeChatHistory([...turns,answer],{selection,lookup},true),true);
+  assert.deepEqual(restored.messages.map(m=>m.content),[...turns,answer].map(m=>m.content));
+  assert.deepEqual(restored.messages.at(-1)?.reply?.rankings,[ranking]);
+  assert.deepEqual(restored.lastLookup,{selection,lookup});
+});
+test('persistent history keeps drafts inert and excludes raw Excel rows and credentials',()=>{
+  const key='sk-proj-'+'a'.repeat(30);
+  const raw=writeChatHistory([{...question,content:'带有 private-cell-data 的文件',questionOnly:'查账'},
+    {...answer,content:key,reply:{text:'preview',workDraft:{rows:[],token:'one-time-token'}}}],undefined,true)!;
+  for(const value of [key,'private-cell-data','one-time-token'])assert.ok(!raw.includes(value));
+  const restored=readChatHistory(raw,true);
+  assert.equal(restored.messages[0].content,'查账');
+  assert.match(restored.messages[1].historyNote!,/不可确认/);
+  assert.equal(restored.messages[1].reply?.workDraft,undefined);
+});
