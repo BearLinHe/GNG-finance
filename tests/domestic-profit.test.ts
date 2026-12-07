@@ -2,14 +2,14 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import {openSalesWorkbook} from "../lib/domestic-sales-workbook";
-import {checkSales,parseSalesInput,type SourceSale,type DomesticEntry} from "../lib/domestic-profit";
+import {checkSales,parseSalesInput,type SourceContainerMatch,type DomesticEntry,type SalesRow} from "../lib/domestic-profit";
 import {applyDomesticEntries,type MatchedExpenseLine} from "../lib/profit-calculation";
 import type {SourceInvoiceSummary} from "../lib/source-db";
 
-const row={row:58,container:"WHSU6934747",invoice:"ZO20261022002",billCents:97000,cents:7000};
+const row:SalesRow={department:"OAK",row:58,container:"WHSU6934747",invoice:"ZO20261022002",billCents:97000,cents:7000};
 const tab={sheet:"10月直送OAK",file:"销售.xlsx",rows:[row]};
-const source:SourceSale={...row,orderId:42,invoiceId:11,mode:"direct_delivery",voided:false};
-const entry:DomesticEntry={...source,...tab, row:58,cents:7000};
+const source:SourceContainerMatch={container:row.container,orderId:42,mode:"direct_delivery",bills:[{invoice:row.invoice,billCents:97000}]};
+const entry:DomesticEntry={...row,file:tab.file,sheet:tab.sheet,id:"1",orderId:42,mode:source.mode,cents:7000};
 test("worksheet headers, OAK scope and actual cached values, not formatting or repeated dock lines",async()=>{
   const w=new ExcelJS.Workbook(),s=w.addWorksheet("10月拆柜OAK");w.addWorksheet("10月直送SAV");
   s.addRow(["Invoice #","部门","国内利润","Container#","Invc金额","利润调整"]);
@@ -24,27 +24,51 @@ test("worksheet headers, OAK scope and actual cached values, not formatting or r
   const rows=await b.read(s.name);
   assert.deepEqual(rows.map(r=>[r.row,r.invoice,r.cents]),[[2,"A",300],[5,"C",0],[6,"D",null],[7,"E",-125]]);
 });
-test("match a single nonvoid source invoice including amount, mode and container",()=>{
-  const result=(rows:SourceSale[],saved:DomesticEntry[]=[])=>checkSales(tab,rows,saved)[0].status;
-  assert.equal(result([source]),"ready");assert.equal(result([source],[entry]),"existing");
-  for(const changes of [{container:"OTHER"},{mode:"unload"},{invoice:"OTHER"},{voided:true},{billCents:123}])
-    assert.equal(result([{...source,...changes}]),"review");
-  assert.equal(result([source,source]),"review");assert.equal(result([source],[{...entry,cents:0}]),"review");
-  assert.ok(checkSales({...tab,rows:[row,{...row,row:59}]},[source],[]).every(r=>r.status==="review"));
-  assert.throws(()=>parseSalesInput({...tab,sheet:"10月直送SAV"}));assert.throws(()=>parseSalesInput({...tab,rows:[{...row,cents:NaN}]}));
+test("客户 distinguishes departments before matching even when the same number appears in SAV",async()=>{
+  const w=new ExcelJS.Workbook(),s=w.addWorksheet("9月直送");
+  s.addRow(["客户","客户名称","柜号","国内利润"]);
+  s.addRow([" oak ","Client"," box ",2]);s.addRow(["SAV","Other","BOX",500]);s.addRow(["","OAK","BOX",9]);
+  const b=await openSalesWorkbook(new Uint8Array(await w.xlsx.writeBuffer()));
+  assert.deepEqual(await b.read(s.name),[{department:"OAK",row:2,container:"BOX",invoice:"",billCents:null,cents:200}]);
 });
-test("invoice-specific costs do not complete an unpriced direct delivery or charge voided invoices",()=>{
+test("match a unique OAK order by container alone; invoices and mode are advisory",()=>{
+  const result=(sources:SourceContainerMatch[],saved:DomesticEntry[]=[])=>checkSales(tab,sources,saved)[0];
+  for(const bills of [[],[{invoice:"DIFFERENT",billCents:123}],[{invoice:row.invoice,billCents:123}],source.bills])
+    assert.equal(result([{...source,bills}]).status,"ready");
+  assert.equal(result([{...source,mode:"unload"}]).mode,"unload");
+  assert.equal(result([{...source,container:"OTHER"}]).status,"review");
+  assert.equal(result([source,{...source,orderId:50}]).status,"review");
+  assert.equal(result([source],[entry]).status,"existing");
+  assert.equal(result([source],[{...entry,cents:0}]).status,"review");
+  assert.equal(result([source],[{...entry,invoice:"RENAMED"}]).status,"review");
+  assert.equal(parseSalesInput({...tab,rows:[{...row,container:" whsu6934747 "}]}).rows[0].container,row.container);
+  assert.throws(()=>parseSalesInput({...tab,sheet:"10月直送SAV"}));assert.throws(()=>parseSalesInput({...tab,rows:[{...row,cents:NaN}]}));
+  assert.throws(()=>parseSalesInput({...tab,rows:[{...row,department:"SAV" as "OAK"}]}));
+});
+test("one container can have multiple distinct sales rows; duplicate or ambiguous rows cannot charge twice",()=>{
+  const result=(rows:SalesRow[],saved:DomesticEntry[]=[])=>checkSales({...tab,rows},[source],saved).map(r=>r.status);
+  const another={...row,row:59,invoice:"SECOND",cents:-3000};
+  assert.deepEqual(result([row,another],[entry]),["existing","ready"]);
+  assert.deepEqual(result([row,{...row,row:59}]),["review","review"]);
+  assert.deepEqual(result([{...row,invoice:"",billCents:null,cents:0}]),["ready"]);
+  assert.deepEqual(result([{...row,invoice:""},another]),["review","review"]);
+  assert.deepEqual(result([{...row,cents:null}]),["review"]);
+});
+test("container shares survive invoice changes, charge once, and do not complete unpriced work",()=>{
   const invoice={invoiceNumber:row.invoice,invoiceId:11,totalAmount:970,invoiceStatus:"approved"} as SourceInvoiceSummary;
   const order={sourceInvoices:[invoice],containerNumber:row.container,operationMode:source.mode,sourceOrderId:42};
   const base={expenseLines:[] as MatchedExpenseLine[],expenses:[],totalExpense:0,hasAllocatedCosts:false};
   const direct=applyDomesticEntries(base,order,[entry]);
   assert.equal(direct.totalExpense,70);assert.equal(direct.hasAllocatedCosts,false);
   assert.match(direct.expenseLines[0].condition,/第 58 行/);
-  assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[{...invoice,invoiceStatus:"void"}]},[entry]),base);
-  assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[{...invoice,totalAmount:980}]},[entry]).expenseLines[0].matched,false);
+  assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[{...invoice,invoiceStatus:"void"}]},[entry]).totalExpense,70);
+  assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[{...invoice,totalAmount:980}]},[entry]).expenseLines[0].matched,true);
+  assert.equal(applyDomesticEntries(base,{...order,sourceOrderId:33},[entry]),base);
+  assert.equal(applyDomesticEntries(base,{...order,containerNumber:"OTHER"},[entry]).totalExpense,0);
   const unload={...order,operationMode:"unload"},cost={...entry,mode:"unload",cents:-3000};
   const priced={...base,hasAllocatedCosts:true,expenseLines:[{...direct.expenseLines[0],key:"freight",category:"warehouse" as const,amount:180}]};
   const applied=applyDomesticEntries(priced,unload,[cost]);assert.equal(applied.totalExpense,150);assert.equal(applied.hasAllocatedCosts,true);
-  const partial=applyDomesticEntries(priced,{...unload,sourceInvoices:[invoice,{...invoice,invoiceId:22,invoiceNumber:"B"}]},[cost]);
-  assert.equal(partial.hasAllocatedCosts,false);
+  const multiple=applyDomesticEntries(priced,{...unload,sourceInvoices:[invoice,{...invoice,invoiceId:22,invoiceNumber:"B"}]},[cost,{...entry,id:"2"}]);
+  assert.equal(multiple.totalExpense,220);assert.equal(multiple.hasAllocatedCosts,true);
+  assert.equal(applyDomesticEntries(priced,{...unload,sourceInvoices:[]},[cost]).hasAllocatedCosts,false);
 });

@@ -55,8 +55,8 @@ export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array) {
       if(!header){
         const find=(names:string[])=>Object.keys(cells).find(k=>names.includes(cells[k].trim().toLowerCase().replace(/\s/g,"")))??"";
         const container=find(["container#","柜号"]),invoice=find(["invoice#","账单号"]),amount=find(["国内利润","给国内利润"]),bill=find(["invc金额","invoice金额","账单金额"]);
-        const dept=find(["仓库","部门"])||(cells.A==="客户"?"A":"");
-        if(container&&invoice&&amount&&bill&&(dept||/OAK/i.test(sheet)))header={container,invoice,amount,bill,dept};
+        const dept=find(["仓库","部门"])||(cells.A?.trim()==="客户"?"A":"");
+        if(container&&amount&&(dept||/OAK/i.test(sheet)))header={container,invoice,amount,bill,dept};
         return;
       }
       const department=keyText(cells[header.dept]??"");
@@ -64,10 +64,10 @@ export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array) {
       const container=keyText(cells[header.container]??""),invoice=keyText(cells[header.invoice]??"");
       const cents=inCents(cells[header.amount]);
       if(!container&&!invoice&&(cents===0||!cells[header.amount]||Object.values(cells).some(s=>/^(?:总计|小计|合计)[:：]?$/.test(s.trim()))))return;
-      rows.push({row,container,invoice,cents,billCents:inCents(cells[header.bill])});
+      rows.push({department:"OAK",row,container,invoice,cents,billCents:inCents(cells[header.bill])});
       if(rows.length>10000)throw new Error("请选择不超过一万条账单的单张工作表");
     },s=>{if(capture)v+=s;});
-    if(!header)throw new Error("工作表缺少柜号、账单号、账单金额或明确的「国内利润」列，不会按其他利润列推算");
+    if(!header)throw new Error("工作表缺少 OAK 归属、柜号或明确的「国内利润」列");
     if(!rows.length)throw new Error("这张工作表没有可核对的 OAK 销售明细");
     return rows;
   }};

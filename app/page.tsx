@@ -2142,7 +2142,7 @@ export default function Home() {
                     </div>
 
                     <div className="inspector-section-head">
-                      <div><h4>支出明细</h4><p>本柜实际运费及周期分摊支出 · {selectedContainerProfit.expenseLines.some(l=>l.key.startsWith("domestic-invoice-"))?"含国内分成核对明细":"国内分成未匹配"}</p></div>
+                      <div><h4>支出明细</h4><p>本柜实际运费及周期分摊支出 · {selectedContainerProfit.expenseLines.some(l=>l.key.startsWith("domestic-container-"))?"含国内分成核对明细":"国内分成未匹配"}</p></div>
                       <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条</strong>
                     </div>
                     <div className="matched-expense-list">

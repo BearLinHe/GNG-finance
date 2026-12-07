@@ -14,8 +14,8 @@ export async function customerContainers(args:Record<string,unknown>) {
   if(!name)throw new AssistantInputError('请先确定要查询的客户，可从客户排行榜读取');
   const page=args.page??1;
   if(typeof page!=='number'||!Number.isSafeInteger(page)||page<1||page>100)throw new AssistantInputError('无效的页码');
-  const {scope,standards}=await customerProfitScope({...args,customerName:name});
-  const rows=await readProfitRange((n,pageSize)=>searchSourceContainerProfitRows({...scope,page:n,pageSize}),async batch=>
+  const {scope,standards,domesticOrderIds}=await customerProfitScope({...args,customerName:name});
+  const rows=await readProfitRange((n,pageSize)=>searchSourceContainerProfitRows({...scope,domesticOrderIds,page:n,pageSize}),async batch=>
     (await priceContainerRows(batch,standards)).map(({sourceOrderId,containerNumber,customerName,incomeAmount,expenseAmount,netProfit})=>
       ({sourceOrderId,containerNumber,customerName,incomeAmount,expenseAmount,netProfit})));
   const names=[...new Set(rows.map(r=>r.customerName?.trim()).filter((n):n is string=>!!n))];
@@ -64,8 +64,8 @@ export async function containerFreightTrace(args:Record<string,unknown>) {
   const containerNumber=lookupText(args.containerNumber,80).toUpperCase();
   if(!containerNumber)throw new AssistantInputError('请先确定柜号，可先查该客户的单柜明细');
   const point=lookupText(args.point,80).toUpperCase(),ref=lookupText(args.ref,120);
-  const {scope,standards}=await customerProfitScope(args);
-  const offers=await searchSourceContainerProfitRows({...scope,exactContainer:containerNumber,pageSize:10});
+  const {scope,standards,domesticOrderIds}=await customerProfitScope(args);
+  const offers=await searchSourceContainerProfitRows({...scope,domesticOrderIds,exactContainer:containerNumber,pageSize:10});
   if(!offers.length)throw new AssistantInputError('当前客户和日期筛选内没有这个柜号，不会扩大范围查账');
   if(offers.length!==1)throw new AssistantInputError('该范围内柜号对应多个订单，请缩小日期或指定客户');
   const [row]=offers;

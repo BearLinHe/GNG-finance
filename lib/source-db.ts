@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from "pg";
-import type { SourceSale } from "./domestic-profit";
+import type { SourceContainerMatch } from "./domestic-profit";
 
 export type SourceContainer = {
   sourceOrderId: number;
@@ -239,16 +239,17 @@ async function withReadonlySource<T>(fn: (client: PoolClient) => Promise<T>) {
   }
 }
 
-export async function findDomesticInvoices(numbers:string[]):Promise<SourceSale[]> {
+export async function findOakDomesticContainers(numbers:string[]):Promise<SourceContainerMatch[]> {
   if(!numbers.length)return [];
-  return withReadonlySource(async client=>(await client.query<SourceSale>(`
-    select o.order_id::int as "orderId",i.invoice_id::int as "invoiceId",
-      upper(trim(o.order_number)) as container,upper(trim(i.invoice_number)) as invoice,
-      o.operation_mode as mode, round(i.total_amount::numeric*100)::float8 as "billCents",
-      lower(coalesce(i.status,''))='void' as voided
-    from public.invoices i join public.orders o on o.order_id=i.order_id
-    where upper(trim(i.invoice_number))=any($1::text[])
-      and lower(trim(coalesce(o.status,''))) not in ('archived','cancelled','canceled')`,[numbers])).rows);
+  return withReadonlySource(async client=>(await client.query<SourceContainerMatch>(`
+    select o.order_id::int as "orderId",upper(trim(o.order_number)) as container,o.operation_mode as mode,
+      coalesce(jsonb_agg(jsonb_build_object('invoice',upper(trim(i.invoice_number)),
+        'billCents',round(i.total_amount::numeric*100))) filter(where i.invoice_id is not null),'[]') as bills
+    from public.orders o left join public.invoices i on i.order_id=o.order_id and lower(coalesce(i.status,''))<>'void'
+    where upper(trim(o.order_number))=any($1::text[])
+      and o.operation_mode in ('unload','direct_delivery')
+      and lower(trim(coalesce(o.status,''))) not in ('archived','cancelled','canceled')
+    group by o.order_id,o.order_number,o.operation_mode`,[numbers])).rows);
 }
 
 export async function searchSourceContainers(params: {
@@ -830,6 +831,7 @@ export function getOrderDispatchEvidence(orderId:number) {
 export async function searchSourceContainerProfitRows(params: {
   search?: string;
   exactContainer?: string;
+  domesticOrderIds?: number[];
   customerName?: string;
   dateField?: string;
   dateFrom?: string;
@@ -874,9 +876,9 @@ export async function searchSourceContainerProfitRows(params: {
           ) inbound on true
           where lower(trim(coalesce(o.status, ''))) not in ('archived', 'cancelled', 'canceled')
             and ($9::text is null or upper(trim(o.order_number)) = $9)
-            and exists (
+            and (o.order_id = any($10::int[]) or exists (
               select 1 from public.order_detail od_exists where od_exists.order_id = o.order_id
-            )
+            ))
             and (
               $1 = '%%'
               or o.order_number ilike $1
@@ -1022,7 +1024,7 @@ export async function searchSourceContainerProfitRows(params: {
         ) invoice on true
         order by f.order_date desc nulls last, f.order_id desc
       `,
-      [search, pageSize, offset, operationMode, customerName, dateField, dateFrom, dateTo, params.exactContainer || null]
+      [search, pageSize, offset, operationMode, customerName, dateField, dateFrom, dateTo, params.exactContainer || null, params.domesticOrderIds ?? []]
     );
 
     return result.rows.map(normalizeInitialBill);

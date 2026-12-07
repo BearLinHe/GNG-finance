@@ -1,5 +1,6 @@
 import { AssistantInputError, dateRange } from './finance-assistant';
 import { priceContainerRows } from './container-profit-rows';
+import { domesticLedgerScope } from './domestic-profit-db';
 import { searchSourceContainerProfitRows } from './source-db';
 import { listExpenseStandards, type ExpenseStandard } from './system-db';
 import { registeredWarehousePeriods } from './warehouse-accounts';
@@ -84,14 +85,14 @@ export async function customerProfitScope(args:Record<string,unknown>) {
     return range;
   };
   if(explicit)checkRange(explicit);
-  const standards = await listExpenseStandards();
+  const [standards,domestic] = await Promise.all([listExpenseStandards(),domesticLedgerScope()]);
   const scope = {...(explicit??checkRange(latestCustomerProfitPeriod(standards))),dateField:String(dateField),operationMode,search,customerName};
-  return {scope,standards};
+  return {scope,standards,domesticOrderIds:domestic.orderIds};
 }
 
 export async function customerProfitRanking(args:Record<string,unknown>) {
-  const {scope,standards}=await customerProfitScope(args);
-  const rows = await readProfitRange((page,pageSize)=>searchSourceContainerProfitRows({...scope,page,pageSize}), async batch=>
+  const {scope,standards,domesticOrderIds}=await customerProfitScope(args);
+  const rows = await readProfitRange((page,pageSize)=>searchSourceContainerProfitRows({...scope,domesticOrderIds,page,pageSize}), async batch=>
     (await priceContainerRows(batch,standards)).map(({sourceOrderId,customerName,netProfit})=>({sourceOrderId,customerName,netProfit})));
   return {scope,...summarizeCustomerProfits(rows)};
 }

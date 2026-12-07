@@ -29,7 +29,7 @@ export default function DomesticProfitImport({onSaved}:{onSaved:()=>void}){
     }catch(e){setError(errText(e));}finally{setBusy("");}
   }
   async function preview(s:string){
-    clear();setSheet(s);setError("");setNotice("");if(!book||!s)return;setBusy("正在按柜号和账单核对…");
+    clear();setSheet(s);setError("");setNotice("");if(!book||!s)return;setBusy("正在匹配 OAK 柜号…");
     try{const next={file:name,sheet:s,rows:await book.read(s)};const data=await json<{rows:CheckedSale[]}>("POST",next);
       setTab(next);setChecked(data.rows);
     }catch(e){setError(errText(e));}finally{setBusy("");}
@@ -40,13 +40,13 @@ export default function DomesticProfitImport({onSaved}:{onSaved:()=>void}){
   async function confirm(){
     if(!tab||!eligible.length||busy)return;
     setError("");setBusy("正在登记国内分成…");
-    try{const {saved}=await json<{saved:number}>("PUT",{tab,selected:eligible.map(r=>r.invoiceId),allowNegative:negative});
-      const ids=new Set(eligible.map(r=>r.invoiceId));setChecked(rows=>rows.map(r=>ids.has(r.invoiceId)?{...r,status:"existing",reason:"已登记"}:r));
+    try{const {saved}=await json<{saved:number}>("PUT",{tab,selected:eligible.map(r=>({row:r.row,orderId:r.orderId})),allowNegative:negative});
+      const ids=new Set(eligible.map(r=>r.row));setChecked(rows=>rows.map(r=>ids.has(r.row)?{...r,status:"existing",reason:"已登记"}:r));
       setNotice(`本次新增 ${saved} 笔国内分成。`);setReload(n=>n+1);onSaved();
     }catch(e){setError(errText(e));}finally{setBusy("");}
   }
   return <section className="domestic-import">
-    <div className="ledger-caption"><h2>按柜号登记国内分成</h2><div className="ledger-actions">
+    <div className="ledger-caption"><h2>按 OAK 柜号登记国内分成</h2><div className="ledger-actions">
       <input type="file" accept=".xlsx" hidden ref={input} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void open(f);}}/>
       <button className="button primary" disabled={!!busy} onClick={()=>input.current?.click()}><Upload size={16}/>导入销售 Excel</button>
     </div></div>
@@ -67,7 +67,7 @@ export default function DomesticProfitImport({onSaved}:{onSaved:()=>void}){
         <button className="icon-button" aria-label="下一页" disabled={page+1>=pages} onClick={()=>setPage(page+1)}><ChevronRight size={16}/></button></div>}
     </>:!book&&<><div className="ledger-notice">最近登记 · 最多 100 笔</div>
       <div className="domestic-scroll"><table className="ledger-table"><thead><tr><th>柜号</th><th>账单号</th><th>工作表 / 行</th><th>国内分成（USD）</th></tr></thead>
-        <tbody>{recent.map(r=><tr key={r.invoiceId}><td>{r.container}</td><td>{r.invoice}</td><td title={r.file}>{r.sheet} · {r.row}</td><td>{money(r.cents/100)}</td></tr>)}
+        <tbody>{recent.map(r=><tr key={r.id}><td>{r.container}</td><td>{r.invoice||"—"}</td><td title={r.file}>{r.sheet} · {r.row}</td><td>{money(r.cents/100)}</td></tr>)}
           {!recent.length&&<tr><td colSpan={4}>暂无已登记分成</td></tr>}</tbody></table></div></>}
   </section>;
 }
