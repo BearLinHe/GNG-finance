@@ -1137,7 +1137,7 @@ export default function Home() {
       : tab === "container"
       ? `${operationModeLabels[containerKind]}柜收入汇总全部有效账单，支出按适用条件自动匹配标准`
       : tab === "fees"
-      ? standardCategory === "warehouse" ? "周期实账与单柜支出标准" : `${expenseCategoryLabels[standardCategory]}周期明细`
+      ? standardCategory === "warehouse" ? "周期实账与单柜支出标准" : standardCategory==="domestic"?"单柜国内分成与周期公共支出":`${expenseCategoryLabels[standardCategory]}周期明细`
       : "仓库、车队与国内支出";
 
   const initialTotalPages = Math.max(1, Math.ceil(initialTotalCount / initialPageSize));
@@ -2142,7 +2142,7 @@ export default function Home() {
                     </div>
 
                     <div className="inspector-section-head">
-                      <div><h4>支出明细</h4><p>本柜实际运费及周期分摊支出</p></div>
+                      <div><h4>支出明细</h4><p>本柜实际运费及周期分摊支出 · {selectedContainerProfit.expenseLines.some(l=>l.key.startsWith("domestic-invoice-"))?"含国内分成核对明细":"国内分成未匹配"}</p></div>
                       <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条</strong>
                     </div>
                     <div className="matched-expense-list">

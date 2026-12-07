@@ -1,24 +1,25 @@
 import { loadPeriodAllocations } from './container-period-expenses';
-import { calculatePeriodLedgerExpenses } from './profit-calculation';
+import { applyDomesticEntries,calculatePeriodLedgerExpenses } from './profit-calculation';
+import {loadDomesticEntries} from './domestic-profit-db';
 import { getSourceContainerExpenseFacts, type SourceInitialBill } from './source-db';
 import { loadOrderFreight, type ExpenseStandard } from './system-db';
 
 // Both the grid and period analysis must price each source order against the same ledger.
 export async function priceContainerRows(sourceRows: SourceInitialBill[], standards: ExpenseStandard[], refresh = false) {
   const ids = sourceRows.map(row => row.sourceOrderId);
-  const [factsByOrder, allocationsFor, freight] = await Promise.all([
-    getSourceContainerExpenseFacts(ids, refresh), loadPeriodAllocations(standards, refresh), loadOrderFreight(standards, ids)
+  const [factsByOrder, allocationsFor, freight, domestic] = await Promise.all([
+    getSourceContainerExpenseFacts(ids, refresh), loadPeriodAllocations(standards, refresh), loadOrderFreight(standards, ids),loadDomesticEntries(ids)
   ]);
   return sourceRows.map(row => {
     const facts = factsByOrder.get(row.sourceOrderId) ?? {
       sourceOrderId: row.sourceOrderId, directRejectionUnload: false, pickupOut: false, returnEmpty: false,
       warehouseAllocations: [], methodAllocations: [], rejectionTrips: [], deliveryTrips: []
     };
-    const expense = calculatePeriodLedgerExpenses({
+    const expense = applyDomesticEntries(calculatePeriodLedgerExpenses({
       ...facts, freight: freight.get(row.sourceOrderId), operationMode: row.operationMode,
       pickupDate: row.pickupDate, unloadDate: row.unloadDate,
       monthlyAllocationContainerCount: 0, monthlyAllocationPosition: 0, periodAllocations: allocationsFor(row.sourceOrderId)
-    }, standards);
+    }, standards),row,domestic.filter(e=>e.orderId===row.sourceOrderId));
     const incomeAmount = Number(row.sourceInvoiceTotalAmount || 0);
     return {
       ...row, directRejectionUnload: facts.directRejectionUnload, incomeAmount: Number(incomeAmount.toFixed(2)),

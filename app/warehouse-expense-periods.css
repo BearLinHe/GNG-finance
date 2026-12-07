@@ -1,4 +1,7 @@
 .period-ledger { display: grid; gap: 16px; min-width: 0; }
+.domestic-import { display:grid;gap:12px;min-width:0;border-bottom:1px solid #dce4e9;padding-bottom:18px; }
+.domestic-scroll { min-width:0;overflow:auto;max-height:52vh; }
+.domestic-scroll .ledger-table { min-width:560px; }
 @media (min-width: 681px) {
   .table-workspace-main:has(> .period-ledger) { overflow-y: auto; scrollbar-gutter: stable; }
   .table-workspace-main > .period-ledger { flex: none; }

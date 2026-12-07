@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { priceContainerRows } from "@/lib/container-profit-rows";
+import { domesticVersion } from "@/lib/domestic-profit-db";
 import { searchSourceContainerProfitRows } from "@/lib/source-db";
 import { listExpenseStandards } from "@/lib/system-db";
 
@@ -41,9 +42,9 @@ export async function GET(request: Request) {
     const requestedMode = url.searchParams.get("operationMode") || "";
     const operationMode = ["unload", "direct_delivery"].includes(requestedMode) ? requestedMode : undefined;
     const forceRefresh = url.searchParams.get("refresh") === "1";
-    const expenseStandards = await listExpenseStandards();
+    const [expenseStandards,domesticRevision] = await Promise.all([listExpenseStandards(),domesticVersion()]);
     const standardsVersion = expenseStandards.map(s => [s.id, s.updated_at, s.freight_revision]);
-    const cacheKey = JSON.stringify({ page, pageSize, search, customerName, dateField, dateFrom, dateTo, operationMode, standardsVersion });
+    const cacheKey = JSON.stringify({ page, pageSize, search, customerName, dateField, dateFrom, dateTo, operationMode, standardsVersion,domesticRevision });
     const cached = responseCache.get(cacheKey);
     if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
       return NextResponse.json(cached.payload, {

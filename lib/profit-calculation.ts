@@ -1,5 +1,7 @@
 import type { SourceAllocationScope, SourceContainerExpenseFacts } from "@/lib/source-db";
 import { freightAccounts, type FreightByStandard } from "./warehouse-freight";
+import {keyText,type DomesticEntry} from "./domestic-profit";
+import type {SourceInitialBill} from "./source-db";
 import type {
   ExpenseStandard,
   TransportPricingRule,
@@ -429,4 +431,28 @@ function summarizeExpenses(expenseLines: MatchedExpenseLine[]) {
   const totalExpense = Number(expenses.reduce((sum, item) => sum + item.amount, 0).toFixed(2));
 
   return { expenses, expenseLines, totalExpense };
+}
+
+export function applyDomesticEntries(base:ReturnType<typeof calculatePeriodLedgerExpenses>,
+  order:Pick<SourceInitialBill,"sourceInvoices"|"containerNumber"|"operationMode"|"sourceOrderId">, entries:DomesticEntry[]) {
+  if(!entries.length)return base;
+  const active=order.sourceInvoices.filter(i=>i.invoiceStatus!=="void"),map=new Map(entries.map(e=>[e.invoiceId,e]));
+  if(!active.some(i=>map.has(i.invoiceId)))return base;
+  const lines=[...base.expenseLines];
+  for(const invoice of active){
+    const e=map.get(invoice.invoiceId);
+    const matched=!!e&&e.orderId===order.sourceOrderId&&e.mode===order.operationMode&&e.container===keyText(order.containerNumber)&&
+      e.invoice===keyText(invoice.invoiceNumber)&&e.billCents===Math.round(invoice.totalAmount*100);
+    const amount=matched?e.cents/100:0;
+    lines.push({key:`domestic-invoice-${invoice.invoiceId}`,category:"domestic",standardName:"国内利润分成",
+      condition:!e?`${invoice.invoiceNumber} · 尚未匹配国内分成`:
+      `${e.invoice} · ${e.file} · ${e.sheet} 第 ${e.row} 行${matched?"":" · 源账单已变更，待核对"}`,
+      matched,quantity:matched?1:0,warehousePoint:null,unitAmount:amount,amount});
+  }
+  if(order.operationMode==="direct_delivery"||(!base.hasAllocatedCosts&&!lines.some(l=>!l.matched))){
+    lines.push({key:"base-costs-pending",category:order.operationMode==="direct_delivery"?"transport":"warehouse",
+      standardName:order.operationMode==="direct_delivery"?"直送承运报价":"拆柜周期公共支出",
+      condition:"国内分成已单列，其他核算成本尚未确认",matched:false,quantity:0,unitAmount:0,amount:0,warehousePoint:null});
+  }
+  return {...summarizeExpenses(lines),expenseLines:lines,hasAllocatedCosts:base.hasAllocatedCosts&&lines.every(l=>l.matched)};
 }

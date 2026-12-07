@@ -1,4 +1,5 @@
 import { Pool, type PoolClient } from "pg";
+import type { SourceSale } from "./domestic-profit";
 
 export type SourceContainer = {
   sourceOrderId: number;
@@ -236,6 +237,18 @@ async function withReadonlySource<T>(fn: (client: PoolClient) => Promise<T>) {
   } finally {
     client.release();
   }
+}
+
+export async function findDomesticInvoices(numbers:string[]):Promise<SourceSale[]> {
+  if(!numbers.length)return [];
+  return withReadonlySource(async client=>(await client.query<SourceSale>(`
+    select o.order_id::int as "orderId",i.invoice_id::int as "invoiceId",
+      upper(trim(o.order_number)) as container,upper(trim(i.invoice_number)) as invoice,
+      o.operation_mode as mode, round(i.total_amount::numeric*100)::float8 as "billCents",
+      lower(coalesce(i.status,''))='void' as voided
+    from public.invoices i join public.orders o on o.order_id=i.order_id
+    where upper(trim(i.invoice_number))=any($1::text[])
+      and lower(trim(coalesce(o.status,''))) not in ('archived','cancelled','canceled')`,[numbers])).rows);
 }
 
 export async function searchSourceContainers(params: {
