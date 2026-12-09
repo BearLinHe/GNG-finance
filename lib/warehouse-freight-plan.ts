@@ -43,10 +43,15 @@ export function buildFreightPlan(charges:Charge[], totals:Record<string,number>,
       continue;
     }
     const matches=appointments.filter(a=>a.ref===c.ref&&a.method===freightAccounts[c.code]&&a.point===c.point);
-    const active=matches.filter(a=>a.enabled&&a.completed);
-    if(active.length!==1){hold(!matches.length?"预约号、派送方式或目的仓未匹配":active.length?"多个已完成预约，无法确定趟次":"没有启用且送达完成的预约");continue;}
-    const a=active[0], weights=new Map<number,{id:number;container:string;pallets:number}>();
-    if(!a.lines.length||a.lines.some(l=>!l.id||!l.container||!Number.isSafeInteger(l.pallets)||l.pallets!<=0)){
+    const detailed=matches.filter(a=>a.lines.length>0);
+    const enabled=detailed.filter(a=>a.enabled);
+    const candidates=enabled.length?enabled:detailed;
+    if(candidates.length!==1){
+      hold(!matches.length?"预约号、派送方式或目的仓未匹配":candidates.length?"多个预约有排车明细，无法唯一确定收费趟次":"预约没有分柜排车明细");
+      continue;
+    }
+    const a=candidates[0], weights=new Map<number,{id:number;container:string;pallets:number}>();
+    if(a.lines.some(l=>!l.id||!l.container||!Number.isSafeInteger(l.pallets)||l.pallets!<=0)){
       hold("预约分柜明细缺少有效订单或正数排车板数");continue;
     }
     for(const l of a.lines){
@@ -56,7 +61,7 @@ export function buildFreightPlan(charges:Charge[], totals:Record<string,number>,
     const total=[...weights.values()].reduce((s,w)=>s+w.pallets,0);
     for(const w of allocate(c.cents,[...weights.values()]))
       (group.byOrder[w.id]??=[]).push({...base,container:w.container,cents:w.cents,
-        basis:`排车板数 ${w.pallets}/${total} · 已送达${a.rejected||c.rejected?" · 拒收收费":""} · 财务第 ${c.row} 行`});
+        basis:`排车板数 ${w.pallets}/${total} · ${a.completed?"已送达":"财务已列费，未确认送达"}${!a.enabled?" · 预约已停用":""}${a.rejected||c.rejected?" · 拒收收费":""} · 财务第 ${c.row} 行`});
   }
   for(const [code,g] of Object.entries(plan)){
     const sum=[...Object.values(g.byOrder).flat(),...g.pending].reduce((s,l)=>s+l.cents,0);

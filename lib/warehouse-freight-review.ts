@@ -8,7 +8,7 @@ import { withSystemClient } from "./system-db";
 function seal(draft:FreightDraft) {
   const key=process.env.WAREHOUSE_PREVIEW_SECRET || process.env.SYSTEM_DATABASE_URL;
   if(!key)throw new Error("分柜预览签名未配置");
-  return createHmac("sha256",key).update("warehouse-freight-draft-v1\0").update(JSON.stringify(draft)).digest();
+  return createHmac("sha256",key).update("warehouse-freight-draft-v2\0").update(JSON.stringify(draft)).digest();
 }
 export function verifyFreightDraft(draft:FreightDraft, signature:string){
   if(!draft||typeof signature!=="string"||!/^[a-f0-9]{64}$/.test(signature)||!timingSafeEqual(seal(draft),Buffer.from(signature,"hex")))
