@@ -1,6 +1,7 @@
 import type { SourceAllocationScope, SourceContainerExpenseFacts } from "@/lib/source-db";
 import { freightAccounts, type FreightByStandard } from "./warehouse-freight";
 import {keyText,type DomesticEntry} from "./domestic-profit";
+import type {DirectCost} from "./direct-cost";
 import type {SourceInitialBill} from "./source-db";
 import type {
   ExpenseStandard,
@@ -434,10 +435,17 @@ function summarizeExpenses(expenseLines: MatchedExpenseLine[]) {
 }
 
 export function applyDomesticEntries(base:ReturnType<typeof calculatePeriodLedgerExpenses>,
-  order:Pick<SourceInitialBill,"sourceInvoices"|"containerNumber"|"operationMode"|"sourceOrderId">, entries:DomesticEntry[]) {
+  order:Pick<SourceInitialBill,"sourceInvoices"|"containerNumber"|"operationMode"|"sourceOrderId">, entries:DomesticEntry[],directCost?:DirectCost) {
   const registered=entries.filter(e=>e.orderId===order.sourceOrderId);
-  if(!registered.length)return base;
+  const direct=order.operationMode==="direct_delivery";
+  if(!registered.length&&!direct)return base;
   const lines=[...base.expenseLines];
+  if(direct){
+    const cost=directCost?.orderId===order.sourceOrderId&&directCost.container===keyText(order.containerNumber)?directCost:undefined;
+    lines.push({key:"direct-container-base",category:"transport",standardName:"直送基础成本",
+      condition:cost?[cost.container,cost.file,`${cost.sheet} 第 ${cost.row} 行`].join(" · "):"未登记本柜的公司成本或仓点成本价",
+      warehousePoint:cost?.destination||null,quantity:cost?1:0,matched:!!cost,unitAmount:(cost?.cents??0)/100,amount:(cost?.cents??0)/100});
+  }
   for(const e of registered){
     const matched=e.container===keyText(order.containerNumber);
     const amount=matched?e.cents/100:0;
@@ -445,10 +453,10 @@ export function applyDomesticEntries(base:ReturnType<typeof calculatePeriodLedge
       condition:[e.container,e.invoice,e.file,`${e.sheet} 第 ${e.row} 行`,matched?"":"柜号已变更，待核对"].filter(Boolean).join(" · "),
       matched,quantity:matched?1:0,warehousePoint:null,unitAmount:amount,amount});
   }
-  if(order.operationMode==="direct_delivery"||(!base.hasAllocatedCosts&&!lines.some(l=>!l.matched))){
-    lines.push({key:"base-costs-pending",category:order.operationMode==="direct_delivery"?"transport":"warehouse",
-      standardName:order.operationMode==="direct_delivery"?"直送承运报价":"拆柜周期公共支出",
+  if(!direct&&!base.hasAllocatedCosts&&!lines.some(l=>!l.matched)){
+    lines.push({key:"base-costs-pending",category:"warehouse",
+      standardName:"拆柜周期公共支出",
       condition:"国内分成已单列，其他核算成本尚未确认",matched:false,quantity:0,unitAmount:0,amount:0,warehousePoint:null});
   }
-  return {...summarizeExpenses(lines),expenseLines:lines,hasAllocatedCosts:base.hasAllocatedCosts&&lines.every(l=>l.matched)&&order.sourceInvoices.some(i=>i.invoiceStatus!=="void")};
+  return {...summarizeExpenses(lines),expenseLines:lines,hasAllocatedCosts:(direct||base.hasAllocatedCosts)&&lines.every(l=>l.matched)&&order.sourceInvoices.some(i=>i.invoiceStatus!=="void")};
 }

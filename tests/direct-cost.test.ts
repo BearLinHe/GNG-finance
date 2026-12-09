@@ -1,0 +1,49 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import ExcelJS from "exceljs";
+import {openSalesWorkbook} from "../lib/domestic-sales-workbook";
+import {checkDirectCosts,directCostSheet} from "../lib/direct-cost";
+import {applyDomesticEntries} from "../lib/profit-calculation";
+import type {SalesTab} from "../lib/domestic-profit";
+import type {SourceInvoiceSummary} from "../lib/source-db";
+
+const file="2026海柜销售.xlsx",sheet="10.26-11.25OAK直送";
+const tab:SalesTab={file,sheet,rows:[{department:"OAK",row:3,container:"BOX",destination:"SCK8",invoice:"INV",cents:98000,billCents:144000}]};
+const source={orderId:1,container:"BOX",mode:"direct_delivery",bills:[]};
+const cost={...source,file,sheet,row:3,invoice:"INV",destination:"SCK8",cents:98000};
+
+test("direct sales read the named base column, not extras, ALL-IN, invoice, profit, or a destination default",async()=>{
+  for(const header of ["公司成本","仓点成本价","仓点成本"]){
+    const b=new ExcelJS.Workbook(),s=b.addWorksheet("8月直送");b.addWorksheet("8月拆柜");b.addWorksheet("直送SAV");
+    s.addRow(["客户","客户","柜号","账单金额","目的地","ALL-IN",header,"费用合计","成本费用合计","国内利润"]);
+    s.addRow(["OAK","A","box",1440,"SCK8",1100,980,340,1320,220]);
+    s.addRow(["SAV","A","box",1500,"SCK8",1200,1000,100,1100,0]);
+    s.addRow(["OAK","B","B",620,"SCK8",0,null,620,620,0]);
+    const book=await openSalesWorkbook(new Uint8Array(await b.xlsx.writeBuffer()),"directCost");
+    assert.deepEqual(book.sheets,["8月直送"]);
+    assert.deepEqual((await book.read(s.name)).map(r=>[r.container,r.destination,r.cents]),[["BOX","SCK8",98000],["B","SCK8",null]]);
+  }
+});
+test("one quote per OAK direct order, never overwrites a different price or prices a blank",()=>{
+  assert.equal(directCostSheet(file,"7月直送"),false);
+  assert.equal(directCostSheet("2027海柜销售.xlsx","1月直送"),true);
+  const check=(sources=[source],saved:typeof cost[]=[],t=tab)=>checkDirectCosts(t,sources,saved)[0].status;
+  assert.equal(check(),"ready");assert.equal(check([source],[cost]),"existing");
+  assert.equal(check([source],[{...cost,cents:1000}]),"review");
+  assert.equal(check([{...source,mode:"unload"}]),"review");
+  assert.equal(check([source,{...source,orderId:2}]),"review");
+  assert.equal(check([source],[],{...tab,rows:[...tab.rows,{...tab.rows[0],row:4}]}),"review");
+  assert.equal(check([source],[],{...tab,rows:[{...tab.rows[0],cents:null}]}),"review");
+});
+test("direct P&L uses the registered base once plus other registered costs, preserving unpriced and void-only cases",()=>{
+  const order={sourceOrderId:1,operationMode:"direct_delivery",containerNumber:"BOX",sourceInvoices:[{invoiceStatus:"approved"} as SourceInvoiceSummary]};
+  const base={expenseLines:[],expenses:[],totalExpense:0,hasAllocatedCosts:false};
+  const share={...cost,id:"d1",billCents:144000,cents:22000};
+  const priced=applyDomesticEntries(base,order,[share],cost);
+  assert.equal(priced.totalExpense,1200);assert.equal(priced.hasAllocatedCosts,true);assert.equal(priced.expenseLines.length,2);
+  assert.equal(applyDomesticEntries(base,order,[],cost).totalExpense,980);
+  assert.equal(applyDomesticEntries(base,order,[share]).hasAllocatedCosts,false);
+  assert.equal(applyDomesticEntries(base,{...order,containerNumber:"OTHER"},[],cost).hasAllocatedCosts,false);
+  assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[]},[],cost).hasAllocatedCosts,false);
+  assert.equal(applyDomesticEntries(base,{...order,operationMode:"unload"},[],cost),base);
+});

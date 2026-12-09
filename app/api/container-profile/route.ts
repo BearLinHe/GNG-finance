@@ -2,14 +2,16 @@ import { NextResponse } from "next/server";
 import {
   getSourceContainerExpenseFacts,
   getSourceContainerProfile,
-  getSourceInitialBillExact
+  getSourceInitialBillExact, searchSourceContainerProfitRows
 } from "@/lib/source-db";
 import {
   getBillsBySourceOrderIds,
   listContainerAmountItems,
   listExpenseStandards, loadOrderFreight
 } from "@/lib/system-db";
-import { calculatePeriodLedgerExpenses } from "@/lib/profit-calculation";
+import { applyDomesticEntries,calculatePeriodLedgerExpenses } from "@/lib/profit-calculation";
+import {loadDomesticEntries} from "@/lib/domestic-profit-db";
+import {loadDirectCosts} from "@/lib/direct-cost-db";
 
 import { loadPeriodAllocations } from "@/lib/container-period-expenses";
 
@@ -25,13 +27,17 @@ export async function GET(request: Request) {
       return NextResponse.json({ profile: null, items: [] });
     }
 
-    const [items, sourceInitialBill, localBills, expenseFactsByOrder, expenseStandards] = await Promise.all([
+    const ids=[profile.sourceOrderId];
+    const [items, initial, localBills, expenseFactsByOrder, expenseStandards, domestic, direct] = await Promise.all([
       listContainerAmountItems(profile.sourceOrderId),
       getSourceInitialBillExact(profile.sourceOrderId),
       getBillsBySourceOrderIds([profile.sourceOrderId]),
       getSourceContainerExpenseFacts([profile.sourceOrderId]),
-      listExpenseStandards()
+      listExpenseStandards(),loadDomesticEntries(ids),loadDirectCosts(profile.operationMode==="direct_delivery"?ids:[])
     ]);
+    const sourceInitialBill=initial??(domestic.length||direct.length?(await searchSourceContainerProfitRows({
+      exactContainer:profile.containerNumber.trim().toUpperCase(),domesticOrderIds:ids
+    })).find(r=>r.sourceOrderId===profile.sourceOrderId):null);
     const localBill = localBills.get(profile.sourceOrderId) || null;
     const incomeAmount = Number(
       sourceInitialBill?.sourceInvoiceTotalAmount
@@ -52,7 +58,7 @@ export async function GET(request: Request) {
     };
     const allocationsFor = await loadPeriodAllocations(expenseStandards);
     const freight = await loadOrderFreight(expenseStandards, [profile.sourceOrderId]);
-    const { expenses, expenseLines, totalExpense, hasAllocatedCosts } = calculatePeriodLedgerExpenses({
+    const base = calculatePeriodLedgerExpenses({
       ...expenseFacts,
       freight: freight.get(profile.sourceOrderId),
       operationMode: profile.operationMode,
@@ -61,6 +67,8 @@ export async function GET(request: Request) {
       monthlyAllocationContainerCount: 0, monthlyAllocationPosition: 0,
       periodAllocations: allocationsFor(profile.sourceOrderId)
     }, expenseStandards);
+    const {expenses,expenseLines,totalExpense,hasAllocatedCosts}=applyDomesticEntries(base,{...profile,
+      sourceInvoices:sourceInitialBill?.sourceInvoices??[]},domestic,direct[0]);
 
     return NextResponse.json({
       profile,

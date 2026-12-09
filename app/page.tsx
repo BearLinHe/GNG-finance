@@ -1287,7 +1287,7 @@ export default function Home() {
       header: "匹配支出",
       cell: ({ row }) => (
         <div className="amount-cell expense-amount">
-          <strong>{row.original.expenseLines.length ? money(row.original.expenseAmount) : "未登记"}</strong>
+          <strong>{row.original.expenseLines.some(l=>l.matched) ? money(row.original.expenseAmount) : "未登记"}</strong>
           <span>{row.original.expenseLines.filter((line) => line.matched).length} 条支出标准</span>
         </div>
       )
@@ -2106,7 +2106,7 @@ export default function Home() {
                     <div className="profit-equation">
                       <div className="income"><span>账单收入</span><strong>{money(selectedContainerProfit.incomeAmount)}</strong></div>
                       <i>−</i>
-                      <div className="expense"><span>匹配支出</span><strong>{selectedContainerProfit.expenseLines.length ? money(selectedContainerProfit.expenseAmount) : "未登记"}</strong></div>
+                      <div className="expense"><span>匹配支出</span><strong>{selectedContainerProfit.expenseLines.some(l=>l.matched) ? money(selectedContainerProfit.expenseAmount) : "未登记"}</strong></div>
                       <i>=</i>
                       <div className={profitTone(selectedContainerProfit.netProfit)}><span>净盈亏</span><strong>{profitText(selectedContainerProfit.netProfit)}</strong></div>
                     </div>
@@ -2142,7 +2142,7 @@ export default function Home() {
                     </div>
 
                     <div className="inspector-section-head">
-                      <div><h4>支出明细</h4><p>本柜实际运费及周期分摊支出 · {selectedContainerProfit.expenseLines.some(l=>l.key.startsWith("domestic-container-"))?"含国内分成核对明细":"国内分成未匹配"}</p></div>
+                      <div><h4>支出明细</h4><p>{selectedContainerProfit.operationMode==="direct_delivery"?"本柜直送基础成本及已登记支出":"本柜实际运费及周期分摊支出"} · {selectedContainerProfit.expenseLines.some(l=>l.key.startsWith("domestic-container-"))?"含国内分成核对明细":"国内分成未匹配"}</p></div>
                       <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条</strong>
                     </div>
                     <div className="matched-expense-list">
@@ -2155,7 +2155,7 @@ export default function Home() {
                         <div className={`matched-expense-row ${line.matched ? "" : "unmatched"}`} key={line.key}>
                           <strong className="matched-expense-name">{line.standardName}</strong>
                           <span className="matched-expense-basis">{line.condition}{line.warehousePoint ? ` · ${line.warehousePoint}` : ""}</span>
-                          <div className="matched-expense-amount"><small>{money(line.unitAmount)} × {line.quantity}</small><strong>{money(line.amount)}</strong></div>
+                          <div className="matched-expense-amount">{line.matched?<><small>{money(line.unitAmount)} × {line.quantity}</small><strong>{money(line.amount)}</strong></>:<strong>待核对</strong>}</div>
                         </div>
                       ))}
                       {!selectedContainerProfit.expenseLines.length ? <div className="inspector-empty">未匹配到本柜所属周期的支出</div> : null}

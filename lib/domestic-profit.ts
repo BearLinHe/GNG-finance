@@ -1,4 +1,4 @@
-export type SalesRow = {department:"OAK"; row:number; container:string; invoice:string; billCents:number|null; cents:number|null};
+export type SalesRow = {department:"OAK"; row:number; container:string; invoice:string; billCents:number|null; cents:number|null; destination?:string};
 export type SalesTab = {file:string; sheet:string; rows:SalesRow[]};
 export type SourceContainerMatch = {orderId:number; container:string; mode:string; bills:{invoice:string;billCents:number|null}[]};
 export type DomesticEntry = {id:string; orderId:number; container:string; mode:string; invoice:string; billCents:number|null; cents:number; file:string; sheet:string; row:number};
@@ -41,7 +41,7 @@ export function parseSalesInput(v:SalesTab):SalesTab {
   const money=(n:unknown)=>n===null||Number.isSafeInteger(n)&&Math.abs(n as number)<=99999999999;
   for(const r of v.rows){
     if(!r||r.department!=="OAK"||!Number.isInteger(r.row)||r.row<1||seen.has(r.row)||typeof r.container!=="string"||r.container.length>100||
-      typeof r.invoice!=="string"||r.invoice.length>100||!money(r.cents)||!money(r.billCents))throw new Error("无效的行号、柜号或金额");
+      typeof r.invoice!=="string"||r.invoice.length>100||(r.destination!==undefined&&(typeof r.destination!=="string"||r.destination.length>1000))||!money(r.cents)||!money(r.billCents))throw new Error("无效的行号、柜号或金额");
     seen.add(r.row);
   }
   return {...v,rows:v.rows.map(r=>({...r,container:keyText(r.container),invoice:keyText(r.invoice)}))};

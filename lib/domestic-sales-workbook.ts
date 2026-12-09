@@ -26,12 +26,13 @@ function inCents(v:string|undefined){
   const n=Number(s.replace(/,/g,"")), cents=Math.sign(n)*Math.round((Math.abs(n)+Number.EPSILON)*100);
   return Number.isSafeInteger(cents)&&Math.abs(cents)<=99999999999?cents:null;
 }
-export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array) {
+export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array, kind:"domestic"|"directCost"="domestic") {
   if(bytes.byteLength>24*1024*1024)throw new Error("请选择小于 24 MB 的 .xlsx 销售表");
   const zip=await JSZip.loadAsync(bytes),rels=new Map<string,string>(),tabs=new Map<string,string>();
   scan(await part(zip,"xl/_rels/workbook.xml.rels",512000),(n,a)=>{if(n==="Relationship"&&a.TargetMode!=="External")rels.set(a.Id,a.Target);});
   scan(await part(zip,"xl/workbook.xml",512000),(n,a)=>{
     if(n!=="sheet"||/hidden/i.test(a.state??"")||!salesMode(a.name)||/SAV|汇总/i.test(a.name))return;
+    if(kind==="directCost"&&salesMode(a.name)!=="direct_delivery")return;
     const target=rels.get(a["r:id"])??"",path=target.startsWith("/")?target.slice(1):"xl/"+target;
     if(/^xl\/worksheets\/[\w.-]+\.xml$/.test(path))tabs.set(a.name,path);
   });
@@ -42,7 +43,7 @@ export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array) {
   return {sheets:[...tabs.keys()],async read(sheet:string):Promise<SalesRow[]>{
     const path=tabs.get(sheet);if(!path)throw new Error("无效工作表");
     let row=0,col="",type="",v="",capture=false,cells:Record<string,string>={};
-    let header:{container:string;invoice:string;amount:string;bill:string;dept:string}|undefined;
+    let header:{container:string;invoice:string;amount:string;bill:string;dept:string;destination:string}|undefined;
     const rows:SalesRow[]=[];
     scan(await part(zip,path),(n,a)=>{
       if(n==="row"){row=Number(a.r);cells={};}
@@ -54,9 +55,9 @@ export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array) {
       if(n!=="row")return;
       if(!header){
         const find=(names:string[])=>Object.keys(cells).find(k=>names.includes(cells[k].trim().toLowerCase().replace(/\s/g,"")))??"";
-        const container=find(["container#","柜号"]),invoice=find(["invoice#","账单号"]),amount=find(["国内利润","给国内利润"]),bill=find(["invc金额","invoice金额","账单金额"]);
+        const container=find(["container#","柜号"]),invoice=find(["invoice#","账单号"]),amount=find(kind==="directCost"?["公司成本","公司成本价","仓点成本价","仓点成本"]:["国内利润","给国内利润"]),bill=find(["invc金额","invoice金额","账单金额"]);
         const dept=find(["仓库","部门"])||(cells.A?.trim()==="客户"?"A":"");
-        if(container&&amount&&(dept||/OAK/i.test(sheet)))header={container,invoice,amount,bill,dept};
+        if(container&&amount&&(dept||/OAK/i.test(sheet)))header={container,invoice,amount,bill,dept,destination:find(["目的地","仓点"])};
         return;
       }
       const department=keyText(cells[header.dept]??"");
@@ -64,10 +65,11 @@ export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array) {
       const container=keyText(cells[header.container]??""),invoice=keyText(cells[header.invoice]??"");
       const cents=inCents(cells[header.amount]);
       if(!container&&!invoice&&(cents===0||!cells[header.amount]||Object.values(cells).some(s=>/^(?:总计|小计|合计)[:：]?$/.test(s.trim()))))return;
-      rows.push({department:"OAK",row,container,invoice,cents,billCents:inCents(cells[header.bill])});
+      rows.push({department:"OAK",row,container,invoice,cents,billCents:inCents(cells[header.bill]),
+        ...(kind==="directCost"?{destination:(cells[header.destination]??"").trim()}: {})});
       if(rows.length>10000)throw new Error("请选择不超过一万条账单的单张工作表");
     },s=>{if(capture)v+=s;});
-    if(!header)throw new Error("工作表缺少 OAK 归属、柜号或明确的「国内利润」列");
+    if(!header)throw new Error("工作表缺少 OAK 归属、柜号或"+(kind==="directCost"?"公司成本／仓点成本价":"国内利润")+"列");
     if(!rows.length)throw new Error("这张工作表没有可核对的 OAK 销售明细");
     return rows;
   }};

@@ -60,13 +60,14 @@ test("container shares survive invoice changes, charge once, and do not complete
   const base={expenseLines:[] as MatchedExpenseLine[],expenses:[],totalExpense:0,hasAllocatedCosts:false};
   const direct=applyDomesticEntries(base,order,[entry]);
   assert.equal(direct.totalExpense,70);assert.equal(direct.hasAllocatedCosts,false);
-  assert.match(direct.expenseLines[0].condition,/第 58 行/);
+  const share=direct.expenseLines.find(l=>l.category==="domestic")!;
+  assert.match(share.condition,/第 58 行/);
   assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[{...invoice,invoiceStatus:"void"}]},[entry]).totalExpense,70);
-  assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[{...invoice,totalAmount:980}]},[entry]).expenseLines[0].matched,true);
-  assert.equal(applyDomesticEntries(base,{...order,sourceOrderId:33},[entry]),base);
+  assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[{...invoice,totalAmount:980}]},[entry]).expenseLines.find(l=>l.category==="domestic")?.matched,true);
+  assert.equal(applyDomesticEntries(base,{...order,sourceOrderId:33},[entry]).totalExpense,0);
   assert.equal(applyDomesticEntries(base,{...order,containerNumber:"OTHER"},[entry]).totalExpense,0);
   const unload={...order,operationMode:"unload"},cost={...entry,mode:"unload",cents:-3000};
-  const priced={...base,hasAllocatedCosts:true,expenseLines:[{...direct.expenseLines[0],key:"freight",category:"warehouse" as const,amount:180}]};
+  const priced={...base,hasAllocatedCosts:true,expenseLines:[{...share,key:"freight",category:"warehouse" as const,amount:180}]};
   const applied=applyDomesticEntries(priced,unload,[cost]);assert.equal(applied.totalExpense,150);assert.equal(applied.hasAllocatedCosts,true);
   const multiple=applyDomesticEntries(priced,{...unload,sourceInvoices:[invoice,{...invoice,invoiceId:22,invoiceNumber:"B"}]},[cost,{...entry,id:"2"}]);
   assert.equal(multiple.totalExpense,220);assert.equal(multiple.hasAllocatedCosts,true);

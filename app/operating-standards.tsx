@@ -6,7 +6,7 @@ import type { ExpenseStandard } from "@/lib/system-db";
 import { money } from "@/lib/money";
 import { currentAccountingPeriod } from "@/lib/warehouse-accounts";
 import WarehouseExpensePeriods from "./warehouse-expense-periods";
-import DomesticProfitImport from "./domestic-profit-import";
+import SalesCostImport from "./domestic-profit-import";
 import { useFinancePageFacts } from "./finance-page-context";
 
 export type StandardCategory = "warehouse" | "transport" | "domestic";
@@ -47,7 +47,7 @@ function OtherPeriods({ category, onSaved }: { category: "transport" | "domestic
     finally { setBusy(false); }
   }
   return <section className="period-ledger">
-    {category==="domestic"&&<DomesticProfitImport onSaved={onSaved}/>}
+    <SalesCostImport key={category} direct={category==="transport"} onSaved={onSaved}/>
     <div className="ledger-caption"><h2>{category==="domestic"?"国内周期公共支出":label+"明细"}</h2><button className="button primary" disabled={busy || !!entry} onClick={() => {
       const p = currentAccountingPeriod();
       setEntry({ standardName: "", amount: "", periodStart: p.start, periodEnd: p.end });
