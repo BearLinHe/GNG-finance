@@ -10,7 +10,7 @@ export async function priceContainerRows(sourceRows: SourceInitialBill[], standa
   const ids = sourceRows.map(row => row.sourceOrderId);
   const [factsByOrder, allocationsFor, freight, domestic, directCosts] = await Promise.all([
     getSourceContainerExpenseFacts(ids, refresh), loadPeriodAllocations(standards, refresh), loadOrderFreight(standards, ids),loadDomesticEntries(ids),
-    loadDirectCosts(sourceRows.filter(r=>r.operationMode==="direct_delivery").map(r=>r.sourceOrderId))
+    loadDirectCosts(ids)
   ]);
   const directByOrder=new Map(directCosts.map(r=>[r.orderId,r]));
   return sourceRows.map(row => {

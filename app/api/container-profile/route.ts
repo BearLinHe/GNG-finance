@@ -33,7 +33,7 @@ export async function GET(request: Request) {
       getSourceInitialBillExact(profile.sourceOrderId),
       getBillsBySourceOrderIds([profile.sourceOrderId]),
       getSourceContainerExpenseFacts([profile.sourceOrderId]),
-      listExpenseStandards(),loadDomesticEntries(ids),loadDirectCosts(profile.operationMode==="direct_delivery"?ids:[])
+      listExpenseStandards(),loadDomesticEntries(ids),loadDirectCosts(ids)
     ]);
     const sourceInitialBill=initial??(domestic.length||direct.length?(await searchSourceContainerProfitRows({
       exactContainer:profile.containerNumber.trim().toUpperCase(),domesticOrderIds:ids

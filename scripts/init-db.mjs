@@ -1,4 +1,5 @@
 import pg from "pg";
+import {readFileSync} from "node:fs";
 
 const { Pool } = pg;
 
@@ -17,6 +18,7 @@ const client = await pool.connect();
 
 try {
   await client.query("begin");
+  await client.query(readFileSync(new URL("./oak-direct-cost-review.sql",import.meta.url),"utf8"));
   await client.query(`
     create table if not exists container_bills (
       id bigserial primary key,

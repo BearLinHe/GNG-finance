@@ -64,6 +64,7 @@ export default function SalesCostImport({onSaved,direct=false}:{onSaved:()=>void
     {tab?<><div className="ledger-caption"><label className="field">导入预览<select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}>
       <option value="all">全部 {checked.length} 行</option><option value="ready">可导入 {ready.length} 行</option>
       <option value="review">待核对 {checked.filter(r=>r.status==="review").length} 行</option><option value="existing">已登记 {checked.filter(r=>r.status==="existing").length} 行</option>
+      {direct&&<option value="excluded">非海柜费用 {checked.filter(r=>r.status==="excluded").length} 行</option>}
     </select></label><div className="ledger-actions">
       {negativeCount>0&&<label><input type="checkbox" checked={negative} disabled={!!busy} onChange={e=>setNegative(e.target.checked)}/> 包含负数冲减（{negativeCount} 笔）</label>}
       <button className="button primary" disabled={!!busy||!eligible.length} onClick={()=>void confirm()}><Check size={16}/>确认导入 {eligible.length} 笔 · {money(eligible.reduce((n,r)=>n+r.cents!,0)/100)}</button></div></div>

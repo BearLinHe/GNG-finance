@@ -46,4 +46,19 @@ test("direct P&L uses the registered base once plus other registered costs, pres
   assert.equal(applyDomesticEntries(base,{...order,containerNumber:"OTHER"},[],cost).hasAllocatedCosts,false);
   assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[]},[],cost).hasAllocatedCosts,false);
   assert.equal(applyDomesticEntries(base,{...order,operationMode:"unload"},[],cost),base);
+  const unload={...order,operationMode:"unload"},approved={...cost,beforeUnload:true};
+  const reviewed=applyDomesticEntries(base,unload,[],approved);
+  assert.equal(reviewed.totalExpense,980);assert.equal(reviewed.hasAllocatedCosts,false);
+  assert.equal(reviewed.expenseLines.filter(l=>l.matched).length,1);
+  assert.equal(applyDomesticEntries(base,{...unload,sourceOrderId:2},[],approved),base);
+  assert.equal(applyDomesticEntries(base,{...unload,containerNumber:"OTHER"},[],approved),base);
+});
+test("explicitly reviewed rows do not become importable, including on a repeat upload",()=>{
+  const unload={...source,mode:"unload"}, approved={...cost,beforeUnload:true};
+  assert.equal(checkDirectCosts(tab,[unload],[approved])[0].status,"existing");
+  assert.equal(checkDirectCosts(tab,[unload],[{...approved,cents:50000}])[0].status,"review");
+  const skip={container:cost.container,invoice:cost.invoice,cents:cost.cents};
+  assert.equal(checkDirectCosts(tab,[source],[],[skip])[0].status,"excluded");
+  assert.equal(checkDirectCosts(tab,[source],[],[{...skip,cents:50000}])[0].status,"review");
+  assert.equal(checkDirectCosts(tab,[source],[],[{...skip,invoice:"OTHER"}])[0].status,"ready");
 });

@@ -438,11 +438,12 @@ export function applyDomesticEntries(base:ReturnType<typeof calculatePeriodLedge
   order:Pick<SourceInitialBill,"sourceInvoices"|"containerNumber"|"operationMode"|"sourceOrderId">, entries:DomesticEntry[],directCost?:DirectCost) {
   const registered=entries.filter(e=>e.orderId===order.sourceOrderId);
   const direct=order.operationMode==="direct_delivery";
-  if(!registered.length&&!direct)return base;
+  const cost=directCost?.orderId===order.sourceOrderId&&directCost.container===keyText(order.containerNumber)?directCost:undefined;
+  const beforeUnload=order.operationMode==="unload"&&cost?.beforeUnload===true;
+  if(!registered.length&&!direct&&!beforeUnload)return base;
   const lines=[...base.expenseLines];
-  if(direct){
-    const cost=directCost?.orderId===order.sourceOrderId&&directCost.container===keyText(order.containerNumber)?directCost:undefined;
-    lines.push({key:"direct-container-base",category:"transport",standardName:"直送基础成本",
+  if(direct||beforeUnload){
+    lines.push({key:"direct-container-base",category:"transport",standardName:beforeUnload?"拒收改拆前直送成本":"直送基础成本",
       condition:cost?[cost.container,cost.file,`${cost.sheet} 第 ${cost.row} 行`].join(" · "):"未登记本柜的公司成本或仓点成本价",
       warehousePoint:cost?.destination||null,quantity:cost?1:0,matched:!!cost,unitAmount:(cost?.cents??0)/100,amount:(cost?.cents??0)/100});
   }
@@ -456,7 +457,7 @@ export function applyDomesticEntries(base:ReturnType<typeof calculatePeriodLedge
   if(!direct&&!base.hasAllocatedCosts&&!lines.some(l=>!l.matched)){
     lines.push({key:"base-costs-pending",category:"warehouse",
       standardName:"拆柜周期公共支出",
-      condition:"国内分成已单列，其他核算成本尚未确认",matched:false,quantity:0,unitAmount:0,amount:0,warehousePoint:null});
+      condition:"已登记按柜支出，拆柜周期公共支出尚未确认",matched:false,quantity:0,unitAmount:0,amount:0,warehousePoint:null});
   }
   return {...summarizeExpenses(lines),expenseLines:lines,hasAllocatedCosts:(direct||base.hasAllocatedCosts)&&lines.every(l=>l.matched)&&order.sourceInvoices.some(i=>i.invoiceStatus!=="void")};
 }

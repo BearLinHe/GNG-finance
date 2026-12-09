@@ -2,7 +2,7 @@ export type SalesRow = {department:"OAK"; row:number; container:string; invoice:
 export type SalesTab = {file:string; sheet:string; rows:SalesRow[]};
 export type SourceContainerMatch = {orderId:number; container:string; mode:string; bills:{invoice:string;billCents:number|null}[]};
 export type DomesticEntry = {id:string; orderId:number; container:string; mode:string; invoice:string; billCents:number|null; cents:number; file:string; sheet:string; row:number};
-export type CheckedSale = SalesRow & {status:"ready"|"existing"|"review"; reason:string; orderId?:number; mode?:string};
+export type CheckedSale = SalesRow & {status:"ready"|"existing"|"review"|"excluded"; reason:string; orderId?:number; mode?:string};
 export type SaleSelection = {row:number; orderId:number};
 export const salesMode=(sheet:string)=>sheet.includes("直送")?"direct_delivery":sheet.includes("拆柜")?"unload":null;
 export const keyText=(v:string)=>v.trim().toUpperCase();
