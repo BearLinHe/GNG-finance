@@ -62,3 +62,20 @@ test("explicitly reviewed rows do not become importable, including on a repeat u
   assert.equal(checkDirectCosts(tab,[source],[],[{...skip,cents:50000}])[0].status,"review");
   assert.equal(checkDirectCosts(tab,[source],[],[{...skip,invoice:"OTHER"}])[0].status,"ready");
 });
+test("confirmed fee lines replace, not supplement, a direct base; empty prices elsewhere stay pending",()=>{
+  const fees=[{kind:"redelivery" as const,cents:42000},{kind:"unloading" as const,cents:20000}];
+  const src={...source,mode:"unload"}, approved={...cost,cents:62000,reviewedFees:{mode:"unload" as const,lines:fees}};
+  const sale={...tab,rows:[{...tab.rows[0],cents:null,reportedFees:fees}]};
+  assert.equal(checkDirectCosts(sale,[src],[approved])[0].status,"existing");
+  assert.equal(checkDirectCosts(sale,[src],[])[0].status,"review");
+  assert.equal(checkDirectCosts(tab,[src],[approved])[0].status,"review");
+  const order={sourceOrderId:1,containerNumber:"BOX",operationMode:"unload",sourceInvoices:[{invoiceStatus:"approved"} as SourceInvoiceSummary]};
+  const base={expenseLines:[],expenses:[],totalExpense:0,hasAllocatedCosts:false};
+  const first=applyDomesticEntries(base,order,[],approved);
+  assert.deepEqual(first.expenseLines.filter(l=>l.matched).map(l=>[l.standardName,l.amount]),[["二次派送费",420],["卸货费",200]]);
+  assert.equal(first.totalExpense,620);assert.equal(first.hasAllocatedCosts,false);
+  const direct={...cost,cents:110000,reviewedFees:{mode:"direct_delivery" as const,lines:[{kind:"delivery" as const,cents:110000}]}};
+  const result=applyDomesticEntries(base,{...order,operationMode:"direct_delivery"},[],direct);
+  assert.deepEqual(result.expenseLines.map(l=>[l.standardName,l.amount]),[["派送费",1100]]);
+  assert.equal(result.hasAllocatedCosts,true);assert.equal(applyDomesticEntries(base,order,[],direct).hasAllocatedCosts,false);
+});

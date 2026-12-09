@@ -1,6 +1,6 @@
 import JSZip from "jszip";
 import { SaxesParser } from "saxes";
-import {keyText,salesMode,type SalesRow} from "./domestic-profit";
+import {keyText,salesMode,type SalesRow,type SalesFee} from "./domestic-profit";
 
 // Read only the chosen worksheet. The annual workbook is larger than the hosting upload limit.
 async function part(zip:JSZip,path:string,limit=16*1024*1024) {
@@ -43,7 +43,7 @@ export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array, kind:"dome
   return {sheets:[...tabs.keys()],async read(sheet:string):Promise<SalesRow[]>{
     const path=tabs.get(sheet);if(!path)throw new Error("无效工作表");
     let row=0,col="",type="",v="",capture=false,cells:Record<string,string>={};
-    let header:{container:string;invoice:string;amount:string;bill:string;dept:string;destination:string}|undefined;
+    let header:{container:string;invoice:string;amount:string;bill:string;dept:string;destination:string;delivery:string;deliveryNote:string;other:string;otherNote:string}|undefined;
     const rows:SalesRow[]=[];
     scan(await part(zip,path),(n,a)=>{
       if(n==="row"){row=Number(a.r);cells={};}
@@ -57,7 +57,8 @@ export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array, kind:"dome
         const find=(names:string[])=>Object.keys(cells).find(k=>names.includes(cells[k].trim().toLowerCase().replace(/\s/g,"")))??"";
         const container=find(["container#","柜号"]),invoice=find(["invoice#","账单号"]),amount=find(kind==="directCost"?["公司成本","公司成本价","仓点成本价","仓点成本"]:["国内利润","给国内利润"]),bill=find(["invc金额","invoice金额","账单金额"]);
         const dept=find(["仓库","部门"])||(cells.A?.trim()==="客户"?"A":"");
-        if(container&&amount&&(dept||/OAK/i.test(sheet)))header={container,invoice,amount,bill,dept,destination:find(["目的地","仓点"])};
+        if(container&&amount&&(dept||/OAK/i.test(sheet)))header={container,invoice,amount,bill,dept,destination:find(["目的地","仓点"]),
+          delivery:find(["派送费"]),deliveryNote:find(["派送备注","派送费明细"]),other:find(["其他费用"]),otherNote:find(["其他费用备注","其他费用名"])};
         return;
       }
       const department=keyText(cells[header.dept]??"");
@@ -65,8 +66,14 @@ export async function openSalesWorkbook(bytes:ArrayBuffer|Uint8Array, kind:"dome
       const container=keyText(cells[header.container]??""),invoice=keyText(cells[header.invoice]??"");
       const cents=inCents(cells[header.amount]);
       if(!container&&!invoice&&(cents===0||!cells[header.amount]||Object.values(cells).some(s=>/^(?:总计|小计|合计)[:：]?$/.test(s.trim()))))return;
+      const reportedFees:SalesFee[]=[];
+      if(kind==="directCost"){
+        const delivery=inCents(cells[header.delivery]),other=inCents(cells[header.other]);
+        if(delivery!==null&&delivery>0)reportedFees.push({kind:cells[header.deliveryNote]?.includes("二次派送")?"redelivery":"delivery",cents:delivery});
+        if(other!==null&&other>0&&cells[header.otherNote]?.trim()==="卸货费")reportedFees.push({kind:"unloading",cents:other});
+      }
       rows.push({department:"OAK",row,container,invoice,cents,billCents:inCents(cells[header.bill]),
-        ...(kind==="directCost"?{destination:(cells[header.destination]??"").trim()}: {})});
+        ...(kind==="directCost"?{destination:(cells[header.destination]??"").trim(),reportedFees}: {})});
       if(rows.length>10000)throw new Error("请选择不超过一万条账单的单张工作表");
     },s=>{if(capture)v+=s;});
     if(!header)throw new Error("工作表缺少 OAK 归属、柜号或"+(kind==="directCost"?"公司成本／仓点成本价":"国内利润")+"列");

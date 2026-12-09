@@ -1,6 +1,13 @@
-import {salesMode, type CheckedSale, type SalesTab, type SourceContainerMatch} from "./domestic-profit";
+import {salesMode, type CheckedSale, type SalesTab, type SourceContainerMatch,type SalesFee} from "./domestic-profit";
 
-export type DirectCost = {orderId:number; container:string; destination:string; cents:number; file:string; sheet:string; row:number; invoice:string; beforeUnload?:boolean};
+export const feeLabels={delivery:"派送费",redelivery:"二次派送费",unloading:"卸货费"} as const;
+export type DirectCost = {orderId:number; container:string; destination:string; cents:number; file:string; sheet:string; row:number; invoice:string; beforeUnload?:boolean;
+  reviewedFees?:{mode:"unload"|"direct_delivery";lines:SalesFee[]}|null};
+export function validFeeTotal(cost:DirectCost){
+  const lines=cost.reviewedFees?.lines;
+  return Array.isArray(lines)&&lines.length>0&&lines.length<=3&&lines.every(f=>f&&Object.hasOwn(feeLabels,f.kind)&&Number.isSafeInteger(f.cents)&&f.cents>0)&&
+    new Set(lines.map(f=>f.kind)).size===lines.length&&lines.reduce((sum,f)=>sum+f.cents,0)===cost.cents;
+}
 export type NonContainerCost = Pick<DirectCost,"container"|"invoice"|"cents">;
 
 export function directCostSheet(file:string,sheet:string){
@@ -19,6 +26,15 @@ export function checkDirectCosts(tab:SalesTab,sources:SourceContainerMatch[],sav
     if(seen.get(r.container)!==1)return review("工作表内柜号重复，不重复计费");
     const skip=excluded.find(e=>e.container===r.container&&e.invoice===r.invoice);
     if(skip)return skip.cents===r.cents?{...r,status:"excluded",reason:"已核对：非海柜费用，不计入单柜"}:review("非海柜费用原行金额已变更，请核对");
+    const reviewed=saved.find(e=>e.reviewedFees&&e.container===r.container);
+    if(reviewed?.reviewedFees){
+      const {mode,lines}=reviewed.reviewedFees;
+      const same=r.cents===null&&reviewed.invoice===r.invoice&&reviewed.file===tab.file&&reviewed.sheet===tab.sheet&&
+        sources.some(s=>s.orderId===reviewed.orderId&&s.container===r.container&&s.mode===mode)&&validFeeTotal(reviewed)&&
+        r.reportedFees?.length===lines.length&&lines.every(f=>r.reportedFees?.some(v=>v.kind===f.kind&&v.cents===f.cents));
+      return same?{...r,orderId:reviewed.orderId,status:"existing",reason:"已按费用明细登记："+lines.map(f=>feeLabels[f.kind]).join("、")}:
+        review("与已核定的本柜费用不符，不叠加基础价");
+    }
     if(r.cents===null||r.cents<=0)return review("本柜未填正数基础价，不按仓点补价");
     const priorUnload=saved.find(e=>e.beforeUnload&&e.container===r.container&&e.invoice===r.invoice&&e.sheet===tab.sheet&&e.file===tab.file);
     if(priorUnload)return priorUnload.cents===r.cents&&sources.some(s=>s.orderId===priorUnload.orderId&&s.container===r.container)?

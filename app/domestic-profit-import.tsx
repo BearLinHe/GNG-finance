@@ -4,7 +4,7 @@ import {Check,ChevronLeft,ChevronRight,Upload,X} from "lucide-react";
 import {money} from "@/lib/money";
 import type {CheckedSale,DomesticEntry,SalesTab} from "@/lib/domestic-profit";
 import type {openSalesWorkbook} from "@/lib/domestic-sales-workbook";
-import {directCostSheet} from "@/lib/direct-cost";
+import {directCostSheet,feeLabels} from "@/lib/direct-cost";
 import type {DirectCost} from "@/lib/direct-cost";
 
 const size=30;
@@ -74,8 +74,8 @@ export default function SalesCostImport({onSaved,direct=false}:{onSaved:()=>void
       {pages>1&&<div className="ledger-actions"><button className="icon-button" aria-label="上一页" disabled={!page} onClick={()=>setPage(page-1)}><ChevronLeft size={16}/></button>{page+1} / {pages}
         <button className="icon-button" aria-label="下一页" disabled={page+1>=pages} onClick={()=>setPage(page+1)}><ChevronRight size={16}/></button></div>}
     </>:!book&&<><div className="ledger-notice">最近登记 · 最多 100 笔</div>
-      <div className="domestic-scroll"><table className="ledger-table"><thead><tr><th>柜号</th><th>账单号</th><th>工作表 / 行</th><th>{label}（USD）</th></tr></thead>
-        <tbody>{recent.map(r=><tr key={"id" in r?r.id:r.orderId}><td>{r.container}</td><td>{r.invoice||"—"}</td><td title={r.file}>{r.sheet} · {r.row}</td><td>{money(r.cents/100)}</td></tr>)}
+      <div className="domestic-scroll"><table className="ledger-table"><thead><tr><th>柜号</th><th>账单号</th><th>工作表 / 行</th><th>{direct?"已登记费用":label}（USD）</th></tr></thead>
+        <tbody>{recent.map(r=><tr key={"id" in r?r.id:r.orderId}><td>{r.container}</td><td>{r.invoice||"—"}</td><td title={r.file}>{r.sheet} · {r.row}</td><td>{"reviewedFees" in r&&r.reviewedFees?r.reviewedFees.lines.map(f=><div key={f.kind}>{feeLabels[f.kind]} {money(f.cents/100)}</div>):money(r.cents/100)}</td></tr>)}
           {!recent.length&&<tr><td colSpan={4}>暂无已登记{label}</td></tr>}</tbody></table></div></>}
   </section>;
 }

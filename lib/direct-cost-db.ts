@@ -6,7 +6,7 @@ import {checkDirectCosts,type DirectCost,type NonContainerCost} from "./direct-c
 
 // Older ledgers may not have the explicit pre-unload approval column yet.
 const fields=`order_id as "orderId",container,destination,cents::float8 as cents,source_file as file,source_sheet as sheet,source_row as row,invoice,
-  (to_jsonb(t)->>'before_unload')::boolean is true as "beforeUnload"`;
+  (to_jsonb(t)->>'before_unload')::boolean is true as "beforeUnload",to_jsonb(t)->'reviewed_fees' as "reviewedFees"`;
 const exists=async(c:PoolClient)=>Boolean((await c.query("select to_regclass('oak_direct_container_cost') as tbl")).rows[0].tbl);
 async function read(c:PoolClient,ids:number[]) {
   if(!ids.length||!await exists(c))return [];
@@ -38,7 +38,7 @@ export async function saveDirectCosts(tab:SalesTab,selected:SaleSelection[]){
       await c.query("select pg_advisory_xact_lock(hashtext('oak_direct_container_cost'))");
       await c.query(`create table if not exists oak_direct_container_cost(order_id integer primary key,container text not null,
         destination text not null, cents bigint not null check(cents>0), invoice text not null, source_file text not null,
-        source_sheet text not null, source_row integer not null, created_at timestamptz not null default now(),before_unload boolean not null default false)`);
+        source_sheet text not null, source_row integer not null, created_at timestamptz not null default now(),before_unload boolean not null default false,reviewed_fees jsonb)`);
       const checked=checkDirectCosts(tab,sources,await read(c,sources.map(s=>s.orderId)),await exclusions(c,tab));
       const wanted=new Map(selected.map(s=>[s.row,s.orderId]));
       const chosen=checked.filter(r=>r.orderId!==undefined&&wanted.get(r.row)===r.orderId&&(r.status==="ready"||r.status==="existing"));

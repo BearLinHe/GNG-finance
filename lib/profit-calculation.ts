@@ -1,7 +1,7 @@
 import type { SourceAllocationScope, SourceContainerExpenseFacts } from "@/lib/source-db";
 import { freightAccounts, type FreightByStandard } from "./warehouse-freight";
 import {keyText,type DomesticEntry} from "./domestic-profit";
-import type {DirectCost} from "./direct-cost";
+import {feeLabels,validFeeTotal,type DirectCost} from "./direct-cost";
 import type {SourceInitialBill} from "./source-db";
 import type {
   ExpenseStandard,
@@ -440,9 +440,16 @@ export function applyDomesticEntries(base:ReturnType<typeof calculatePeriodLedge
   const direct=order.operationMode==="direct_delivery";
   const cost=directCost?.orderId===order.sourceOrderId&&directCost.container===keyText(order.containerNumber)?directCost:undefined;
   const beforeUnload=order.operationMode==="unload"&&cost?.beforeUnload===true;
-  if(!registered.length&&!direct&&!beforeUnload)return base;
+  if(!registered.length&&!direct&&!beforeUnload&&!cost?.reviewedFees)return base;
   const lines=[...base.expenseLines];
-  if(direct||beforeUnload){
+  if(cost?.reviewedFees){
+    const condition=[cost.container,cost.invoice,cost.file,`${cost.sheet} 第 ${cost.row} 行`].join(" · ");
+    if(cost.reviewedFees.mode===order.operationMode&&validFeeTotal(cost)){
+      for(const f of cost.reviewedFees.lines)lines.push({key:"reviewed-fee-"+f.kind,category:f.kind==="unloading"?"warehouse":"transport",
+        standardName:feeLabels[f.kind],condition,warehousePoint:cost.destination||null,quantity:1,matched:true,unitAmount:f.cents/100,amount:f.cents/100});
+    }else lines.push({key:"reviewed-fee-pending",category:"transport",standardName:"按柜费用待核对",condition,
+      warehousePoint:null,quantity:0,matched:false,unitAmount:0,amount:0});
+  }else if(direct||beforeUnload){
     lines.push({key:"direct-container-base",category:"transport",standardName:beforeUnload?"拒收改拆前直送成本":"直送基础成本",
       condition:cost?[cost.container,cost.file,`${cost.sheet} 第 ${cost.row} 行`].join(" · "):"未登记本柜的公司成本或仓点成本价",
       warehousePoint:cost?.destination||null,quantity:cost?1:0,matched:!!cost,unitAmount:(cost?.cents??0)/100,amount:(cost?.cents??0)/100});
