@@ -2142,8 +2142,8 @@ export default function Home() {
                     </div>
 
                     <div className="inspector-section-head">
-                      <div><h4>支出明细</h4><p>{selectedContainerProfit.operationMode==="direct_delivery"?"本柜直送基础成本及已登记支出":"本柜实际运费及周期分摊支出"} · {selectedContainerProfit.expenseLines.some(l=>l.key.startsWith("domestic-container-"))?"含国内分成核对明细":"国内分成未匹配"}</p></div>
-                      <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条</strong>
+                      <div><h4>支出明细</h4><p>{selectedContainerProfit.operationMode==="direct_delivery"?"国内利润分成（销售表）＋ 直送基础成本（仓点报价）":"本柜实际运费及周期分摊支出"}</p></div>
+                      <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条已匹配{selectedContainerProfit.unmatchedExpenseCount>0?` · ${selectedContainerProfit.unmatchedExpenseCount} 条待核对`:""}</strong>
                     </div>
                     <div className="matched-expense-list">
                       {selectedContainerProfit.expenseLines.length > 0 && (

@@ -39,11 +39,14 @@ export async function loadDirectCosts(ids:number[],directIds:number[]=[]) {
     return {saved,rates};
   });
   if(!rates.length)return saved;
-  const registered=new Set(saved.map(r=>r.orderId));
-  const targets=await oakDirectQuoteTargets(directIds.filter(id=>!registered.has(id)),rates[rates.length-1].startsOn);
+  const byId=new Map(saved.map(r=>[r.orderId,r]));
+  const targets=await oakDirectQuoteTargets(directIds.filter(id=>!byId.get(id)?.quote),rates[rates.length-1].startsOn);
   for(const target of targets){
     const quote=matchDirectQuote(target,rates);
-    if(quote)saved.push({orderId:target.orderId,container:target.container,cents:directQuoteCents(quote),
+    if(!quote)continue;
+    const old=byId.get(target.orderId);
+    if(old){if(old.container===target.container)old.quote=quote;}
+    else saved.push({orderId:target.orderId,container:target.container,cents:directQuoteCents(quote),
       destination:quote.destination,quote,file:quote.source,sheet:"源订单自动匹配",row:0,invoice:""});
   }
   return saved;

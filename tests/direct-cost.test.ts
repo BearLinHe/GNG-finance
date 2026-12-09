@@ -11,6 +11,8 @@ const file="2026海柜销售.xlsx",sheet="10.26-11.25OAK直送";
 const tab:SalesTab={file,sheet,rows:[{department:"OAK",row:3,container:"BOX",destination:"SCK8",invoice:"INV",cents:98000,billCents:144000}]};
 const source={orderId:1,container:"BOX",mode:"direct_delivery",bills:[]};
 const cost={...source,file,sheet,row:3,invoice:"INV",destination:"SCK8",cents:98000};
+const quote={version:"v1",source:"仓点报价",startsOn:"2026-12-09",destination:"SCK8",tripCents:44000,
+  gateCents:6000,drayCents:12000,chassisCents:12000,storageCents:6000,markupPercent:30};
 
 test("direct sales read the named base column, not extras, ALL-IN, invoice, profit, or a destination default",async()=>{
   for(const header of ["公司成本","仓点成本价","仓点成本"]){
@@ -35,16 +37,25 @@ test("one quote per OAK direct order, never overwrites a different price or pric
   assert.equal(check([source],[],{...tab,rows:[...tab.rows,{...tab.rows[0],row:4}]}),"review");
   assert.equal(check([source],[],{...tab,rows:[{...tab.rows[0],cents:null}]}),"review");
 });
-test("direct P&L uses the registered base once plus other registered costs, preserving unpriced and void-only cases",()=>{
+test("direct P&L requires both the formula price and a sales share; legacy base prices never fill either gap",()=>{
   const order={sourceOrderId:1,operationMode:"direct_delivery",containerNumber:"BOX",sourceInvoices:[{invoiceStatus:"approved"} as SourceInvoiceSummary]};
   const base={expenseLines:[],expenses:[],totalExpense:0,hasAllocatedCosts:false};
   const share={...cost,id:"d1",billCents:144000,cents:22000};
-  const priced=applyDomesticEntries(base,order,[share],cost);
-  assert.equal(priced.totalExpense,1200);assert.equal(priced.hasAllocatedCosts,true);assert.equal(priced.expenseLines.length,2);
-  assert.equal(applyDomesticEntries(base,order,[],cost).totalExpense,980);
+  const priced=applyDomesticEntries(base,order,[share],{...cost,quote});
+  assert.equal(priced.totalExpense,1260);assert.equal(priced.hasAllocatedCosts,true);assert.equal(priced.expenseLines.length,2);
+  for(const cents of [0,-3000]){
+    const r=applyDomesticEntries(base,order,[{...share,cents}],{...cost,quote});
+    assert.equal(r.totalExpense,1040+cents/100);assert.equal(r.hasAllocatedCosts,true);
+  }
+  const noShare=applyDomesticEntries(base,order,[],{...cost,quote});
+  assert.equal(noShare.totalExpense,1040);assert.equal(noShare.hasAllocatedCosts,false);
+  assert.deepEqual(noShare.expenseLines.filter(l=>!l.matched).map(l=>l.standardName),["国内利润分成"]);
+  const noQuote=applyDomesticEntries(base,order,[share],cost);
+  assert.equal(noQuote.totalExpense,220);assert.equal(noQuote.hasAllocatedCosts,false);
+  assert.equal(applyDomesticEntries(base,order,[],cost).expenseLines.filter(l=>!l.matched).length,2);
   assert.equal(applyDomesticEntries(base,order,[share]).hasAllocatedCosts,false);
   assert.equal(applyDomesticEntries(base,{...order,containerNumber:"OTHER"},[],cost).hasAllocatedCosts,false);
-  assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[]},[],cost).hasAllocatedCosts,false);
+  assert.equal(applyDomesticEntries(base,{...order,sourceInvoices:[]},[share],{...cost,quote}).hasAllocatedCosts,false);
   assert.equal(applyDomesticEntries(base,{...order,operationMode:"unload"},[],cost),base);
   const unload={...order,operationMode:"unload"},approved={...cost,beforeUnload:true};
   const reviewed=applyDomesticEntries(base,unload,[],approved);
@@ -62,7 +73,7 @@ test("explicitly reviewed rows do not become importable, including on a repeat u
   assert.equal(checkDirectCosts(tab,[source],[],[{...skip,cents:50000}])[0].status,"review");
   assert.equal(checkDirectCosts(tab,[source],[],[{...skip,invoice:"OTHER"}])[0].status,"ready");
 });
-test("confirmed fee lines replace, not supplement, a direct base; empty prices elsewhere stay pending",()=>{
+test("reviewed unload fees are preserved; direct delivery is never charged on top of the quote",()=>{
   const fees=[{kind:"redelivery" as const,cents:42000},{kind:"unloading" as const,cents:20000}];
   const src={...source,mode:"unload"}, approved={...cost,cents:62000,reviewedFees:{mode:"unload" as const,lines:fees}};
   const sale={...tab,rows:[{...tab.rows[0],cents:null,reportedFees:fees}]};
@@ -76,6 +87,12 @@ test("confirmed fee lines replace, not supplement, a direct base; empty prices e
   assert.equal(first.totalExpense,620);assert.equal(first.hasAllocatedCosts,false);
   const direct={...cost,cents:110000,reviewedFees:{mode:"direct_delivery" as const,lines:[{kind:"delivery" as const,cents:110000}]}};
   const result=applyDomesticEntries(base,{...order,operationMode:"direct_delivery"},[],direct);
-  assert.deepEqual(result.expenseLines.map(l=>[l.standardName,l.amount]),[["派送费",1100]]);
-  assert.equal(result.hasAllocatedCosts,true);assert.equal(applyDomesticEntries(base,order,[],direct).hasAllocatedCosts,false);
+  assert.equal(result.totalExpense,0);assert.equal(result.hasAllocatedCosts,false);
+  const share={...cost,id:"s",billCents:110000,cents:10000};
+  const priced=applyDomesticEntries(base,{...order,operationMode:"direct_delivery"},[share],{...direct,quote});
+  assert.deepEqual(priced.expenseLines.map(l=>[l.standardName,l.amount]),[["直送基础成本（仓点标准）",1040],["国内利润分成",100]]);
+  assert.equal(priced.hasAllocatedCosts,true);assert.equal(applyDomesticEntries(base,order,[],direct).hasAllocatedCosts,false);
+  const extra=applyDomesticEntries(base,{...order,operationMode:"direct_delivery"},[share],{...direct,quote,cents:130000,
+    reviewedFees:{mode:"direct_delivery",lines:[...direct.reviewedFees.lines,{kind:"unloading",cents:20000}]}});
+  assert.equal(extra.totalExpense,1340);
 });

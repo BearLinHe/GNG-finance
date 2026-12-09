@@ -2,7 +2,7 @@ import type { SourceAllocationScope, SourceContainerExpenseFacts } from "@/lib/s
 import { freightAccounts, type FreightByStandard } from "./warehouse-freight";
 import {keyText,type DomesticEntry} from "./domestic-profit";
 import {feeLabels,validFeeTotal,type DirectCost} from "./direct-cost";
-import {quoteBasis} from "./oak-direct-quote";
+import {directQuoteCents,quoteBasis} from "./oak-direct-quote";
 import type {SourceInitialBill} from "./source-db";
 import type {
   ExpenseStandard,
@@ -445,17 +445,26 @@ export function applyDomesticEntries(base:ReturnType<typeof calculatePeriodLedge
   const beforeUnload=order.operationMode==="unload"&&cost?.beforeUnload===true;
   if(!registered.length&&!direct&&!beforeUnload&&!cost?.reviewedFees)return base;
   const lines=[...base.expenseLines];
+  if(direct){
+    const quote=cost?.quote, amount=quote?directQuoteCents(quote)/100:0;
+    lines.push({key:"direct-container-base",category:"transport",standardName:"直送基础成本（仓点标准）",
+      condition:quote?quoteBasis(quote):"未匹配到适用的仓点报价，不使用销售表成本价",
+      warehousePoint:quote?.destination??cost?.destination??null,quantity:quote?1:0,matched:!!quote,unitAmount:amount,amount});
+    if(!registered.length)lines.push({key:"domestic-share-pending",category:"domestic",standardName:"国内利润分成",
+      condition:"尚未匹配到本柜的 OAK 销售表国内利润记录",warehousePoint:null,quantity:0,matched:false,unitAmount:0,amount:0});
+  }
   if(cost?.reviewedFees){
     const condition=[cost.container,cost.invoice,cost.file,`${cost.sheet} 第 ${cost.row} 行`].join(" · ");
     if(cost.reviewedFees.mode===order.operationMode&&validFeeTotal(cost)){
-      for(const f of cost.reviewedFees.lines)lines.push({key:"reviewed-fee-"+f.kind,category:f.kind==="unloading"?"warehouse":"transport",
+      // The standard already includes delivery. Only independently reviewed extras can supplement it.
+      for(const f of cost.reviewedFees.lines.filter(f=>!direct||f.kind!=="delivery"))lines.push({key:"reviewed-fee-"+f.kind,category:f.kind==="unloading"?"warehouse":"transport",
         standardName:feeLabels[f.kind],condition,warehousePoint:cost.destination||null,quantity:1,matched:true,unitAmount:f.cents/100,amount:f.cents/100});
     }else lines.push({key:"reviewed-fee-pending",category:"transport",standardName:"按柜费用待核对",condition,
       warehousePoint:null,quantity:0,matched:false,unitAmount:0,amount:0});
-  }else if(direct||beforeUnload){
-    lines.push({key:"direct-container-base",category:"transport",standardName:beforeUnload?"拒收改拆前直送成本":cost?.quote?"直送基础成本（仓点标准）":"直送基础成本",
-      condition:cost?.quote?quoteBasis(cost.quote):cost?[cost.container,cost.file,`${cost.sheet} 第 ${cost.row} 行`].join(" · "):"未登记本柜基础价，或无适用的唯一仓点报价",
-      warehousePoint:cost?.destination||null,quantity:cost?1:0,matched:!!cost,unitAmount:(cost?.cents??0)/100,amount:(cost?.cents??0)/100});
+  }else if(beforeUnload&&cost){
+    lines.push({key:"direct-container-base",category:"transport",standardName:"拒收改拆前直送成本",
+      condition:[cost.container,cost.file,`${cost.sheet} 第 ${cost.row} 行`].join(" · "),warehousePoint:cost.destination||null,
+      quantity:1,matched:true,unitAmount:cost.cents/100,amount:cost.cents/100});
   }
   for(const e of registered){
     const matched=e.container===keyText(order.containerNumber);
