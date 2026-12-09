@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import {withSystemClient} from "./system-db";
-import {findOakDomesticContainers} from "./source-db";
+import {findOakDomesticContainers,oakHeaderOnlyDirectIds} from "./source-db";
 import {directCostOrderIds} from "./direct-cost-db";
 import {checkSales,type DomesticEntry,type SalesTab,type SaleSelection} from "./domestic-profit";
 
@@ -13,12 +13,18 @@ async function entries(c:PoolClient,ids:number[]):Promise<DomesticEntry[]>{
 }
 export const loadDomesticEntries=(ids:number[])=>withSystemClient(c=>entries(c,ids));
 // Include registered direct costs even for billed orders without cargo detail rows.
-export const domesticLedgerScope=()=>withSystemClient(async c=>{
+export const domesticLedgerScope=async ()=>{
+  const state=await withSystemClient(async c=>{
   const scope=await exists(c)?(await c.query<{revision:number;orderIds:number[]}>(`select count(*)::int as revision,
     coalesce(array_agg(distinct order_id),'{}'::int[]) as "orderIds" from oak_domestic_profit`)).rows[0]:{revision:0,orderIds:[]};
   const directIds=await directCostOrderIds(c);
-  return {revision:`${scope.revision}:${directIds.length}`,orderIds:[...new Set([...scope.orderIds,...directIds])]};
-});
+  const hasQuotes=(await c.query("select to_regclass('oak_direct_quote_sheets') as tbl")).rows[0].tbl;
+  const quote=hasQuotes?(await c.query("select min(starts_on)::text since,string_agg(version,',' order by starts_on) revision from oak_direct_quote_sheets")).rows[0]:null;
+  return {since:quote?.since as string|null,revision:`${scope.revision}:${directIds.length}:${quote?.revision??""}`,orderIds:[...scope.orderIds,...directIds]};
+  });
+  const headerOnly=state.since?await oakHeaderOnlyDirectIds(state.since):[];
+  return {revision:state.revision,orderIds:[...new Set([...state.orderIds,...headerOnly])]};
+};
 export const recentDomesticEntries=()=>withSystemClient(async c=>await exists(c)?
   (await c.query<DomesticEntry>(`select ${fields} from oak_domestic_profit order by oak_domestic_profit.id desc limit 100`)).rows:[]);
 export async function previewDomestic(tab:SalesTab){

@@ -33,7 +33,7 @@ export async function GET(request: Request) {
       getSourceInitialBillExact(profile.sourceOrderId),
       getBillsBySourceOrderIds([profile.sourceOrderId]),
       getSourceContainerExpenseFacts([profile.sourceOrderId]),
-      listExpenseStandards(),loadDomesticEntries(ids),loadDirectCosts(ids)
+      listExpenseStandards(),loadDomesticEntries(ids),loadDirectCosts(ids,profile.operationMode==="direct_delivery"?ids:[])
     ]);
     const sourceInitialBill=initial??(domestic.length||direct.length?(await searchSourceContainerProfitRows({
       exactContainer:profile.containerNumber.trim().toUpperCase(),domesticOrderIds:ids
@@ -60,6 +60,8 @@ export async function GET(request: Request) {
     const freight = await loadOrderFreight(expenseStandards, [profile.sourceOrderId]);
     const base = calculatePeriodLedgerExpenses({
       ...expenseFacts,
+      directQuoteIncludesDray:profile.operationMode==="direct_delivery"&&direct[0]?.quote!==undefined
+        &&direct[0].container===profile.containerNumber.trim().toUpperCase(),
       freight: freight.get(profile.sourceOrderId),
       operationMode: profile.operationMode,
       pickupDate: profile.pickupDate,

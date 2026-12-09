@@ -7,6 +7,7 @@ import { money } from "@/lib/money";
 import { currentAccountingPeriod } from "@/lib/warehouse-accounts";
 import WarehouseExpensePeriods from "./warehouse-expense-periods";
 import SalesCostImport from "./domestic-profit-import";
+import OakDirectQuoteStandards from "./oak-direct-quote-standards";
 import { useFinancePageFacts } from "./finance-page-context";
 
 export type StandardCategory = "warehouse" | "transport" | "domestic";
@@ -47,7 +48,7 @@ function OtherPeriods({ category, onSaved }: { category: "transport" | "domestic
     finally { setBusy(false); }
   }
   return <section className="period-ledger">
-    <SalesCostImport key={category} direct={category==="transport"} onSaved={onSaved}/>
+    {category==="transport"?<OakDirectQuoteStandards/>:<SalesCostImport onSaved={onSaved}/>}
     <div className="ledger-caption"><h2>{category==="domestic"?"国内周期公共支出":label+"明细"}</h2><button className="button primary" disabled={busy || !!entry} onClick={() => {
       const p = currentAccountingPeriod();
       setEntry({ standardName: "", amount: "", periodStart: p.start, periodEnd: p.end });

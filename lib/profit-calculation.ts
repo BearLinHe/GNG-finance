@@ -2,6 +2,7 @@ import type { SourceAllocationScope, SourceContainerExpenseFacts } from "@/lib/s
 import { freightAccounts, type FreightByStandard } from "./warehouse-freight";
 import {keyText,type DomesticEntry} from "./domestic-profit";
 import {feeLabels,validFeeTotal,type DirectCost} from "./direct-cost";
+import {quoteBasis} from "./oak-direct-quote";
 import type {SourceInitialBill} from "./source-db";
 import type {
   ExpenseStandard,
@@ -37,6 +38,7 @@ type ProfitFacts = SourceContainerExpenseFacts & {
   pickupMonthlyAllocationPosition?: number;
   periodAllocations?: Record<string, { containerCount: number; position: number }>;
   freight?: FreightByStandard;
+  directQuoteIncludesDray?:boolean;
 };
 
 const expenseCategories: Array<{ key: ExpenseCategoryKey; label: string }> = [
@@ -149,6 +151,7 @@ export function calculatePeriodLedgerExpenses(facts: ProfitFacts, standards: Exp
   appendPeriodCosts(facts, ledger.filter(s => !direct(s)), expenseLines);
   const hasSharedPeriod = expenseLines.length > 0;
   for (const s of ledger.filter(direct)) {
+    if(facts.directQuoteIncludesDray&&facts.operationMode==="direct_delivery"&&s.account_code==="107.2.1.1")continue;
     const lines = facts.freight?.[s.id] ?? [];
     const day = facts.unloadDate?.slice(0,10);
     const inPeriod = facts.operationMode === "unload" && day && day >= s.period_start! && day <= s.period_end!;
@@ -450,8 +453,8 @@ export function applyDomesticEntries(base:ReturnType<typeof calculatePeriodLedge
     }else lines.push({key:"reviewed-fee-pending",category:"transport",standardName:"按柜费用待核对",condition,
       warehousePoint:null,quantity:0,matched:false,unitAmount:0,amount:0});
   }else if(direct||beforeUnload){
-    lines.push({key:"direct-container-base",category:"transport",standardName:beforeUnload?"拒收改拆前直送成本":"直送基础成本",
-      condition:cost?[cost.container,cost.file,`${cost.sheet} 第 ${cost.row} 行`].join(" · "):"未登记本柜的公司成本或仓点成本价",
+    lines.push({key:"direct-container-base",category:"transport",standardName:beforeUnload?"拒收改拆前直送成本":cost?.quote?"直送基础成本（仓点标准）":"直送基础成本",
+      condition:cost?.quote?quoteBasis(cost.quote):cost?[cost.container,cost.file,`${cost.sheet} 第 ${cost.row} 行`].join(" · "):"未登记本柜基础价，或无适用的唯一仓点报价",
       warehousePoint:cost?.destination||null,quantity:cost?1:0,matched:!!cost,unitAmount:(cost?.cents??0)/100,amount:(cost?.cents??0)/100});
   }
   for(const e of registered){

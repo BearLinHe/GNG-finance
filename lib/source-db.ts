@@ -273,6 +273,33 @@ export async function findOakDomesticContainers(numbers:string[]):Promise<Source
     group by o.order_id,o.order_number,o.operation_mode`,[numbers])).rows);
 }
 
+// GG is the HW/OAK origin in this source database. Collect distinct points, not an arbitrary first detail.
+export async function oakDirectQuoteTargets(ids:number[],since:string) {
+  if(!ids.length)return [];
+  return withReadonlySource(async client=>(await client.query<import("./oak-direct-quote").DirectQuoteTarget>(`
+    select o.order_id::int as "orderId", upper(trim(o.order_number)) as container,o.order_date::date::text as day,
+      array(select distinct p from (
+        select upper(trim(coalesce(nullif(dl.location_code,''),dl.name,nullif(o.delivery_location,'')))) p
+        from public.order_detail d left join public.locations dl on dl.location_id=d.delivery_location_id
+        where d.order_id=o.order_id
+        union all select upper(trim(coalesce(nullif(hl.location_code,''),hl.name,o.delivery_location)))
+        where hl.location_id is not null or nullif(trim(o.delivery_location),'') is not null
+      ) points) as points
+    from public.orders o join public.warehouses w on w.warehouse_id=o.warehouse_id and w.warehouse_code='GG'
+    left join public.locations hl on hl.location_id=o.delivery_location_id
+    where o.order_id=any($1::int[]) and o.order_date::date >= $2 and o.operation_mode='direct_delivery'
+      and lower(trim(coalesce(o.status,''))) not in ('archived','cancelled','canceled')`,[ids,since])).rows);
+}
+
+export async function oakHeaderOnlyDirectIds(since:string) {
+  return withReadonlySource(async client=>(await client.query<{id:number}>(`select o.order_id::int id from public.orders o
+    join public.warehouses w on w.warehouse_id=o.warehouse_id and w.warehouse_code='GG'
+    where o.operation_mode='direct_delivery' and o.order_date::date >= $1
+      and lower(trim(coalesce(o.status,''))) not in ('archived','cancelled','canceled')
+      and (o.delivery_location_id is not null or nullif(trim(o.delivery_location),'') is not null)
+      and not exists(select 1 from public.order_detail d where d.order_id=o.order_id)`,[since])).rows.map(r=>r.id));
+}
+
 export async function searchSourceContainers(params: {
   search?: string;
   customer?: string;

@@ -28,6 +28,16 @@ test("direct freight replaces all three pooled costs without changing the common
 
 const periodKey = "pickup:2026-08-26:2026-09-25";
 
+test("dray already in a direct tariff is not added twice; other order freight stays unchanged",()=>{
+  const dray=standard({is_period_ledger:true,category:"warehouse",account_code:"107.2.1.1",freight_revision:"v1",freight_total_cents:10000});
+  const other={...dray,id:2,account_code:"107.2.1.2"};
+  const line={ref:"test",container:"TEST",basis:"actual",cents:10000};
+  const f=facts({operationMode:"direct_delivery",freight:{1:[line],2:[line]}});
+  assert.equal(calculatePeriodLedgerExpenses(f,[dray,other]).totalExpense,200);
+  assert.equal(calculatePeriodLedgerExpenses({...f,directQuoteIncludesDray:true},[dray,other]).totalExpense,100);
+  assert.equal(calculatePeriodLedgerExpenses({...f,directQuoteIncludesDray:true,operationMode:"unload"},[dray,other]).totalExpense,200);
+});
+
 test("new warehouse ledger replaces all legacy estimates and conserves cents across the full unload period", () => {
   const cost = standard({is_period_ledger:true,account_code:"107.2.4",category:"warehouse",operation_mode:"unload",amount:100});
   const legacy = standard({amount:135000});
