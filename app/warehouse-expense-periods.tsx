@@ -45,6 +45,8 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
 
   const periods = registeredWarehousePeriods(posted).map(key);
   const periodRows = posted.filter(r => key(r) === key(period));
+  const freightRows = periodRows.filter(r => freightAccounts[r.code]);
+  const missingFreight = freightRows.filter(r => r.amount > 0 && r.freightTotalCents == null);
   const existing = new Map(periodRows.map(r => [r.code, r.amount]));
   const rawValue = (code: string) => draft[code] ?? existing.get(code)?.toString() ?? "";
   const rows = leafAccounts.flatMap(({ code }) => rawValue(code) !== "" && Number.isFinite(Number(rawValue(code))) ?
@@ -70,7 +72,7 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
       setDraft(Object.fromEntries(preview.rows.map(r => [r.code, String(r.amount)])));
       setPeriod(preview.period ?? { start: "", end: "" });
       setSource(input.name); setEditing(true);
-      setNotice(`已识别 ${preview.rows.length} 项明细，请核对入账周期和金额。`);
+      setNotice(`已识别 ${preview.rows.length} 项周期科目，请核对账期和总额。本次导入不登记逐柜运费。`);
     } catch (err) { setError(err instanceof Error ? err.message : "无法读取文件"); }
     finally { setBusy(false); }
   }
@@ -84,7 +86,7 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
       const changed = new Set(changes.map(c => c.code));
       setPosted(old => [...old.filter(r => key(r) !== key(period) || !changed.has(r.code)),
         ...changes.flatMap(c => c.amount === null ? [] : [{ ...old.find(r=>key(r)===key(period)&&r.code===c.code), ...period, code: c.code, amount: c.amount }])]);
-      onSaved(); cancel(); setNotice("已保存，单柜盈亏将使用本周期的新支出。");
+      onSaved(); cancel(); setNotice("仓库支出科目金额已保存。");
     } catch (err) { setError(err instanceof Error ? err.message : "保存失败"); }
     finally { setBusy(false); }
   }
@@ -114,9 +116,13 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
       if (!changes.length || window.confirm("放弃未保存的修改并重新读取？")) { cancel(); setReload(n => n + 1); }
     }}><RotateCcw size={15}/></button></div>}
     {notice && <p className="ledger-notice" role="status">{source && <strong>{source} · </strong>}{notice}</p>}
-    {ready && !editing && periodRows.filter(r=>freightAccounts[r.code]).map(r=>
-      r.amount && r.freightTotalCents !== Math.round(r.amount*100)
-        ? <p className="ledger-notice" key={r.code}>{freightAccounts[r.code]}：{r.freightTotalCents == null ? "尚无分柜明细" : "分柜明细与科目金额不符"}，未按柜数均摊。</p>
+    {ready && !editing && missingFreight.length > 0 && <p className="ledger-notice">
+      运费已含在周期支出中，尚未计入单柜：{missingFreight.map(r => freightAccounts[r.code] + " " + money(r.amount)).join("、")}。
+      需另行核对并登记分柜明细；提还柜按柜号，卡派和自提按预约排车板数分配，不按柜数均摊。
+    </p>}
+    {ready && !editing && freightRows.filter(r => r.freightTotalCents != null).map(r=>
+      r.freightTotalCents !== Math.round(r.amount*100)
+        ? <p className="ledger-notice" key={r.code}>{freightAccounts[r.code]}：分柜明细与科目金额不符，暂不计入单柜。</p>
         : r.pending?.map(p=><p className="ledger-notice" key={r.code+p.ref}>{freightAccounts[r.code]}预约 {p.ref}：{money(p.cents/100)} 待定，未计入任何海柜。</p>))}
     {ready && !editing && !busy && !error && !notice && existing.size === 0 && period.start && period.end &&
       <p className="ledger-notice" role="status">{period.start > period.end ? "结束日期不能早于开始日期。" :
