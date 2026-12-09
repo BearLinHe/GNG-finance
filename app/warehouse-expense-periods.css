@@ -1,4 +1,9 @@
 .period-ledger { display: grid; gap: 16px; min-width: 0; }
+.freight-preview { display:grid; gap:10px; min-width:0; }
+.freight-preview .ledger-table { min-width:660px; }
+.freight-preview .ledger-table thead th { position:sticky; top:0; z-index:1; background:#eef2f5; }
+.freight-preview summary { cursor:pointer; font-weight:600; }
+.freight-preview details p { margin:6px 0; white-space:normal; }
 .domestic-import { display:grid;gap:12px;min-width:0;border-bottom:1px solid #dce4e9;padding-bottom:18px; }
 .domestic-scroll { min-width:0;overflow:auto;max-height:52vh; }
 .domestic-scroll .ledger-table { min-width:560px; }

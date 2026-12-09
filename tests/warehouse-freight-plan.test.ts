@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildFreightPlan, dray, truck, pickup, type Appointment, type Charge } from "../lib/warehouse-freight-plan";
+import { freightReport } from "../lib/warehouse-freight-report";
+
+const charge:Charge={code:truck,row:2,ref:"ISA001",cents:101,point:"SCK8"};
+const trip:Appointment={id:"1",ref:"ISA001",method:"卡派",point:"SCK8",enabled:true,completed:true,rejected:false,
+  lines:[{id:10,container:"A",pallets:1},{id:10,container:"A",pallets:1},{id:20,container:"B",pallets:1}]};
+test("分板合并同柜行，分币守恒，重复运行生成同一分柜快照",()=>{
+  const run=(a:Appointment)=>buildFreightPlan([charge],{[truck]:101},[],[a]);
+  const plan=run(trip);assert.deepEqual(plan,run({...trip,lines:[...trip.lines].reverse()}));
+  assert.deepEqual(freightReport(plan).containers.map(r=>[r.container,r.total]),[["A",67],["B",34]]);
+  const tie=run({...trip,lines:trip.lines.slice(1).reverse()});
+  assert.equal(tie[truck].byOrder[10][0].cents,51);
+});
+test("实际源订单认定提还柜；每种操作单计，无唯一订单只待核",()=>{
+  const c={...charge,code:dray,container:"A",mbl:"x",orderDay:"2026-10-01"};
+  const orders=[{id:1,container:"A",mbl:"x",day:c.orderDay},{id:2,container:"A",mbl:"y",day:c.orderDay}];
+  const g=buildFreightPlan([{...c,leg:"提柜"},{...c,leg:"还柜"},{...c,leg:"提柜",container:"Z"}],{[dray]:303},orders,[])[dray];
+  assert.equal(g.byOrder[1].length,2);assert.equal(g.pending[0].cents,101);
+});
+test("重复收费行、未送达、错仓、错方式、多个候选以及不完整排车行不能分柜",()=>{
+  for(const appointments of [[],[{...trip,point:"SCK1"}],[{...trip,method:"自提"}],[{...trip,completed:false}],
+    [{...trip,enabled:false}],[trip,{...trip,id:"2"}],[{...trip,lines:[]}],[{...trip,lines:[...trip.lines,{id:null,container:null,pallets:2}]}],
+    [{...trip,lines:[{id:10,container:"A",pallets:0}]}]]){
+    const report=freightReport(buildFreightPlan([charge],{[truck]:101},[],appointments));
+    assert.equal(report.assigned,0);assert.equal(report.held,101);
+  }
+  const repeated=buildFreightPlan([charge,{...charge,row:3}],{[truck]:202},[],[trip]);
+  assert.equal(repeated[truck].pending.length,2);
+  assert.throws(()=>buildFreightPlan([charge],{[truck]:200},[],[trip]),/科目相差/);
+});
+test("自提拒收已收费且送达完成仍按排车板数计费，保留付款依据",()=>{
+  const c={...charge,code:pickup,invoiceId:"paid-01"}, a={...trip,method:"自提",rejected:true};
+  const g=buildFreightPlan([c],{[pickup]:101},[],[a,{...a,id:"2",enabled:false}])[pickup];
+  assert.equal(g.pending.length,0);assert.match(g.byOrder[20][0].basis,/拒收收费/);
+  assert.equal(g.byOrder[20][0].invoiceId,"paid-01");
+});

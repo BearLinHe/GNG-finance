@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { Pencil, RotateCcw, Save, Upload, X } from "lucide-react";
 import { money } from "@/lib/money";
 import { freightAccounts } from "@/lib/warehouse-freight";
+import type { FreightReview } from "@/lib/warehouse-freight-preview";
+import { WarehouseFreightPreview } from "./warehouse-freight-preview";
 import { accountTotal, currentAccountingPeriod, leafAccounts, registeredWarehousePeriods, validateAccountRows, validatePeriod, warehouseAccounts, warehousePeriodKey as key,
   type AccountAmount, type WarehouseChange, type WarehousePeriod, type WarehousePreview } from "@/lib/warehouse-accounts";
 import { useFinancePageFacts } from "./finance-page-context";
 import "./warehouse-expense-periods.css";
 
-type Posted = WarehousePeriod & AccountAmount & {freightTotalCents?:number|null; pending?:{ref:string; cents:number}[]};
+type Posted = WarehousePeriod & AccountAmount & {freightTotalCents?:number|null; pending?:{ref:string; cents:number;reason?:string;point?:string;container?:string;row?:number}[]};
 const url = "/api/warehouse-expense-periods";
 
 async function responseJson<T>(res: Response): Promise<T> {
@@ -24,6 +26,8 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState(false);
   const [source, setSource] = useState("");
+  const [freight,setFreight]=useState<FreightReview|null>(null);
+  const savedPeriod=useRef<WarehousePeriod|null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -38,7 +42,8 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
       if (!active) return;
       setPosted(data.rows); setReady(true); setError("");
       const latest = registeredWarehousePeriods(data.rows)[0];
-      if (latest) setPeriod({ start: latest.start, end: latest.end });
+      if(savedPeriod.current){setPeriod(savedPeriod.current);savedPeriod.current=null;}
+      else if (latest) setPeriod({ start: latest.start, end: latest.end });
     }).catch(err => { if (active) setError(err.message); });
     return () => { active = false; };
   }, [reload]);
@@ -58,7 +63,7 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
   useFinancePageFacts("fees", () => ready && !editing ? { 类别: "仓库支出", 周期: period, 已登记明细数: rows.length,
     成本合计: total("107.2"), 费用合计: total("107.3") } : null);
 
-  function cancel() { setDraft({}); setEditing(false); setSource(""); setNotice(""); setError(""); }
+  function cancel() { setDraft({}); setEditing(false); setSource(""); setNotice(""); setError(""); setFreight(null); }
   function switchPeriod(next: WarehousePeriod) {
     if (editing && !source && changes.length && !window.confirm("放弃尚未保存的修改，切换周期？")) return;
     if (!source) { setDraft({}); setNotice(""); setError(""); }
@@ -68,11 +73,13 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
     setBusy(true); setError(""); setNotice("");
     try {
       const data = new FormData(); data.set("file", input);
-      const preview = await responseJson<WarehousePreview>(await fetch(url, { method: "POST", body: data }));
+      const preview = await responseJson<WarehousePreview & {freight:FreightReview|null}>(await fetch(url, { method: "POST", body: data }));
+      setFreight(preview.freight);
       setDraft(Object.fromEntries(preview.rows.map(r => [r.code, String(r.amount)])));
       setPeriod(preview.period ?? { start: "", end: "" });
       setSource(input.name); setEditing(true);
-      setNotice(`已识别 ${preview.rows.length} 项周期科目，请核对账期和总额。本次导入不登记逐柜运费。`);
+      setNotice(preview.freight?`已读取 ${preview.rows.length} 项周期科目。下方为分柜预览，待核金额不计入任何柜。`:
+        `已识别 ${preview.rows.length} 项周期科目。未识别到运费明细页，本次仅登记科目总额。`);
     } catch (err) { setError(err instanceof Error ? err.message : "无法读取文件"); }
     finally { setBusy(false); }
   }
@@ -80,6 +87,12 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
     setError(""); setBusy(true);
     try {
       validatePeriod(period);
+      if(freight){
+        await responseJson(await fetch(url,{method:"PUT",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({freight:{draft:freight.draft,signature:freight.signature}})}));
+        savedPeriod.current=period;cancel();setNotice("周期科目及分柜明细已登记，待核运费未计入任何柜。");
+        setReload(n=>n+1);onSaved();return;
+      }
       validateAccountRows(changes.map(c => ({ code: c.code, amount: c.amount ?? 0 })));
       await responseJson(await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ period, changes, source }) }));
@@ -93,19 +106,19 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
   return <section className="period-ledger">
     <div className="ledger-toolbar">
       <div className="field"><label htmlFor="wh-period">已登记周期</label>
-        <select id="wh-period" disabled={busy} value={periods.includes(key(period)) ? key(period) : ""}
+        <select id="wh-period" disabled={busy||!!freight} value={periods.includes(key(period)) ? key(period) : ""}
           onChange={e => { const [start,end] = e.target.value.split("/"); switchPeriod(start ? {start,end} : currentAccountingPeriod()); }}>
           <option value="">自定义周期</option>{periods.map(p => <option key={p} value={p}>{p.replace("/", " 至 ")}</option>)}
         </select></div>
-      <div className="field"><label htmlFor="wh-start">开始日期</label><input type="date" id="wh-start" disabled={busy}
+      <div className="field"><label htmlFor="wh-start">开始日期</label><input type="date" id="wh-start" disabled={busy||!!freight}
         value={period.start} onChange={e => switchPeriod({ ...period, start: e.target.value })}/></div>
-      <div className="field"><label htmlFor="wh-end">结束日期</label><input type="date" id="wh-end" disabled={busy}
+      <div className="field"><label htmlFor="wh-end">结束日期</label><input type="date" id="wh-end" disabled={busy||!!freight}
         value={period.end} onChange={e => switchPeriod({ ...period, end: e.target.value })}/></div>
       <div className="ledger-actions">
         <input hidden type="file" accept=".xlsx" ref={file} onChange={e => { const selected = e.target.files?.[0]; e.target.value = ""; if (selected) void preview(selected); }}/>
         {editing ? <>
           <button className="button ghost" disabled={busy} onClick={cancel}><X size={16}/>取消</button>
-          <button className="button primary" disabled={!ready || busy || !changes.length || !period.start || !period.end || period.start > period.end} onClick={() => void save()}><Save size={16}/>{busy ? "保存中" : `确认保存（${changes.length}）`}</button>
+          <button className="button primary" disabled={!ready || busy || (freight?freight.booked||!!freight.conflict.length:!changes.length) || !period.start || !period.end || period.start > period.end} onClick={() => void save()}><Save size={16}/>{busy ? "保存中" : freight?"确认分柜并入账":`确认保存（${changes.length}）`}</button>
         </> : <>
           <button className="button ghost" disabled={!ready || busy} onClick={() => { setEditing(true); setNotice(""); }}><Pencil size={16}/>手工录入</button>
           <button className="button primary" disabled={!ready || busy} onClick={() => file.current?.click()}><Upload size={16}/>{busy ? "读取中" : "导入 Excel"}</button>
@@ -116,14 +129,16 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
       if (!changes.length || window.confirm("放弃未保存的修改并重新读取？")) { cancel(); setReload(n => n + 1); }
     }}><RotateCcw size={15}/></button></div>}
     {notice && <p className="ledger-notice" role="status">{source && <strong>{source} · </strong>}{notice}</p>}
+    {freight&&<WarehouseFreightPreview review={freight}/>}
     {ready && !editing && missingFreight.length > 0 && <p className="ledger-notice">
       运费已含在周期支出中，尚未计入单柜：{missingFreight.map(r => freightAccounts[r.code] + " " + money(r.amount)).join("、")}。
-      需另行核对并登记分柜明细；提还柜按柜号，卡派和自提按预约排车板数分配，不按柜数均摊。
+      上传含运费明细的损益表可预览分柜金额。
     </p>}
     {ready && !editing && freightRows.filter(r => r.freightTotalCents != null).map(r=>
       r.freightTotalCents !== Math.round(r.amount*100)
         ? <p className="ledger-notice" key={r.code}>{freightAccounts[r.code]}：分柜明细与科目金额不符，暂不计入单柜。</p>
-        : r.pending?.map(p=><p className="ledger-notice" key={r.code+p.ref}>{freightAccounts[r.code]}预约 {p.ref}：{money(p.cents/100)} 待定，未计入任何海柜。</p>))}
+        : !!r.pending?.length && <details key={r.code} className="ledger-notice"><summary>{freightAccounts[r.code]}待核 {r.pending.length} 笔 · {money(r.pending.reduce((s,p)=>s+p.cents,0)/100)}</summary>
+          {r.pending.map((p,i)=><p key={i}>{p.ref||"无预约号"} · {p.container||p.point} · {money(p.cents/100)} · {p.reason||"待确定归属"}{p.row?` · 财务第 ${p.row} 行`:""}</p>)}</details>)}
     {ready && !editing && !busy && !error && !notice && existing.size === 0 && period.start && period.end &&
       <p className="ledger-notice" role="status">{period.start > period.end ? "结束日期不能早于开始日期。" :
         `${period.start} 至 ${period.end} 暂无已保存的仓库支出，可导入 Excel 或手工录入。`}</p>}
@@ -139,7 +154,7 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
         const depth = code.split(".").length - 2;
         return <tr key={code} className={depth === 0 ? "ledger-section" : leaf ? "" : "ledger-group"}>
           <th scope="row" style={{ paddingInlineStart: 12 + depth * 14 }}><span>{name}</span> <small>{code}{freightAccounts[code] ? " · 按柜实账" : ""}</small></th>
-          <td>{leaf && editing ? <input type="number" step="0.01" min="0" aria-label={name + " 金额"} placeholder="未登记"
+          <td>{leaf && editing && freight ? (rawValue(code)===""?"—":money(Number(rawValue(code)))) : leaf && editing ? <input type="number" step="0.01" min="0" aria-label={name + " 金额"} placeholder="未登记"
             disabled={busy} value={rawValue(code)} onChange={e => setDraft(old => ({...old, [code]: e.target.value}))}/> :
             leaf ? existing.has(code) ? money(existing.get(code)!) : "—" : total(code)}</td>
         </tr>;

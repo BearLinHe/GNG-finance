@@ -1,6 +1,7 @@
 import { Pool, type PoolClient } from "pg";
 import { toNumber } from "./money";
 import { freightTableSql, type FreightByStandard, type FreightLine } from "./warehouse-freight";
+import type { Allocation } from "./warehouse-freight-plan";
 import { checkWarehouseChanges, leafAccounts, validateAccountRows, validatePeriod, type WarehouseChange, type WarehousePeriod } from "./warehouse-accounts";
 
 const amountSourceKeys = ["operator", "finance", "warehouse", "transport"] as const;
@@ -1596,12 +1597,17 @@ export async function deleteExpenseStandard(id: number) {
   });
 }
 
-export async function saveWarehousePeriod(period: WarehousePeriod, changes: WarehouseChange[], source: string) {
+export async function saveWarehousePeriod(period: WarehousePeriod, changes: WarehouseChange[], source: string,
+  allocations?:Record<string,Allocation & {revision:string}>) {
   validatePeriod(period);
   if (!Array.isArray(changes)) throw new Error("缺少支出明细");
   validateAccountRows(changes.map(c => ({ code: c.code, amount: c.amount === null ? 0 : c.amount })));
   await ensureSystemSchema();
-  await withSystemClient(async client => {
+  await withSystemClient(client=>postWarehouseTransaction(client,period,changes,source,allocations));
+}
+
+export async function postWarehouseTransaction(client:PoolClient,period:WarehousePeriod,changes:WarehouseChange[],source:string,
+  allocations?:Record<string,Allocation & {revision:string}>) {
     await client.query("begin");
     try {
       await client.query("select pg_advisory_xact_lock(19431, 107)");
@@ -1615,7 +1621,7 @@ export async function saveWarehousePeriod(period: WarehousePeriod, changes: Ware
       if (removed.length) await client.query(`update expense_standards set is_active = false, updated_at = now()
         where is_active and account_code = any($1::text[]) and period_start = $2::date and period_end = $3::date`,
         [removed, period.start, period.end]);
-      const posted = changes.filter(c => c.amount !== null).map(c => ({
+      const posted = changes.filter(c => c.amount !== null && !existing.rows.some(r=>r.exact && r.account_code===c.code && Number(r.amount)===c.amount)).map(c => ({
         code: c.code, name: leafAccounts.find(a => a.code === c.code)!.name, amount: c.amount
       }));
       if (posted.length) await client.query(`insert into expense_standards
@@ -1627,9 +1633,21 @@ export async function saveWarehousePeriod(period: WarehousePeriod, changes: Ware
         on conflict (account_code, period_start, period_end) where account_code is not null and is_active
         do update set amount = excluded.amount, description = excluded.description, updated_at = now()`,
         [JSON.stringify(posted), period.start, period.end, source]);
+      for(const [code,g] of Object.entries(allocations??{})){
+        if(!changes.some(c=>c.code===code&&c.amount!==null&&Math.round(c.amount*100)===g.totalCents))
+          throw new Error("分柜金额与入账科目不一致");
+        const key=[period.start,period.end,code];
+        await client.query(`insert into warehouse_freight_actuals
+          (period_start,period_end,account_code,total_cents,by_order,pending,revision)
+          values($1,$2,$3,$4,$5,$6,$7) on conflict(period_start,period_end,account_code) do nothing`,
+          [...key,g.totalCents,JSON.stringify(g.byOrder),JSON.stringify(g.pending),g.revision]);
+        const existingFreight=await client.query(`select revision from warehouse_freight_actuals
+          where period_start=$1 and period_end=$2 and account_code=$3 for update`,key);
+        if(existingFreight.rows[0]?.revision!==g.revision)
+          throw new Error(`${code} 本期已登记另一版分柜明细，为避免重复记账或覆盖人工核定，本次未保存`);
+      }
       await client.query("commit");
     } catch (error) { await client.query("rollback"); throw error; }
-  });
 }
 
 export async function listOperatingExpenses(params: {

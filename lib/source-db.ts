@@ -239,6 +239,27 @@ async function withReadonlySource<T>(fn: (client: PoolClient) => Promise<T>) {
   }
 }
 
+export async function freightSourceFacts(numbers:string[], refs:string[]) {
+  return withReadonlySource(async client=>{
+    const orders=await client.query<import("./warehouse-freight-plan").Order>(`select order_id::int id,
+      upper(trim(order_number)) container, trim(mbl_number) mbl, order_date::date::text as day
+      from public.orders where upper(trim(order_number))=any($1::text[])
+        and lower(trim(coalesce(status,''))) not in ('archived','cancelled','canceled')`,[numbers]);
+    const trips=await client.query<import("./warehouse-freight-plan").Appointment>(`select a.appointment_id::text id,
+      trim(a.reference_number) ref,a.delivery_method method,upper(trim(coalesce(l.location_code,l.name))) point,
+      a.enabled,a.rejected,exists(select 1 from tms.delivery_management dm
+        where dm.appointment_id=a.appointment_id and dm.status='completed') completed,
+      coalesce(jsonb_agg(jsonb_build_object('id',o.order_id::int,'container',upper(trim(o.order_number)),
+        'pallets',d.estimated_pallets) order by od.order_id,d.order_detail_id) filter(where d.appointment_id is not null),'[]') as lines
+      from oms.delivery_appointments a left join public.locations l on l.location_id=a.location_id
+      left join oms.appointment_detail_lines d on d.appointment_id=a.appointment_id
+      left join public.order_detail od on od.id=d.order_detail_id
+      left join public.orders o on o.order_id=od.order_id and lower(trim(coalesce(o.status,''))) not in ('archived','cancelled','canceled')
+      where trim(a.reference_number)=any($1::text[]) group by a.appointment_id,l.location_code,l.name`,[refs]);
+    return {orders:orders.rows,appointments:trips.rows};
+  });
+}
+
 export async function findOakDomesticContainers(numbers:string[]):Promise<SourceContainerMatch[]> {
   if(!numbers.length)return [];
   return withReadonlySource(async client=>(await client.query<SourceContainerMatch>(`

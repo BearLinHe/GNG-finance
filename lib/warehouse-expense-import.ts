@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { restoreWorkbookCachedZeros } from "./oak-workbook-cache";
+import { readFreightCharges } from "./warehouse-freight-workbook";
 import { accountingPeriod, accountTotal, leafAccounts, validateAccountRows, validatePeriod, warehouseAccounts, type WarehousePreview } from "./warehouse-accounts";
 
 function readReportPeriod(sheet: ExcelJS.Worksheet, header: number, reportYear?: number, reportMonth?: number) {
@@ -36,7 +37,7 @@ function amountOf(cell: ExcelJS.Cell) {
   throw new Error(`${cell.address} 金额为空或无效；公式请先在 Excel 中重新计算并保存`);
 }
 
-export async function parseWarehouseWorkbook(buffer: Buffer, filename: string): Promise<WarehousePreview> {
+export async function parseWarehouseWorkbook(buffer: Buffer, filename: string): Promise<WarehousePreview & {freightInput:ReturnType<typeof readFreightCharges>}> {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer, { ignoreNodes: ["drawing", "picture", "extLst"] });
   const candidates: { sheet: ExcelJS.Worksheet; header: number; codeCol: number; amountCol: number }[] = [];
@@ -85,5 +86,6 @@ export async function parseWarehouseWorkbook(buffer: Buffer, filename: string): 
   const match = title.match(/(20\d{2})\s*(?:年|[-_. ])?\s*(1[0-2]|0?[1-9])\s*月/);
   if (match && monthLabel.endsWith("月") && parseInt(monthLabel) !== Number(match[2]))
     throw new Error("金额列的月份与损益表标题不一致，请核对后再导入");
-  return { sheet: sheet.name, rows, period: readReportPeriod(sheet, header, match ? Number(match[1]) : undefined, match ? Number(match[2]) : undefined) };
+  const period=readReportPeriod(sheet, header, match ? Number(match[1]) : undefined, match ? Number(match[2]) : undefined);
+  return { sheet:sheet.name,rows,period,freightInput:readFreightCharges(workbook,period,rows) };
 }
