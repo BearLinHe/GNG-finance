@@ -11,7 +11,6 @@ import {
   ChevronsRight,
   CircleDollarSign,
   Calculator,
-  ChartPie,
   ClipboardList,
   Database,
   Layers3,
@@ -32,7 +31,7 @@ import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
 import SavWarehouse from "./sav-warehouse";
 import SavSourceBills from "./sav-source-bills";
-import ContainerDestinationMix, { DestinationMixDialog } from "./container-destination-mix";
+import ContainerDestinationMix, { DestinationMixCell, DestinationMixDialog } from "./container-destination-mix";
 import ContainerExpenseBreakdown from "./container-expense-breakdown";
 import { oakExpenseDisplayLine } from "@/lib/container-expense-groups";
 import type { MatchedExpenseLine } from "@/lib/profit-calculation";
@@ -1190,15 +1189,8 @@ export default function Home() {
   const containerProfitColumns = useMemo<ColumnDef<ContainerProfitRow>[]>(() => [
     {
       header: "海柜",
-      cell: ({ row }) => (
-        <div className="profit-container-shortcuts"><div className="container-cell">
-          <strong>{row.original.containerNumber}</strong>
-          <span>{row.original.customerName || "未关联客户"}</span>
-        </div><button type="button" className="icon-button" title="查看 Amazon / 非 Amazon 仓点占比"
-          aria-label={row.original.containerNumber+" 仓点占比"} onClick={event=>{
-            event.stopPropagation();setMixContainer({id:row.original.sourceOrderId,container:row.original.containerNumber});
-          }}><ChartPie size={15}/></button></div>
-      )
+      cell: ({ row:{original:r} }) => <DestinationMixCell container={r.containerNumber} customer={r.customerName}
+        onOpen={()=>setMixContainer({id:r.sourceOrderId,container:r.containerNumber})}/>
     },
     {
       header: "业务信息",

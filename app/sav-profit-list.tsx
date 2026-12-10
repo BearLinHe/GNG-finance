@@ -1,8 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ProfitFilters, ProfitOverview, ProfitPagination } from "./container-profit-ui";
 import DataTable from "./workspace-data-table";
+import { DestinationMixCell, DestinationMixDialog } from "./container-destination-mix";
 import {useFinancePageFacts} from "./finance-page-context";
 import {filterSavProfits,savProfitScopes as scopes,type SavProfitScope as Scope,type SavProfitRow} from "@/lib/sav-profit-scope";
 
@@ -12,8 +13,8 @@ const money=(c:number|null)=>c===null?"待核算":usd.format(c/100);
 const usd=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 export const balanceTone=(c:number|null)=>c===null?"pending":c>0?"positive":c<0?"negative":"neutral";
 const statuses:Record<string,string>={draft:"草稿",issued:"已开票",audited:"已审核"};
-const columns:ColumnDef<SavProfitRow>[]=[
-  {header:"海柜",cell:({row:{original:r}})=><div className="container-cell"><strong>{r.container}</strong><span>{r.customer||"未关联客户"}</span></div>},
+const profitColumns=(openMix:(r:SavProfitRow)=>void):ColumnDef<SavProfitRow>[]=>[
+  {header:"海柜",cell:({row:{original:r}})=><DestinationMixCell container={r.container} customer={r.customer} onOpen={()=>openMix(r)}/>},
   {header:"业务信息",cell:({row:{original:r}})=><div className="profit-order-meta"><span className="profit-mode-tag">拆柜</span><small>提柜 {r.pickup?.slice(5)||"—"} · 本期拆柜 {r.unload?.slice(5)||"—"}</small></div>},
   {header:"账单收入",cell:({row:{original:r}})=><div className="amount-cell income-amount"><strong>{money(r.income)}</strong><span>{r.bills} 张有效账单</span></div>},
   {header:"匹配支出",cell:({row:{original:r}})=><div className="amount-cell expense-amount"><strong>{r.lineCount?money(r.expense):"未登记"}</strong><span>{r.lineCount} 条支出明细</span></div>},
@@ -29,6 +30,8 @@ export default function SavProfitList({data,period,changePeriod,onSelect,error}:
   period:string;changePeriod:(v:string)=>void;onSelect:(r:SavProfitRow)=>void;error:string
 }){
   const [query,setQuery]=useState(""),[customer,setCustomer]=useState(""),[scope,setScope]=useState<Scope>("unload");
+  const [mix,setMix]=useState<Pick<SavProfitRow,"id"|"container">|null>(null);
+  const columns=useMemo(()=>profitColumns(setMix),[]);
   const [from,setFrom]=useState<string|null>(null),[to,setTo]=useState<string|null>(null),[page,setPage]=useState(1),[size,setSize]=useState(100);
   const p=data?.periods.find(x=>x.start===data.start),first=from??p?.start??"",last=to??p?.end??"";
   const invalid=scope!=="freight"&&Boolean(first&&last&&first>last);
@@ -62,5 +65,6 @@ export default function SavProfitList({data,period,changePeriod,onSelect,error}:
     <div className="grid container-profit-grid"><section className="panel"><div className="panel-head"><h2 className="panel-title">单柜盈亏明细</h2><span className="panel-context">{p.confirmed?"已登记":"预览 · 未入账"} · 第 {current} / {pages} 页</span></div>
     <div className="table-wrap"><DataTable tableClassName="container-profit-table" columns={columns} data={visible} emptyText="没有符合条件的柜号" onRowClick={onSelect}/></div>
     <ProfitPagination total={rows.length} page={current} size={size} onPage={setPage} onSize={v=>{setSize(v);setPage(1);}}/></section></div></>}
+    {mix&&<DestinationMixDialog site="sav" id={mix.id} container={mix.container} close={()=>setMix(null)}/>}
   </>;
 }

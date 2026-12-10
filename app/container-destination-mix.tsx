@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {RefreshCw,X} from "lucide-react";
+import {ChartPie,RefreshCw,X} from "lucide-react";
 import type {DestinationMix,MixKind,MixMetric,MixSite} from "@/lib/container-destination-mix";
 import styles from "./container-destination-mix.module.css";
 
@@ -8,6 +8,16 @@ const metrics={pallets:"板数",volume:"体积",points:"仓点数"},units={palle
 const labels={amazon:"Amazon",other:"非 Amazon",unknown:"待确认"},kinds:MixKind[]=["amazon","other","unknown"];
 const percent=(n:number,total:number)=>total>0?(n*100/total).toFixed(1)+"%":"—";
 const qty=(n:number)=>n.toLocaleString("zh-CN",{maximumFractionDigits:3});
+
+export function DestinationMixCell({container,customer,onOpen}:{container:string;customer?:string|null;onOpen:()=>void}){
+  return <div className="profit-container-shortcuts">
+    <div className="container-cell"><strong>{container}</strong><span>{customer||"未关联客户"}</span></div>
+    <button type="button" className="icon-button" title="查看 Amazon / 非 Amazon 仓点占比"
+      aria-label={container+" 仓点占比"} aria-haspopup="dialog"
+      onClick={e=>{e.stopPropagation();onOpen();}}><ChartPie size={15} aria-hidden="true"/></button>
+  </div>;
+}
+
 export default function ContainerDestinationMix({site,id}:{site:MixSite;id:number}){
   const [data,setData]=useState<DestinationMix|null>(null),[error,setError]=useState(""),[rev,retry]=useState(0);
   const [choice,choose]=useState<MixMetric|null>(null);
