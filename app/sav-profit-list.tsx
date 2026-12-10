@@ -3,14 +3,14 @@ import { useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ProfitFilters, ProfitOverview, ProfitPagination } from "./container-profit-ui";
 import DataTable from "./workspace-data-table";
+import {useFinancePageFacts} from "./finance-page-context";
+import {filterSavProfits,savProfitScopes as scopes,type SavProfitScope as Scope,type SavProfitRow} from "@/lib/sav-profit-scope";
 
-export type SavProfitRow={id:number;container:string;customer:string|null;pickup:string|null;unload:string|null;hasFreight:boolean;income:number|null;expense:number;balance:number|null;bills:number;lineCount:number;billStatuses:string[]};
+export type {SavProfitRow} from "@/lib/sav-profit-scope";
 type Period={start:string;end:string;confirmed:boolean};
 const money=(c:number|null)=>c===null?"待核算":usd.format(c/100);
 const usd=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 export const balanceTone=(c:number|null)=>c===null?"pending":c>0?"positive":c<0?"negative":"neutral";
-const scopes={unload:"拆柜日期",pickup:"提柜日期",freight:"本期已匹配运费"};
-type Scope=keyof typeof scopes;
 const statuses:Record<string,string>={draft:"草稿",issued:"已开票",audited:"已审核"};
 const columns:ColumnDef<SavProfitRow>[]=[
   {header:"海柜",cell:({row:{original:r}})=><div className="container-cell"><strong>{r.container}</strong><span>{r.customer||"未关联客户"}</span></div>},
@@ -25,21 +25,24 @@ const columns:ColumnDef<SavProfitRow>[]=[
   }}
 ];
 export default function SavProfitList({data,period,changePeriod,onSelect,error}:{
-  data:{periods:Period[];start:string;rows?:SavProfitRow[];pending:{cents:number}[]}|null;
+  data:{periods:Period[];start:string;digest:string;rows?:SavProfitRow[];pending:{cents:number}[]}|null;
   period:string;changePeriod:(v:string)=>void;onSelect:(r:SavProfitRow)=>void;error:string
 }){
   const [query,setQuery]=useState(""),[customer,setCustomer]=useState(""),[scope,setScope]=useState<Scope>("unload");
   const [from,setFrom]=useState<string|null>(null),[to,setTo]=useState<string|null>(null),[page,setPage]=useState(1),[size,setSize]=useState(100);
   const p=data?.periods.find(x=>x.start===data.start),first=from??p?.start??"",last=to??p?.end??"";
   const invalid=scope!=="freight"&&Boolean(first&&last&&first>last);
-  const rows=(data?.rows||[]).filter(r=>{
-    if(invalid||!p||!r.container.toUpperCase().includes(query.trim().toUpperCase())||!(r.customer||"").toUpperCase().includes(customer.trim().toUpperCase()))return false;
-    if(scope==="freight")return r.hasFreight;
-    const date=r[scope];return date&&date>=p.start&&date<=p.end&&(!first||date>=first)&&(!last||date<=last);
-  });
+  const filters={scope,from:scope==="freight"?"":first,to:scope==="freight"?"":last,query:query.trim(),customer:customer.trim()};
+  const rows=p?filterSavProfits(data?.rows||[],p,filters):[];
   const pages=Math.max(1,Math.ceil(rows.length/size)),current=Math.min(page,pages),visible=rows.slice((current-1)*size,current*size);
   const total=(field:"income"|"expense"|"balance")=>rows.reduce((s,r)=>s+(r[field]??0),0);
   const pending=data?.pending?.reduce((s,r)=>s+r.cents,0)??0,missing=rows.filter(r=>r.balance===null).length;
+  useFinancePageFacts("sav",()=>!p||!data?.rows||error||invalid||(period&&period!==data.start)
+    ? {状态:error|| (invalid?"日期范围无效":"尚未载入 SAV 拆柜账期")}
+    : {业务:"SAV 拆柜",筛选条件:{...filters,period:p.start,digest:data.digest,confirmed:p.confirmed},核算周期:[p.start,p.end],日期口径:scopes[scope],
+      状态:p.confirmed?"已登记":"预览 · 未入账",全部筛选柜数:rows.length,待核柜数:missing,
+      账单收入USD:rows.length&&rows.every(r=>r.income===null)?null:total("income")/100,匹配支出USD:total("expense")/100,
+      收入减已匹配支出USD:rows.length===missing?null:total("balance")/100,本账期待分柜运费USD:pending/100});
   function reset(){setQuery("");setCustomer("");setScope("unload");setFrom(null);setTo(null);setPage(1);}
   return <>
     <ProfitFilters query={query} onQuery={v=>{setQuery(v);setPage(1);}} queryLabel="柜号" placeholder="柜号"

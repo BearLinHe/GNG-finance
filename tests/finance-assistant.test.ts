@@ -5,6 +5,8 @@ import { chat, validTurns } from '../lib/finance-assistant-agent';
 import { confirmDraft, discardDraft } from '../lib/finance-assistant-db';
 import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
 import {attachLookup,lookupFilters,lookupSelection} from '../lib/finance-lookup-context';
+import {savRankingSelection} from '../lib/sav-profit-report';
+import {filterSavProfits,type SavProfitRow} from '../lib/sav-profit-scope';
 
 const range={dateFrom:'2026-11-01',dateTo:'2026-11-30'};
 const raw={...range,vehicleNumber:'007',category:'fuel',recordId:null,amount:44.55,note:'test'};
@@ -51,7 +53,7 @@ test('page snapshots reject unknown modules, long payloads and credentials',()=>
   assert.deepEqual(validateAssistantPage(base),base);
   for(const fields of [{module:'other'},{facts:'x'.repeat(7001)},{facts:'sk-proj-'+'x'.repeat(30)}])assert.throws(()=>validateAssistantPage({...base,...fields}));
 });
-test('only OAK exposes full-period customer analysis; neither container page permits expense drafts',async()=>{
+test('a generic SAV page has no OAK tools; neither container page permits expense drafts',async()=>{
   for(const module of ['sav','external'] as const) {
     const page={module,title:'单柜核算',facts:JSON.stringify({本页柜数:10})};
     const {sent,deps}=simulate([[call('current_page',{})],[message]]);
@@ -61,6 +63,39 @@ test('only OAK exposes full-period customer analysis; neither container page per
     assert.deepEqual(reply.evidence,['页面摘要 · 单柜核算']);
     await assert.rejects(chat(turns,true,'test-token','test-model',deps,page),/只支持查询/);
   }
+});
+const savFilters={scope:'unload' as const,period:'2026-09-26',from:'2026-09-26',to:'2026-10-25',query:'',customer:'',digest:'a'.repeat(64),confirmed:false};
+const savPage={module:'sav' as const,title:'拆柜单柜盈亏',facts:JSON.stringify({筛选条件:savFilters})};
+test('SAV rankings require a selected, valid SAV unload report',()=>{
+  assert.deepEqual(savRankingSelection(savPage),savFilters);
+  for(const page of [{...savPage,module:'external' as const},{...savPage,title:'直送单柜盈亏'},{...savPage,facts:'{}'},
+    ...[{scope:'other'},{from:'2026-02-30'},{digest:''},{to:'2026-01-01'}].map(patch=>({...savPage,facts:JSON.stringify({筛选条件:{...savFilters,...patch}})}))])
+    assert.equal(savRankingSelection(page),null);
+});
+test('SAV page and ranking filters include all pages and distinguish pickup, unload and freight',()=>{
+  const row:SavProfitRow={id:1,customer:'Acme',container:'ABCU',unload:savFilters.from,pickup:'2026-09-25',hasFreight:false,
+    balance:null,income:null,expense:100,bills:0,lineCount:1,billStatuses:[]};
+  const list=[...Array.from({length:101},(_,i)=>({...row,id:i+1})),{...row,id:102,container:'XYZ',customer:'OTHER',unload:null,pickup:savFilters.to,hasFreight:true}];
+  const p={start:savFilters.period,end:savFilters.to};
+  assert.equal(filterSavProfits(list,p,{...savFilters,query:' ab ',customer:'acme'}).length,101);
+  for(const scope of ['pickup','freight'] as const)assert.deepEqual(filterSavProfits(list,p,{...savFilters,scope}).map(r=>r.id),[102]);
+  assert.deepEqual(filterSavProfits(list,p,{...savFilters,from:'2026-09-27'}),[]);
+});
+test('SAV customer rankings use read-only SAV scope, return the complete table and distinguish preview from booked profit',async()=>{
+  const {sent,deps}=simulate([[call('sav_customer_profit_ranking',{rankFrom:null,rankTo:null})],[message]]);
+  const scope={dateFrom:savFilters.from,dateTo:savFilters.to,operationMode:'unload',dateField:'unloadDate',search:'',customerName:''};
+  const entry={rank:1,customer:'SAV 测试',confirmedNetUSD:-5,confirmed:101,pending:1};
+  deps.savProfit=async selected=>{
+    assert.deepEqual(selected,savFilters);
+    return {scope,containers:102,confirmedContainers:101,pendingContainers:1,unnamedContainers:0,customers:1,rankedCustomers:1,
+      highest:[entry],lowest:[entry],leaderboard:[entry],pendingOnly:[],periodStart:savFilters.period,periodEnd:savFilters.to,posted:false,periodUnallocatedUSD:100,matchedBalanceUSD:-5};
+  };
+  const reply=await chat(turns,false,'test','model',deps,savPage);
+  assert.deepEqual(sent[0].tools.map((t:{name:string})=>t.name),['current_page','sav_customer_profit_ranking']);
+  assert.equal(JSON.parse(sent[1].input.at(-1).output).matchedBalanceUSD,-5);
+  assert.deepEqual(reply.rankings,[{scope,leaderboard:[entry],pendingOnly:[]}]);
+  assert.match(reply.evidence![0],/预览，未入账.*102 柜，1 柜待核算.*100.00/);
+  assert.equal(reply.lookup,undefined);assert.equal(reply.draft,undefined);
 });
 test('OAK customer analysis reads the selected scope and uses full-period evidence without a draft',async()=>{
   const scope={dateFrom:'2026-09-26',dateTo:'2026-10-25',operationMode:'unload',dateField:'pickupDate',search:'',customerName:''};

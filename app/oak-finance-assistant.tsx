@@ -15,13 +15,13 @@ function pointer(id:string){try{window.sessionStorage.setItem(activeKey,id);}cat
 const examples=['比较 David Gao 在 2026 年 8 月和 9 月的工资、油费和盈亏，列出待核对项。','总结 2026 年 9 月完整账期的车队油费和保险，给出分项合计。'];
 const usd=(v:number)=>v.toLocaleString('en-US',{style:'currency',currency:'USD'});
 const names={fuel:'油费', insurance:'保险', other:'其他费用'};
-const dateLabels:Record<string,string>={pickupDate:'提柜日期',unloadDate:'拆柜日期',orderDate:'订单日期',etaDate:'ETA',returnDeadline:'还柜期限'};
-function CustomerRanking({scope,leaderboard,pendingOnly,rankRange}:CustomerRankingView) {
+const dateLabels:Record<string,string>={pickupDate:'提柜日期',unloadDate:'拆柜日期',freight:'本期已匹配运费',orderDate:'订单日期',etaDate:'ETA',returnDeadline:'还柜期限'};
+function CustomerRanking({scope,leaderboard,pendingOnly,rankRange,sav}:CustomerRankingView & {sav:boolean}) {
   return <details open className={styles.ranking}>
-    <summary>客户净盈亏排名{rankRange && ` · 第 ${rankRange.from}–${rankRange.to} 名`} · {leaderboard.length} 位</summary>
+    <summary>{sav?'SAV 客户盈亏差额排名':'客户净盈亏排名'}{rankRange && ` · 第 ${rankRange.from}–${rankRange.to} 名`} · {leaderboard.length} 位</summary>
     <small>{scope.operationMode==='unload'?'拆柜':'直送'} · {dateLabels[scope.dateField]} · {scope.dateFrom} 至 {scope.dateTo}{scope.customerName && ' · '+scope.customerName}{scope.search && ' · '+scope.search}</small>
     {leaderboard.length>0 && <div className={styles.rankingScroll} tabIndex={0} aria-label="客户盈亏排名">
-      <table aria-label="按已核算净盈亏降序"><thead><tr><th>名次</th><th>客户</th><th>已核算 / 待核柜</th><th>净盈亏 USD</th></tr></thead>
+      <table aria-label={sav?'按收入减已匹配支出降序':'按已核算净盈亏降序'}><thead><tr><th>名次</th><th>客户</th><th>已核算 / 待核柜</th><th>{sav?'差额':'净盈亏'} USD</th></tr></thead>
         <tbody>{leaderboard.map(r=><tr key={r.customer}><td>{r.rank}</td><td>{r.customer}</td><td>{r.confirmed} / {r.pending}</td><td>{usd(r.confirmedNetUSD)}</td></tr>)}</tbody></table>
     </div>}
     {pendingOnly.length>0 && <small>仅有待核柜，不参与排名：{pendingOnly.map(c=>c.customer+'（'+c.pending+' 柜）').join('、')}</small>}
@@ -147,7 +147,7 @@ export default function FinanceAssistant({module,readPage,onResume}:{module:Assi
     const content=sample?'查看 David 的本地试算':prompt.trim()+(attachment?'\n\n'+attachment:'');
     const selected=readPage(), selection=lookupSelection(selected);
     navigation.current=readWorkspaceNavigation(location.search);
-    const past=messages.filter(m=>m.scope===module && (module!=='external'||m.selection===selection)).slice(-8).map(({role,content,reply})=>({
+    const past=messages.filter(m=>m.scope===module && (transport||m.selection===selection)).slice(-8).map(({role,content,reply})=>({
       role,content:role==='assistant' && reply?.rankings?.length
         ? content+'\n上次排行榜查询范围：'+JSON.stringify(reply.rankings.map(({scope,rankRange})=>({...scope,rankRange})))
         : content
@@ -208,7 +208,7 @@ export default function FinanceAssistant({module,readPage,onResume}:{module:Assi
         {transport&&examples.map((s,i)=><button key={s} className="button ghost" disabled={busy} onClick={()=>{setMode('read');setPrompt(s);}}>{i?'车队费用汇总':'比较司机盈亏'}</button>)}</div></div>}
       {messages.map((m,i)=><article key={i} className={styles.turn}><b>{m.role==='user'?'你':'财务助手'} · {scopes[m.scope]}</b><p>{m.content}</p>
         {m.historyNote&&<small>{m.historyNote}</small>}
-        {m.reply?.rankings?.map((ranking,n)=><CustomerRanking key={n} {...ranking}/>)}
+        {m.reply?.rankings?.map((ranking,n)=><CustomerRanking key={n} {...ranking} sav={m.scope==='sav'}/>)}
         {m.reply?.evidence?.map((s,n)=><small key={n}>{s}</small>)}
         {m.reply?.workDraft&&<><ol className={styles.workPreview} aria-label="OAK 工单收入变更预览">{m.reply.workDraft.rows.map(r=><li key={r.id}>
           <strong>{r.work} · {r.reference}</strong><span>{r.driver} · {r.date} · #{r.id}</span><span>{r.route}</span>

@@ -4,6 +4,7 @@ import { readSavWarehouseBook, savFreight } from "@/lib/sav-warehouse-book";
 import { confirmSavLedger, matchSavBook, readSavBills, readSavOrderInfo, readSavLedgers, stageSavLedgers } from "@/lib/sav-warehouse-db";
 import { savExpenseLines } from "@/lib/sav-warehouse-ledger";
 import { SavRuntimeError } from "@/lib/sav-runtime-error";
+import { readSavProfitRows, savProfitOrderIds } from "@/lib/sav-profit-report";
 
 export const dynamic="force-dynamic";
 export const maxDuration=60;
@@ -17,10 +18,8 @@ export async function GET(req:NextRequest){
     const rec=records.find(r=>r.ledger.start===start);
     if(!rec)return error("周期不存在",404);
     const l=rec.ledger,ledgers=records.filter(r=>!rec.confirmed||r.confirmed).map(r=>r.ledger);
-    const member=new Map(l.members.map(m=>[m.id,m])),containers=new Map(l.members.map(m=>[m.id,m.container]));
-    for(const g of Object.values(l.freight))for(const [id,lines] of Object.entries(g.byOrder))containers.set(Number(id),lines[0].container);
     if(p.has("id")){
-      const id=Number(p.get("id"));if(!Number.isSafeInteger(id)||!((await readSavOrderInfo([...containers.keys()],l.start,l.end)).some(o=>o.id===id)))return error("本期没有此柜",404);
+      const id=Number(p.get("id"));if(!Number.isSafeInteger(id)||!((await readSavOrderInfo(savProfitOrderIds(l),l.start,l.end)).some(o=>o.id===id)))return error("本期没有此柜",404);
       return NextResponse.json({bills:await readSavBills([id]),lines:savExpenseLines(ledgers,id)});
     }
     const groups=Object.entries(l.freight);
@@ -29,15 +28,7 @@ export async function GET(req:NextRequest){
     const header={periods,start,confirmed:rec.confirmed,digest:rec.digest,source:l.source,cost:l.cost,expense:l.expense,accounts,pending,
       shared:l.shared.reduce((s,x)=>s+x.cents,0),count:l.members.length};
     if(p.get("view")==="expenses")return NextResponse.json(header);
-    const info=await readSavOrderInfo([...containers.keys()],l.start,l.end),bills=await readSavBills(info.map(o=>o.id));
-    const rows=info.map(({id,container,customer,pickup})=>{
-      const m=member.get(id),inv=bills.filter(b=>b.id===id);
-      const income=inv.length&&inv.every(b=>b.currency==="USD"&&b.cents!==null)?inv.reduce((s,b)=>s+b.cents!,0):null;
-      const lines=savExpenseLines(ledgers,id),expense=lines.reduce((s,x)=>s+x.cents,0);
-      const hasCommon=ledgers.some(other=>other.members.some(v=>v.id===id));
-      return {id,container,customer,pickup,hasFreight:groups.some(([,g])=>Boolean(g.byOrder[id])),unload:m?.unload||null,income,expense,balance:income!==null&&hasCommon?income-expense:null,bills:inv.length,
-        lineCount:lines.length,billStatuses:[...new Set(inv.map(b=>b.status))]};
-    });
+    const rows=await readSavProfitRows(l,ledgers);
     return NextResponse.json({...header,rows});
   }catch(e){return error(e instanceof SavRuntimeError?e.message:"SAV 仓库核算读取失败",503);}
 }
