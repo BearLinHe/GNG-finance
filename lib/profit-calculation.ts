@@ -15,6 +15,7 @@ export type ExpenseCategoryKey = "transport" | "warehouse" | "domestic";
 export type MatchedExpenseLine = {
   key: string;
   category: ExpenseCategoryKey;
+  accountCode?: string | null;
   standardName: string;
   condition: string;
   warehousePoint: string | null;
@@ -157,7 +158,7 @@ export function calculatePeriodLedgerExpenses(facts: ProfitFacts, standards: Exp
     const inPeriod = facts.operationMode === "unload" && day && day >= s.period_start! && day <= s.period_end!;
     if (!s.freight_revision || s.freight_total_cents !== Math.round(s.amount * 100)) {
       if ((inPeriod || lines.length) && (s.amount || lines.length || s.freight_total_cents)) expenseLines.push({
-        key:`actual-${s.id}-pending`,category:s.category,standardName:s.standard_name,
+        key:`actual-${s.id}-pending`,category:s.category,accountCode:s.account_code,standardName:s.standard_name,
         condition:s.freight_revision ? "分柜明细与周期实账金额不符，待核对" : "未导入分柜明细，不按柜数均摊",
         quantity:0,unitAmount:0,amount:0,matched:false,warehousePoint:null
       });
@@ -165,7 +166,7 @@ export function calculatePeriodLedgerExpenses(facts: ProfitFacts, standards: Exp
     }
     for (const [i,l] of lines.entries()) {
       const amount = l.cents / 100;
-      expenseLines.push({key:`actual-${s.id}-${i}`, category:s.category, standardName:s.standard_name,
+      expenseLines.push({key:`actual-${s.id}-${i}`, category:s.category, accountCode:s.account_code, standardName:s.standard_name,
         condition:`${s.period_start} 至 ${s.period_end} · ${l.container} · ${l.ref} · ${l.basis}`,
         quantity:1,unitAmount:amount,amount,matched:true,warehousePoint:l.point ?? null});
     }
@@ -214,6 +215,7 @@ function appendPeriodCosts(facts: ProfitFacts, standards: ExpenseStandard[], exp
       expenseLines.push({
         key: `expense-standard-${standard.id}-unmatched`,
         category: standard.category,
+        accountCode: standard.account_code,
         standardName: `${standard.standard_name}未分摊`,
         condition: allocationDate
           ? `${hasPeriod ? `${standard.period_start} 至 ${standard.period_end}` : unloadMonth} 暂无可用于均摊的${containerLabel}数`
@@ -248,6 +250,7 @@ function appendPeriodCosts(facts: ProfitFacts, standards: ExpenseStandard[], exp
     expenseLines.push({
       key: `expense-standard-${standard.id}-${hasPeriod ? standard.period_start : unloadMonth}`,
       category: standard.category,
+      accountCode: standard.account_code,
       standardName: periodLabel
         ? `${standard.standard_name}均摊（${periodLabel}）`
         : `${unloadMonth} ${standard.standard_name}均摊`,

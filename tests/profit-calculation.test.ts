@@ -18,6 +18,7 @@ test("direct freight replaces all three pooled costs without changing the common
   assert.equal(result.totalExpense,99.5);
   assert.equal(result.hasAllocatedCosts,true);
   assert.equal(result.expenseLines.length,4);
+  assert.deepEqual(result.expenseLines.map(l=>l.accountCode).sort(),["107.2.1.1","107.2.1.1","107.2.1.2","107.3.3"]);
   assert.equal(calculatePeriodLedgerExpenses(f,list).totalExpense,50);
   for(const s of [{...direct[0],freight_revision:null},{...direct[0],amount:101}]){
     const r=calculatePeriodLedgerExpenses(f,[common,s]);assert.equal(r.totalExpense,50);assert.equal(r.hasAllocatedCosts,false);

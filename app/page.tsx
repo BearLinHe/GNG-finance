@@ -11,6 +11,7 @@ import {
   ChevronsRight,
   CircleDollarSign,
   Calculator,
+  ChartPie,
   ClipboardList,
   Database,
   Layers3,
@@ -31,7 +32,10 @@ import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
 import SavWarehouse from "./sav-warehouse";
 import SavSourceBills from "./sav-source-bills";
-import ContainerDestinationMix from "./container-destination-mix";
+import ContainerDestinationMix, { DestinationMixDialog } from "./container-destination-mix";
+import ContainerExpenseBreakdown from "./container-expense-breakdown";
+import { oakExpenseDisplayLine } from "@/lib/container-expense-groups";
+import type { MatchedExpenseLine } from "@/lib/profit-calculation";
 import FinanceAssistantDock from './finance-assistant-dock';
 import type {ConversationMeta} from '@/lib/finance-chat-archive';
 import { FinancePageContext, useAssistantEnabled, type FactSource } from './finance-page-context';
@@ -184,17 +188,7 @@ type ContainerProfitSummary = {
   }>;
   totalExpense: number;
   netProfit: number | null;
-  expenseLines: Array<{
-    key: string;
-    category: "transport" | "warehouse" | "domestic";
-    standardName: string;
-    condition: string;
-    warehousePoint: string | null;
-    quantity: number;
-    unitAmount: number;
-    amount: number;
-    matched: boolean;
-  }>;
+  expenseLines: MatchedExpenseLine[];
 };
 
 type ContainerProfitRow = InitialBillRow & {
@@ -627,6 +621,7 @@ export default function Home() {
   const [containerProfitTotalCount, setContainerProfitTotalCount] = useState(0);
   const [containerProfitPageSummary, setContainerProfitPageSummary] = useState<ContainerProfitPageSummary>(emptyContainerProfitPageSummary);
   const [selectedContainerProfit, setSelectedContainerProfit] = useState<ContainerProfitRow | null>(null);
+  const [mixContainer, setMixContainer] = useState<{id: number; container: string} | null>(null);
   const [operationModes, setOperationModes] = useState<SourceOperationMode[]>([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [expandedNav, setExpandedNav] = useState<"source" | "standards" | "profit" | null>("source");
@@ -1196,10 +1191,13 @@ export default function Home() {
     {
       header: "海柜",
       cell: ({ row }) => (
-        <div className="container-cell">
+        <div className="profit-container-shortcuts"><div className="container-cell">
           <strong>{row.original.containerNumber}</strong>
           <span>{row.original.customerName || "未关联客户"}</span>
-        </div>
+        </div><button type="button" className="icon-button" title="查看 Amazon / 非 Amazon 仓点占比"
+          aria-label={row.original.containerNumber+" 仓点占比"} onClick={event=>{
+            event.stopPropagation();setMixContainer({id:row.original.sourceOrderId,container:row.original.containerNumber});
+          }}><ChartPie size={15}/></button></div>
       )
     },
     {
@@ -1985,21 +1983,7 @@ export default function Home() {
                       <div><h4>支出明细</h4><p>{selectedContainerProfit.operationMode==="direct_delivery"?"国内利润分成（销售表）＋ 直送基础成本（仓点报价）":"本柜实际运费及周期分摊支出"}</p></div>
                       <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条已匹配{selectedContainerProfit.unmatchedExpenseCount>0?` · ${selectedContainerProfit.unmatchedExpenseCount} 条待核对`:""}</strong>
                     </div>
-                    <div className="matched-expense-list">
-                      {selectedContainerProfit.expenseLines.length > 0 && (
-                        <div className="matched-expense-columns" aria-hidden="true">
-                          <span>费用项目</span><span>计入依据</span><span>计入金额</span>
-                        </div>
-                      )}
-                      {selectedContainerProfit.expenseLines.map((line) => (
-                        <div className={`matched-expense-row ${line.matched ? "" : "unmatched"}`} key={line.key}>
-                          <strong className="matched-expense-name">{line.standardName}</strong>
-                          <span className="matched-expense-basis">{line.condition}{line.warehousePoint ? ` · ${line.warehousePoint}` : ""}</span>
-                          <div className="matched-expense-amount">{line.matched?<><small>{money(line.unitAmount)} × {line.quantity}</small><strong>{money(line.amount)}</strong></>:<strong>待核对</strong>}</div>
-                        </div>
-                      ))}
-                      {!selectedContainerProfit.expenseLines.length ? <div className="inspector-empty">未匹配到本柜所属周期的支出</div> : null}
-                    </div>
+                    <ContainerExpenseBreakdown key={selectedContainerProfit.sourceOrderId} lines={selectedContainerProfit.expenseLines.map(oakExpenseDisplayLine)}/>
                     <div className="inspector-footer"><span className="readonly-note">源数据库只读；支出由本系统标准自动计算</span></div>
                   </div>
                 </aside>
@@ -2101,6 +2085,8 @@ export default function Home() {
         </>}
         </main>
       </div>
+      {activeModule==="external" && tab==="container" && mixContainer &&
+        <DestinationMixDialog site="oak" {...mixContainer} close={()=>setMixContainer(null)}/>}
       {navigationReady && assistantEnabled && <FinanceAssistantDock initialOpen={legacyAssistant} module={activeModule} title={activeModule==='external'?'OAK 单柜核算 · '+pageTitle:pageTitle} onResume={resumeConversationPage} readPage={():AssistantPage=>{
         const key=activeModule==='external'?tab:activeModule==='sav'?'sav':oakView;
         let facts:object|null=assistantFacts.current?.key===key ? assistantFacts.current.read() : null;

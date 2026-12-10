@@ -3483,6 +3483,9 @@ tr.selected td {
 
 .matched-expense-columns { display: none; }
 
+.profit-container-shortcuts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.profit-container-shortcuts > .icon-button { flex: none; }
+
 .matched-expense-row {
   padding: 14px 2px;
   display: grid;

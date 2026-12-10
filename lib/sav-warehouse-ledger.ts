@@ -1,6 +1,6 @@
 import { dray, type Appointment, type FreightPlan, type Order } from "./warehouse-freight-plan";
 import {buildSavFreightPlan} from "./sav-multistop";
-import type { SavWarehouseBook } from "./sav-warehouse-book";
+import { savFreight, type SavWarehouseBook } from "./sav-warehouse-book";
 
 export type SavMember = { id: number; container: string; unload: string };
 export type SavLedger = Pick<SavWarehouseBook,"start"|"end"|"cost"|"expense"|"shared"> & {
@@ -31,9 +31,9 @@ export type SavBill = { id:number; invoice:string; cents:number|null; currency:s
 export function savExpenseLines(ledgers:SavLedger[],id:number) {
   return ledgers.flatMap(l=>{
     const i=l.members.findIndex(m=>m.id===id),period=l.start+" 至 "+l.end;
-    const common=i<0?[]:l.shared.map(a=>({label:a.label,basis:period+" · "+a.code+" · "+l.members.length+" 个拆柜均摊",cents:shareCents(a.cents,l.members.length,i)}));
+    const common=i<0?[]:l.shared.map(a=>({accountCode:a.code,label:a.label,basis:period+" · "+a.code+" · "+l.members.length+" 个拆柜均摊",cents:shareCents(a.cents,l.members.length,i)}));
     const direct=Object.entries(l.freight).flatMap(([code,g])=>(g.byOrder[id]||[]).map(d=>({
-      label:code===dray?"提还柜":code==="107.2.1.2"?"送目标仓点":"Amazon 自提",
+      accountCode:savFreight[code],label:code===dray?"提还柜":code==="107.2.1.2"?"送目标仓点":"Amazon 自提",
       basis:[period,d.ref,d.point,d.invoiceId,d.basis].filter(Boolean).join(" · "),cents:d.cents})));
     return [...direct,...common];
   });

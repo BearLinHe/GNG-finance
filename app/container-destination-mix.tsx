@@ -22,7 +22,7 @@ export default function ContainerDestinationMix({site,id}:{site:MixSite;id:numbe
   },[site,id,rev]);
   const metric=choice??(data?.all.pallets?"pallets":data?.all.volume?"volume":data?.all.points?"points":"pallets"),total=data?.all[metric]??0;
   return <section className={styles.section} aria-label="目的仓点占比">
-    <div className={styles.head}><h4>目的仓点占比</h4>{!!data?.points.length&&<div role="group" aria-label="占比口径" className={styles.switcher}>
+    <div className={styles.head}><h4>Amazon / 非 Amazon 仓点占比</h4>{!!data?.points.length&&<div role="group" aria-label="占比口径" className={styles.switcher}>
       {(Object.keys(metrics) as MixMetric[]).map(m=><button type="button" key={m} aria-pressed={metric===m} onClick={()=>choose(m)}>{metrics[m]}</button>)}
     </div>}</div>
     {error?<div role="alert">{error} <button type="button" className="icon-button" title="重新读取仓点" aria-label="重新读取仓点" onClick={()=>retry(v=>v+1)}><RefreshCw size={14}/></button></div>

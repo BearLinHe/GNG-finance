@@ -4,12 +4,13 @@ import { Check, ChevronLeft, ChevronRight, RefreshCw, Upload, X } from "lucide-r
 import type { SavBill } from "@/lib/sav-warehouse-ledger";
 import SavProfitList, { balanceTone, type SavProfitRow as Row } from "./sav-profit-list";
 import ContainerDestinationMix from "./container-destination-mix";
+import ContainerExpenseBreakdown from "./container-expense-breakdown";
 
 type Period={start:string;end:string;confirmed:boolean};
 type Account={code:string;label:string;cents:number};
 type Pending={label:string;ref:string;point?:string;container?:string;row:number;cents:number;reason:string};
 type Data={periods:Period[];start:string;source:string;confirmed:boolean;digest:string;count:number;cost:number;expense:number;shared:number;accounts:Account[];pending:Pending[];rows?:Row[]};
-type Detail={bills:SavBill[];lines:{label:string;basis:string;cents:number}[]};
+type Detail={bills:SavBill[];lines:{accountCode:string;label:string;basis:string;cents:number}[]};
 const usd=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const money=(v:number|null)=>v===null?"待核算":usd.format(v/100);
 const url="/api/sav-accounting/warehouse";
@@ -30,8 +31,7 @@ function Drawer({row,start,close}:{row:Row;start:string;close:()=>void}){
     {error?<p role="alert">{error}</p>:!data?<p role="status">读取中…</p>:<>
     {data.bills.map((b,i)=><div className="matched-expense-row" key={i}><strong>{b.invoice}</strong><span>源系统账单 · {b.currency}</span><strong>{b.currency==="USD"?money(b.cents):"待核对"}</strong></div>)}
     <div className="inspector-section-head"><h4>支出明细</h4><strong>{money(row.expense)}</strong></div>
-    <div className="matched-expense-list"><div className="matched-expense-columns"><span>费用项目</span><span>计入依据</span><span>计入金额</span></div>
-    {data.lines.map((l,i)=><div className="matched-expense-row" key={i}><strong className="matched-expense-name">{l.label}</strong><span className="matched-expense-basis">{l.basis}</span><strong className="matched-expense-amount">{money(l.cents)}</strong></div>)}</div></>}</div>
+    <ContainerExpenseBreakdown lines={data.lines.map((l,i)=>({...l,key:String(i),category:"warehouse"}))}/></>}</div>
   </dialog>;
 }
 export default function SavWarehouse({expenses,revision=0}:{expenses:boolean;revision?:number}){

@@ -13,6 +13,7 @@ test("SAV freight spans unload periods; shared costs do not; every cent has a de
     lines:[{id:1,container:"A",pallets:1},{id:3,container:"C",pallets:2}]}]);
   const total=(id:number)=>savExpenseLines([ledger],id).reduce((s,l)=>s+l.cents,0);
   assert.equal(total(1),333+51);assert.equal(total(2),50);assert.equal(total(3),667);
+  assert.deepEqual(savExpenseLines([ledger],1).map(l=>l.accountCode),["108.2.1.2","108.2.4"]);
   assert.equal(total(1)+total(2)+total(3)+ledger.freight[truck].pending[0].cents,1102);
   assert.throws(()=>shareCents(101,0,0));
 });
