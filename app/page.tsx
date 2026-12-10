@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ColumnDef,
   flexRender,
@@ -32,6 +32,8 @@ import { registeredWarehousePeriods, warehousePeriodKey, type WarehousePeriod } 
 import OperatingStandards, { type StandardCategory } from "./operating-standards";
 import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
+import SavWarehouse from "./sav-warehouse";
+import SavSourceBills from "./sav-source-bills";
 import FinanceAssistantDock from './finance-assistant-dock';
 import type {ConversationMeta} from '@/lib/finance-chat-archive';
 import { FinancePageContext, useAssistantEnabled, type FactSource } from './finance-page-context';
@@ -664,6 +666,12 @@ export default function Home() {
   const [initialKind, setInitialKind] = useState<InitialBillKind>("unload");
   const [containerKind, setContainerKind] = useState<InitialBillKind>("unload");
   const [standardCategory, setStandardCategory] = useState<StandardCategory>("warehouse");
+  const [savLegacy,setSavLegacy]=useState(false),[savExpanded,setSavExpanded]=useState(true);
+  const [savCounts,setSavCounts]=useState<Record<string,{orders:number;bills:number}>>({});
+  useEffect(()=>{if(activeModule!=="sav")return;const ac=new AbortController();
+    fetch("/api/sav-accounting/bills?counts=1",{signal:ac.signal}).then(async r=>r.ok?await r.json():[])
+      .then((rows:{kind:string;orders:number;bills:number}[])=>setSavCounts(Object.fromEntries(rows.map(r=>[r.kind,r])))).catch(()=>{});
+    return ()=>ac.abort();},[activeModule]);
   const [initialContainerFilter, setInitialContainerFilter] = useState("");
   const [initialCustomerFilter, setInitialCustomerFilter] = useState("");
   const [initialProductFilter, setInitialProductFilter] = useState("");
@@ -1117,7 +1125,7 @@ export default function Home() {
 
   const pageTitle =
     !navigationReady ? "GNG价格核算" : activeModule === "sav"
-      ? "SAV 单柜核算"
+      ? savLegacy ? "SAV 运输测算" : tab === "fees" ? expenseCategoryLabels[standardCategory]+"标准" : tab === "container" ? operationModeLabels[containerKind]+"单柜盈亏" : "源库账单"
       : activeModule === "oak-transport"
       ? "OAK 运输部核算"
       : tab === "initial"
@@ -1129,7 +1137,7 @@ export default function Home() {
       : "支出标准";
   const pageSubtitle =
     !navigationReady ? "" : activeModule === "sav"
-      ? "查询全部 SAV 订单柜号，按类型、客户及日期筛选，查看账单收入与运输核算依据"
+      ? savLegacy ? "订单收入与运输测算依据" : tab === "fees" ? "周期实账与单柜支出标准" : tab === "container" && containerKind==="unload" ? "拆柜收入汇总源系统有效账单，仓库支出按柜号和拆柜周期核算" : "按柜号汇总 SAV 源系统有效账单"
       : activeModule === "oak-transport"
       ? ""
       : tab === "initial"
@@ -1553,10 +1561,22 @@ export default function Home() {
             </div> : null}
             </div> : null}
             <button type="button" className={`nav-item nav-module ${navigationReady && activeModule === "sav" ? "active" : ""}`}
-              onClick={() => { setActiveModule("sav"); setExternalNavExpanded(false); setSelectedInitialRow(null); setSelectedContainerProfit(null); }}
+              onClick={() => {setSavExpanded(activeModule!=="sav"||sidebarCollapsed||!savExpanded);if(sidebarCollapsed)setSidebarCollapsed(false);
+                if(activeModule!=="sav"){setTab("container");setExpandedNav("profit");setContainerKind("unload");}setSavLegacy(false);setActiveModule("sav");setExternalNavExpanded(false);setSelectedInitialRow(null);setSelectedContainerProfit(null);}}
+              aria-expanded={activeModule==="sav"&&savExpanded&&!sidebarCollapsed} aria-controls="sav-accounting-nav"
               title="SAV 单柜核算" aria-label="SAV 单柜核算" aria-current={activeModule === "sav" ? "page" : undefined}>
               <span className="nav-icon"><Calculator size={18} /></span><span className="nav-label">SAV 单柜核算</span>
+              <span className="nav-parent-caret">{activeModule==="sav"&&savExpanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>}</span>
             </button>
+            {navigationReady && activeModule==="sav" && savExpanded && <div className="nav-module-content" id="sav-accounting-nav">
+              {([["initial","source","源库账单",Database],["fees","standards","支出标准",Pencil],["container","profit","单柜盈亏",CircleDollarSign]] as const).map(([key,group,label,Icon])=>
+              <Fragment key={key}><button className={`nav-item nav-parent ${tab===key&&!savLegacy?"active":""}`} onClick={()=>{setTab(key);setSavLegacy(false);setExpandedNav(v=>v===group?null:group);}} aria-expanded={expandedNav===group} title={label}>
+                <span className="nav-icon"><Icon size={18}/></span><span className="nav-label">{label}</span><span className="nav-parent-caret">{expandedNav===group?<ChevronDown size={16}/>:<ChevronRight size={16}/>}</span></button>
+                {expandedNav===group&&<div className={`nav-submenu ${key==="fees"?"standards-submenu":key==="container"?"profit-submenu":""}`}>
+                {key==="fees"?(["warehouse","transport","domestic"] as StandardCategory[]).map(c=><button key={c} className={`nav-subitem ${tab===key&&standardCategory===c?"active":""}`} onClick={()=>{setTab(key);setStandardCategory(c);setSavLegacy(false);}}><span className="subitem-title">{expenseCategoryLabels[c]}</span></button>):
+                initialBillKinds.map(k=><button key={k} className={`nav-subitem ${tab===key&&(key==="initial"?initialKind:containerKind)===k?"active":""}`} onClick={()=>{setTab(key);(key==="initial"?setInitialKind:setContainerKind)(k);setSavLegacy(false);}}>
+                <span className="subitem-title">{operationModeLabels[k]}</span><span className={`kind-counts ${key==="container"?"single":""}`}><strong>{key==="container"?"柜号":"订单"}：{savCounts[k]?.orders??"—"}</strong>{key==="initial"&&<small>账单：{savCounts[k]?.bills??"—"}</small>}</span></button>)}</div>}</Fragment>)}
+            </div>}
             <button
               type="button"
               className={`nav-item nav-module ${navigationReady && activeModule === "oak-transport" ? "active" : ""}`}
@@ -1581,9 +1601,11 @@ export default function Home() {
         <header className="topbar">
           <div className="topbar-title">
             {navigationReady && activeModule === "external" ? <><span className="topbar-module">OAK 单柜核算</span><ChevronRight size={14} aria-hidden="true" /></> : null}
+            {navigationReady && activeModule === "sav" ? <><span className="topbar-module">SAV 单柜核算</span><ChevronRight size={14} aria-hidden="true" /></> : null}
             <span>{pageTitle}</span>
           </div>
           <div className="top-actions">
+            {activeModule==="sav"&&<button className="button ghost" onClick={()=>setSavLegacy(v=>!v)}>{savLegacy?"返回单柜核算":"运输测算"}</button>}
             {navigationReady && activeModule === "external" && tab !== "fees" ? <button className="button ghost" onClick={() => void loadCurrentTab(true)} disabled={loading}>
               <RefreshCw size={16} />
               刷新
@@ -1599,7 +1621,7 @@ export default function Home() {
           </div>
         </div>
 
-        {!navigationReady ? <div className="muted" role="status">读取中...</div> : activeModule === "sav" ? <SavContainerAccounting /> : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
+        {!navigationReady ? <div className="muted" role="status">读取中...</div> : activeModule === "sav" ? (savLegacy?<SavContainerAccounting/>:tab==="initial"||tab==="container"&&containerKind==="direct_delivery"?<SavSourceBills key={tab+initialKind+containerKind} kind={tab==="initial"?initialKind:containerKind} profit={tab==="container"}/>:tab==="fees"&&standardCategory!=="warehouse"?<section className="panel"><div className="panel-head"><h2 className="panel-title">{expenseCategoryLabels[standardCategory]}明细</h2></div><p className="inspector-empty">暂无已登记的 SAV {expenseCategoryLabels[standardCategory]}</p></section>:<SavWarehouse key={tab} expenses={tab==="fees"}/>) : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
         {tab === "fees" ? <OperatingStandards key={standardCategory} category={standardCategory} onSaved={() => containerProfitsCache.clear()} /> : null}
 
         {tab === "fees" ? null : tab === "initial" ? (

@@ -38,7 +38,7 @@ export function workspaceNavigationUrl(href: string, state: WorkspaceNavigation)
   for (const key of Object.keys(defaults)) url.searchParams.delete(key);
   url.searchParams.set('module', state.module);
   if (state.module === 'oak-transport') url.searchParams.set('oakView', state.oakView);
-  if (state.module === 'external') {
+  if (state.module === 'external' || state.module === 'sav') {
     url.searchParams.set('tab', state.tab);
     if (state.tab === 'initial') url.searchParams.set('initialKind', state.initialKind);
     if (state.tab === 'container') url.searchParams.set('containerKind', state.containerKind);

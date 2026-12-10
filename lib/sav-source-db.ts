@@ -59,7 +59,7 @@ async function connectionString() {
   throw new SavRuntimeError("SAV_SOURCE_NOT_CONFIGURED", "source");
 }
 
-async function withSavReadonly<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function withSavReadonly<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
   if (!globalSav.gngSavSourcePool) {
     const url = await connectionString();
     globalSav.gngSavSourcePool = new Pool({ connectionString: url, max: 3, connectionTimeoutMillis: 15000, ssl: { rejectUnauthorized: true } });

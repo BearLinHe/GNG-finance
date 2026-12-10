@@ -1,0 +1,19 @@
+"use client";
+import { useEffect,useState } from "react";
+import { ChevronLeft,ChevronRight,Search } from "lucide-react";
+type Bill={invoice:string;cents:number|null;currency:string;status:string};
+type Result={total:number;rows:{id:number;container:string;customer:string;pickup:string;bills:Bill[]}[]};
+const usd=(c:number)=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(c/100);
+export default function SavSourceBills({kind,profit=false}:{kind:string;profit?:boolean}){
+  const [data,setData]=useState<Result|null>(null),[q,search]=useState(""),[page,setPage]=useState(1),[err,setErr]=useState("");
+  useEffect(()=>{const ac=new AbortController();setData(null);setErr("");const timer=setTimeout(()=>{
+    fetch("/api/sav-accounting/bills?"+new URLSearchParams({kind,q,page:String(page)}),{signal:ac.signal}).then(async res=>{const j=await res.json();if(!res.ok)throw Error(j.error);return j;}).then(setData).catch(e=>{if(!ac.signal.aborted)setErr(e.message);});
+  },150);return ()=>{clearTimeout(timer);ac.abort();};},[kind,page,q]);
+  return <><div className="toolbar initial-toolbar"><div className="field"><label htmlFor="sav-source-q">柜号 / 客户</label><div className="search-input-wrap"><Search size={16}/><input id="sav-source-q" value={q} onChange={e=>{search(e.target.value);setPage(1);}}/></div></div></div>
+  {err?<p role="alert" className="error">{err}</p>:null}
+  <div className="grid container-profit-grid"><section className="panel"><div className="panel-head"><h2 className="panel-title">{profit?"直送单柜盈亏":"源系统有效账单"}</h2><span className="panel-context">{data?data.total+" 柜":"读取中…"}</span></div>
+  <div className="table-wrap"><table className="initial-table sav-warehouse-table"><thead><tr><th>柜号 / 客户</th><th>提柜日期</th><th>账单明细</th><th>账单收入</th>{profit&&<><th>直送支出</th><th>净盈亏</th></>}</tr></thead><tbody>
+  {data?.rows.map(r=><tr key={r.id}><td><strong>{r.container}</strong><small>{r.customer}</small></td><td>{r.pickup||"—"}</td><td>{r.bills.length?<details><summary>{r.bills.length} 张账单</summary>{r.bills.map((b,i)=><p key={i}>{b.invoice} · {b.currency} {b.cents===null?"待核对":(b.cents/100).toFixed(2)}</p>)}</details>:"无有效账单"}</td><td>{r.bills.length&&r.bills.every(b=>b.currency==="USD"&&b.cents!==null)?usd(r.bills.reduce((s,b)=>s+b.cents!,0)):"待核算"}</td>{profit&&<><td>未登记直送成本</td><td>待核算</td></>}</tr>)}
+  {data&&!data.rows.length&&<tr><td colSpan={6}>没有符合条件的柜号</td></tr>}</tbody></table></div>
+  <div className="pagination"><button className="button ghost" disabled={page===1} aria-label="上一页" onClick={()=>setPage(page-1)}><ChevronLeft size={15}/></button><span>第 {page} 页</span><button className="button ghost" disabled={!data||page*50>=data.total} aria-label="下一页" onClick={()=>setPage(page+1)}><ChevronRight size={15}/></button></div></section></div></>;
+}

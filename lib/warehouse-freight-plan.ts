@@ -2,7 +2,7 @@ import { freightAccounts, type FreightLine } from "./warehouse-freight";
 
 export const dray = "107.2.1.1", truck = "107.2.1.2", pickup = "107.2.2.1";
 export type Charge = { code:string; row:number; ref:string; cents:number; point?:string; container?:string;
-  mbl?:string; orderDay?:string; leg?:string; day?:string; issue?:string; invoiceId?:string; paidAt?:string; rejected?:boolean };
+  mbl?:string; orderDay?:string; leg?:string; day?:string; issue?:string; invoiceId?:string; paidAt?:string; rejected?:boolean; method?:string };
 export type Order = {id:number; container:string; mbl:string|null; day:string|null};
 export type Appointment = {id:string; ref:string; method:string; point:string; enabled:boolean; completed:boolean; rejected:boolean;
   lines:{id:number|null; container:string|null; pallets:number|null}[]};
@@ -42,7 +42,7 @@ export function buildFreightPlan(charges:Charge[], totals:Record<string,number>,
       (group.byOrder[matches[0].id]??=[]).push({...base,container:matches[0].container,cents:c.cents,basis:`财务${c.leg}清单第 ${c.row} 行`});
       continue;
     }
-    const matches=appointments.filter(a=>a.ref===c.ref&&a.method===freightAccounts[c.code]&&a.point===c.point);
+    const matches=appointments.filter(a=>a.ref===c.ref&&a.method===(c.method??freightAccounts[c.code])&&a.point===c.point);
     const detailed=matches.filter(a=>a.lines.length>0);
     const enabled=detailed.filter(a=>a.enabled);
     const candidates=enabled.length?enabled:detailed;
