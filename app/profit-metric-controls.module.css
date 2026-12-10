@@ -1,0 +1,6 @@
+.filters { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; align-items: center; margin: 0 0 .8rem; }
+.field { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; color: var(--muted); font-size: .82rem; }
+.field select, .field input { width: auto; min-height: 2rem; height: 2rem; padding: .2rem .45rem; }
+.field input { width: 6rem; }
+.sort { display: inline-flex; align-items: center; gap: .25rem; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+.sort[data-active="true"] { color: var(--accent, #147569); }

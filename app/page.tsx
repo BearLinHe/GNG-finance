@@ -3,6 +3,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { type ColumnDef } from "@tanstack/react-table";
 import DataTable from "./workspace-data-table";
+import { ProfitMetricFilters, ProfitSortHeader } from "./profit-metric-controls";
+import { defaultProfitMetricQuery, hasProfitMetricQuery, writeProfitMetricQuery, type ProfitMetricQuery } from "@/lib/profit-metrics";
 import { ProfitFilters, ProfitOverview, ProfitPagination } from "./container-profit-ui";
 import {
   ChevronDown,
@@ -191,6 +193,7 @@ type ContainerProfitSummary = {
 };
 
 type ContainerProfitRow = InitialBillRow & {
+  nonAmazonPct: number | null;
   directRejectionUnload: boolean;
   incomeAmount: number;
   expenses: ContainerProfitSummary["expenses"];
@@ -612,6 +615,7 @@ export default function Home() {
   const [feePageSize, setFeePageSize] = useState(50);
   const [initialPage, setInitialPage] = useState(1);
   const [initialPageSize, setInitialPageSize] = useState(100);
+  const [profitMetrics, setProfitMetrics] = useState<ProfitMetricQuery>(defaultProfitMetricQuery);
   const [containerPage, setContainerPage] = useState(1);
   const [containerPageSize, setContainerPageSize] = useState(100);
   const [initialRows, setInitialRows] = useState<InitialBillRow[]>([]);
@@ -767,6 +771,7 @@ export default function Home() {
         page: String(page),
         pageSize: String(pageSize)
       });
+      writeProfitMetricQuery(params, profitMetrics);
       if (containerCustomerFilter.trim()) params.set("customerName", containerCustomerFilter.trim());
       if (containerDateFrom || containerDateTo) {
         params.set("dateField", containerDateField);
@@ -957,6 +962,7 @@ export default function Home() {
     tab,
     containerSearch,
     containerCustomerFilter,
+    profitMetrics,
     containerDateField,
     containerDateFrom,
     containerDateTo,
@@ -1186,11 +1192,22 @@ export default function Home() {
     }
   ], [expandedProductRows]);
 
+  function changeProfitMetrics(next: ProfitMetricQuery) {
+    containerLoadSeq.current++;
+    setProfitMetrics(next);
+    setContainerPage(1);
+  }
+
   const containerProfitColumns = useMemo<ColumnDef<ContainerProfitRow>[]>(() => [
     {
       header: "海柜",
       cell: ({ row:{original:r} }) => <DestinationMixCell container={r.containerNumber} customer={r.customerName}
         onOpen={()=>setMixContainer({id:r.sourceOrderId,container:r.containerNumber})}/>
+    },
+    {
+      id: "nonAmazonPct",
+      header: () => <ProfitSortHeader metric="nonAmazonPct" query={profitMetrics} onChange={changeProfitMetrics}/>,
+      cell: ({row}) => row.original.nonAmazonPct == null ? "—" : row.original.nonAmazonPct.toFixed(1) + "%"
     },
     {
       header: "业务信息",
@@ -1224,7 +1241,8 @@ export default function Home() {
       )
     },
     {
-      header: "净盈亏",
+      id: "netProfit",
+      header: () => <ProfitSortHeader metric="netProfit" query={profitMetrics} onChange={changeProfitMetrics}/>,
       cell: ({ row }) => (
         <div className={`profit-value ${profitTone(row.original.netProfit)}`}>
           <strong>{profitText(row.original.netProfit)}</strong>
@@ -1245,7 +1263,7 @@ export default function Home() {
         );
       }
     },
-  ], []);
+  ], [profitMetrics]);
 
   const amountColumns = useMemo<ColumnDef<ContainerAmountItem>[]>(() => [
     { header: "类型", cell: ({ row }) => amountTypeLabels[row.original.amount_type] },
@@ -1635,8 +1653,8 @@ export default function Home() {
             customer={containerCustomerFilter} onCustomer={v=>{setContainerCustomerFilter(v);setContainerPage(1);}}
             dateField={containerDateField} dateFields={initialDateFieldLabels} onDateField={v=>{setContainerDateField(v);setContainerPage(1);}}
             from={containerDateFrom} to={containerDateTo} onFrom={v=>{setContainerDateFrom(v);setContainerPage(1);}} onTo={v=>{setContainerDateTo(v);setContainerPage(1);}}
-            canClear={Boolean(containerSearch||containerCustomerFilter||containerDateFrom||containerDateTo||containerDateField!=="pickupDate")}
-            onClear={()=>{setContainerSearch("");setContainerCustomerFilter("");setContainerDateField("pickupDate");setContainerDateFrom("");setContainerDateTo("");setContainerPage(1);}}
+            canClear={Boolean(hasProfitMetricQuery(profitMetrics)||containerSearch||containerCustomerFilter||containerDateFrom||containerDateTo||containerDateField!=="pickupDate")}
+            onClear={()=>{setContainerSearch("");setContainerCustomerFilter("");setContainerDateField("pickupDate");setContainerDateFrom("");setContainerDateTo("");changeProfitMetrics(defaultProfitMetricQuery);}}
             period={<>
               <label htmlFor="profit-pickup-period">提柜核算周期</label>
               <select id="profit-pickup-period"
@@ -1660,6 +1678,8 @@ export default function Home() {
               </button>}
             </>}/>
         )}
+
+        {tab === "container" && <ProfitMetricFilters query={profitMetrics} onChange={changeProfitMetrics}/>}
 
         {tab !== "fees" && error ? <div className="error">{error}</div> : null}
 

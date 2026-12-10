@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from "pg";
-import {readDestinationMix} from "./container-destination-db";
+import {readDestinationMix,readNonAmazonPcts} from "./container-destination-db";
 import type { SourceContainerMatch } from "./domestic-profit";
 
 export type SourceContainer = {
@@ -242,6 +242,10 @@ async function withReadonlySource<T>(fn: (client: PoolClient) => Promise<T>) {
 
 export function readOakDestinationMix(id:number){
   return withReadonlySource(client=>readDestinationMix(client,id));
+}
+
+export function readOakNonAmazonPcts(ids:number[]) {
+  return withReadonlySource(client => readNonAmazonPcts(client,ids));
 }
 
 export async function freightSourceFacts(numbers:string[], refs:string[]) {
@@ -881,7 +885,7 @@ export function getOrderDispatchEvidence(orderId:number) {
   });
 }
 
-export async function searchSourceContainerProfitRows(params: {
+type ContainerProfitSourceSearch = {
   search?: string;
   exactContainer?: string;
   domesticOrderIds?: number[];
@@ -892,7 +896,10 @@ export async function searchSourceContainerProfitRows(params: {
   operationMode?: string;
   page?: number;
   pageSize?: number;
-}) {
+  orderIds?: number[];
+};
+
+function containerProfitSourceScope(params: ContainerProfitSourceSearch) {
   const search = `%${params.search?.trim() || ""}%`;
   const customerName = `%${params.customerName?.trim() || ""}%`;
   const allowedDateFields = new Set(["orderDate", "etaDate", "pickupDate", "unloadDate", "returnDeadline"]);
@@ -900,15 +907,9 @@ export async function searchSourceContainerProfitRows(params: {
   const dateFrom = params.dateFrom?.trim() || null;
   const dateTo = params.dateTo?.trim() || null;
   const operationMode = params.operationMode?.trim() || null;
-  const pageSize = Math.min(Math.max(params.pageSize || 100, 10), 300);
-  const page = Math.max(params.page || 1, 1);
-  const offset = (page - 1) * pageSize;
-
-  return withReadonlySource(async (client) => {
-    const result = await client.query(
-      `
-        with matching_orders as (
-          select
+  return {
+    values: [search, operationMode, customerName, dateField, dateFrom, dateTo, params.exactContainer || null, params.domesticOrderIds ?? [], params.orderIds ?? null],
+    sql: `select
             o.order_id,
             o.order_number,
             c.name as customer_name,
@@ -916,6 +917,7 @@ export async function searchSourceContainerProfitRows(params: {
             o.eta_date,
             o.pickup_date,
             inbound.unload_date,
+            coalesce(inbound.rejection, false) as direct_rejection_unload,
             o.return_deadline,
             o.operation_mode,
             o.delivery_location,
@@ -923,13 +925,15 @@ export async function searchSourceContainerProfitRows(params: {
           from public.orders o
           left join public.customers c on c.id = o.customer_id
           left join lateral (
-            select min(ir.planned_unload_at)::date as unload_date
+            select min(ir.planned_unload_at)::date as unload_date,
+              bool_or(ir.inbound_source = 'direct_rejection_unload') as rejection
             from wms.inbound_receipt ir
             where ir.order_id = o.order_id
           ) inbound on true
           where lower(trim(coalesce(o.status, ''))) not in ('archived', 'cancelled', 'canceled')
-            and ($9::text is null or upper(trim(o.order_number)) = $9)
-            and (o.order_id = any($10::int[]) or exists (
+            and ($9::bigint[] is null or o.order_id = any($9::bigint[]))
+            and ($7::text is null or upper(trim(o.order_number)) = $7)
+            and (o.order_id = any($8::int[]) or exists (
               select 1 from public.order_detail od_exists where od_exists.order_id = o.order_id
             ))
             and (
@@ -943,44 +947,84 @@ export async function searchSourceContainerProfitRows(params: {
                   and coalesce(l_search.name, l_search.location_code, o.delivery_location, '') ilike $1
               )
             )
-            and ($4::text is null or o.operation_mode = $4)
-            and ($5 = '%%' or coalesce(c.name, '') ilike $5)
+            and ($2::text is null or o.operation_mode = $2)
+            and ($3 = '%%' or coalesce(c.name, '') ilike $3)
             and (
-              $6::text is null
-              or $7::date is null
+              $4::text is null
+              or $5::date is null
               or (
-                case $6::text
+                case $4::text
                   when 'orderDate' then o.order_date::date
                   when 'etaDate' then o.eta_date::date
                   when 'pickupDate' then o.pickup_date::date
                   when 'unloadDate' then inbound.unload_date
                   when 'returnDeadline' then o.return_deadline::date
                 end
-              ) >= $7::date
+              ) >= $5::date
             )
             and (
-              $6::text is null
-              or $8::date is null
+              $4::text is null
+              or $6::date is null
               or (
-                case $6::text
+                case $4::text
                   when 'orderDate' then o.order_date::date
                   when 'etaDate' then o.eta_date::date
                   when 'pickupDate' then o.pickup_date::date
                   when 'unloadDate' then inbound.unload_date
                   when 'returnDeadline' then o.return_deadline::date
                 end
-              ) <= $8::date
-            )
+              ) <= $6::date
+            )`
+  };
+}
+
+// Global rankings only need pricing inputs, without loading invoice and cargo breakdowns for every row.
+export async function searchContainerProfitCandidates(params: ContainerProfitSourceSearch, includeIncome: boolean) {
+  const scope = containerProfitSourceScope(params);
+  return withReadonlySource(async client => {
+    const { rows } = await client.query<{
+      sourceOrderId: number; containerNumber: string; directRejectionUnload: boolean; pickupDate: string | null;
+      unloadDate: string | null; operationMode: string | null; sourceInvoiceTotalAmount: number;
+      sourceInvoices: {invoiceStatus: string}[];
+    }>(`with matching_orders as (${scope.sql})
+        select f.order_id::int as "sourceOrderId", f.order_number as "containerNumber",
+          f.direct_rejection_unload as "directRejectionUnload", f.pickup_date::text as "pickupDate",
+          f.unload_date::text as "unloadDate", f.operation_mode as "operationMode",
+          ${includeIncome ? 'invoice.total' : '0'} as "sourceInvoiceTotalAmount",
+          ${includeIncome ? 'invoice.statuses' : "'[]'::jsonb"} as "sourceInvoices"
+        from matching_orders f
+        ${includeIncome ? `left join lateral (
+          select coalesce(sum(i.total_amount) filter (where lower(coalesce(i.status,'draft')) <> 'void'),0)::float8 as total,
+            coalesce(jsonb_agg(jsonb_build_object('invoiceStatus',lower(coalesce(i.status,'draft')))),'[]'::jsonb) as statuses
+          from public.invoices i where i.order_id=f.order_id
+        ) invoice on true` : ''}
+        order by f.order_date desc nulls last, f.order_id desc`, scope.values);
+    return rows;
+  });
+}
+
+export async function searchSourceContainerProfitRows(params: ContainerProfitSourceSearch) {
+  const scope = containerProfitSourceScope(params);
+  const pageSize = Math.min(Math.max(params.pageSize || 100, 10), 300);
+  const page = Math.max(params.page || 1, 1);
+  const offset = (page - 1) * pageSize;
+
+  return withReadonlySource(async (client) => {
+    const result = await client.query(
+      `
+        with matching_orders as (
+          ${scope.sql}
         ),
         page_orders as (
           select *
           from matching_orders
           order by order_date desc nulls last, order_id desc
-          limit $2 offset $3
+          limit $10 offset $11
         )
         select
           f.order_id::int as "sourceOrderId",
           f.order_number as "containerNumber",
+          f.direct_rejection_unload as "directRejectionUnload",
           f.customer_name as "customerName",
           f.order_date::text as "orderDate",
           f.eta_date::text as "etaDate",
@@ -1077,10 +1121,10 @@ export async function searchSourceContainerProfitRows(params: {
         ) invoice on true
         order by f.order_date desc nulls last, f.order_id desc
       `,
-      [search, pageSize, offset, operationMode, customerName, dateField, dateFrom, dateTo, params.exactContainer || null, params.domesticOrderIds ?? []]
+      [...scope.values, pageSize, offset]
     );
 
-    return result.rows.map(normalizeInitialBill);
+    return result.rows.map(row => ({ ...normalizeInitialBill(row), directRejectionUnload: Boolean(row.directRejectionUnload) }));
   });
 }
 

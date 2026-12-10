@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {summarizeDestinations,type DestinationRow} from "../lib/container-destination-mix";
+import {nonAmazonPalletPercent,summarizeDestinations,type DestinationRow} from "../lib/container-destination-mix";
 const row=(v:Partial<DestinationRow>={}):DestinationRow=>({detail:true,header:false,locationId:"1",label:"A",locationType:"amazon",received:1,estimated:8,volume:0.5,...v});
 
 test("one destination is counted once across details, while all pallets and CBM are retained",()=>{
@@ -22,4 +22,12 @@ test("direct header alone counts the destination but does not invent volume or p
   assert.deepEqual(mix.all,{points:1,volume:0,pallets:0});assert.equal(mix.header,true);assert.equal(mix.details,0);
   assert.deepEqual(summarizeDestinations([row({detail:false})]).points,[]);
   assert.equal(summarizeDestinations([row({received:0,estimated:10})]).all.pallets,0);
+});
+
+test("list percent matches the displayed pallet share and preserves missing quantities",()=>{
+  const percent=(rows:DestinationRow[])=>nonAmazonPalletPercent(summarizeDestinations(rows));
+  assert.equal(percent([row({received:2}),row({locationId:"2",locationType:"warehouse",received:null,estimated:1})]),33.3);
+  assert.equal(percent([row()]),0);
+  assert.equal(percent([row({received:0})]),null);
+  assert.equal(percent([row(),row({locationId:"2",locationType:"warehouse",received:null,estimated:null})]),null);
 });

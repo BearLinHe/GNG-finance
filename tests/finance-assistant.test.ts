@@ -7,6 +7,7 @@ import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
 import {attachLookup,lookupFilters,lookupSelection} from '../lib/finance-lookup-context';
 import {savRankingSelection} from '../lib/sav-profit-report';
 import {filterSavProfits,type SavProfitRow} from '../lib/sav-profit-scope';
+import {readProfitMetricQuery} from '../lib/profit-metrics';
 
 const range={dateFrom:'2026-11-01',dateTo:'2026-11-30'};
 const raw={...range,vehicleNumber:'007',category:'fuel',recordId:null,amount:44.55,note:'test'};
@@ -74,16 +75,20 @@ test('SAV rankings require a selected, valid SAV unload report',()=>{
 });
 test('SAV page and ranking filters include all pages and distinguish pickup, unload and freight',()=>{
   const row:SavProfitRow={id:1,customer:'Acme',container:'ABCU',unload:savFilters.from,pickup:'2026-09-25',hasFreight:false,
-    balance:null,income:null,expense:100,bills:0,lineCount:1,billStatuses:[]};
+    balance:null,income:null,expense:100,nonAmazonPct:null,bills:0,lineCount:1,billStatuses:[]};
   const list=[...Array.from({length:101},(_,i)=>({...row,id:i+1})),{...row,id:102,container:'XYZ',customer:'OTHER',unload:null,pickup:savFilters.to,hasFreight:true}];
   const p={start:savFilters.period,end:savFilters.to};
   assert.equal(filterSavProfits(list,p,{...savFilters,query:' ab ',customer:'acme'}).length,101);
   for(const scope of ['pickup','freight'] as const)assert.deepEqual(filterSavProfits(list,p,{...savFilters,scope}).map(r=>r.id),[102]);
   assert.deepEqual(filterSavProfits(list,p,{...savFilters,from:'2026-09-27'}),[]);
+  const withProfits=[...list,{...row,id:103,balance:-1250,nonAmazonPct:30},{...row,id:104,balance:-250,nonAmazonPct:50}];
+  const metricParams='netProfitOp=lt&netProfit=-5&nonAmazonPctOp=gte&nonAmazonPct=30';
+  assert.deepEqual(filterSavProfits(withProfits,p,savFilters,readProfitMetricQuery(new URLSearchParams(metricParams))).map(r=>r.id),[103]);
+  assert.equal(savRankingSelection({...savPage,facts:JSON.stringify({筛选条件:{...savFilters,metricParams}})})?.metricParams,metricParams);
 });
 test('SAV customer rankings use read-only SAV scope, return the complete table and distinguish preview from booked profit',async()=>{
   const {sent,deps}=simulate([[call('sav_customer_profit_ranking',{rankFrom:null,rankTo:null})],[message]]);
-  const scope={dateFrom:savFilters.from,dateTo:savFilters.to,operationMode:'unload',dateField:'unloadDate',search:'',customerName:''};
+  const scope={dateFrom:savFilters.from,dateTo:savFilters.to,operationMode:'unload',dateField:'unloadDate' as const,search:'',customerName:''};
   const entry={rank:1,customer:'SAV 测试',confirmedNetUSD:-5,confirmed:101,pending:1};
   deps.savProfit=async selected=>{
     assert.deepEqual(selected,savFilters);

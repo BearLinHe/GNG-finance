@@ -43,3 +43,10 @@ export function summarizeDestinations(rows:DestinationRow[]){
   return {all,groups,missing,estimatedLines,details,header,points:[...points.values()].sort((a,b)=>a.label.localeCompare(b.label))};
 }
 export type DestinationMix=ReturnType<typeof summarizeDestinations>;
+
+// Match the pallet tab, including its handling of partially known non-Amazon quantities.
+export function nonAmazonPalletPercent(mix: DestinationMix): number | null {
+  const total = mix.all.pallets, other = mix.groups.other.pallets;
+  if (!total || (!other && mix.points.some(p => p.kind === "other" && p.missing.pallets > 0))) return null;
+  return Number((100 * other / total).toFixed(1));
+}

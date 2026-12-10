@@ -10,6 +10,22 @@ type Item=typeof sections[number]["items"][number];
 export type ExpenseDisplayLine={key:string;label:string;basis:string;cents:number|null;accountCode?:string|null;
   category:MatchedExpenseLine["category"];unitAmount?:number;quantity?:number};
 
+// Imported freight snapshots keep the pallet split in one labeled segment of the basis.
+export function expensePalletBreakdown(line: Pick<ExpenseDisplayLine, "basis" | "cents">) {
+  const segments = line.basis.split(/\s*·\s*/);
+  const pattern = /^(?:按)?(?:本柜)?排车板数(?:分摊|占比)?\s*[:：]?\s*(\d+)\s*[/／]\s*(\d+)$/;
+  const index = segments.findIndex(segment => pattern.test(segment.trim()));
+  if (index < 0) return null;
+  const [, ownText, totalText] = segments[index].trim().match(pattern)!;
+  const container = Number(ownText), total = Number(totalText);
+  if (!Number.isSafeInteger(total) || total <= 0 || container > total) return null;
+  return {
+    container, total,
+    averageUsd: line.cents !== null && container > 0 ? line.cents / 100 / container : null,
+    basis: segments.filter((_, i) => i !== index).join(" · ")
+  };
+}
+
 export function oakExpenseDisplayLine(l:MatchedExpenseLine):ExpenseDisplayLine {
   return {key:l.key,label:l.standardName,basis:[l.condition,l.warehousePoint].filter(Boolean).join(" · "),
     cents:l.matched?Math.round(l.amount*100):null,category:l.category,accountCode:l.accountCode,unitAmount:l.unitAmount,quantity:l.quantity};

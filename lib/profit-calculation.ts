@@ -25,7 +25,8 @@ export type MatchedExpenseLine = {
   matched: boolean;
 };
 
-type ProfitFacts = SourceContainerExpenseFacts & {
+type PeriodLedgerFacts = {
+  directRejectionUnload: boolean;
   operationMode: string | null;
   pickupDate: string | null;
   unloadDate: string | null;
@@ -41,6 +42,8 @@ type ProfitFacts = SourceContainerExpenseFacts & {
   freight?: FreightByStandard;
   directQuoteIncludesDray?:boolean;
 };
+
+type ProfitFacts = SourceContainerExpenseFacts & PeriodLedgerFacts;
 
 const expenseCategories: Array<{ key: ExpenseCategoryKey; label: string }> = [
   { key: "transport", label: "车队支出" },
@@ -145,7 +148,7 @@ export function calculateContainerExpenses(
 }
 
 // The new ledger has no fallback to the old per-container quotes or recurring estimates.
-export function calculatePeriodLedgerExpenses(facts: ProfitFacts, standards: ExpenseStandard[]) {
+export function calculatePeriodLedgerExpenses(facts: PeriodLedgerFacts, standards: ExpenseStandard[]) {
   const expenseLines: MatchedExpenseLine[] = [];
   const ledger = standards.filter(s => s.is_period_ledger && s.period_start && s.period_end).sort((a,b) => a.id - b.id);
   const direct = (s: ExpenseStandard) => s.category === "warehouse" && !!freightAccounts[s.account_code ?? ""];
@@ -178,7 +181,7 @@ export function calculatePeriodLedgerExpenses(facts: ProfitFacts, standards: Exp
   return { ...summarizeExpenses(expenseLines), hasAllocatedCosts: expenseLines.length > 0 && expenseLines.every(line => line.matched) };
 }
 
-function appendPeriodCosts(facts: ProfitFacts, standards: ExpenseStandard[], expenseLines: MatchedExpenseLine[]) {
+function appendPeriodCosts(facts: PeriodLedgerFacts, standards: ExpenseStandard[], expenseLines: MatchedExpenseLine[]) {
   const isUnload = facts.operationMode === "unload", isDirect = facts.operationMode === "direct_delivery";
   const isDirectRejectionUnload = isDirect && facts.directRejectionUnload;
   const remainderOffsets = new Map<string, number>();
@@ -440,8 +443,8 @@ function summarizeExpenses(expenseLines: MatchedExpenseLine[]) {
   return { expenses, expenseLines, totalExpense };
 }
 
-export function applyDomesticEntries(base:ReturnType<typeof calculatePeriodLedgerExpenses>,
-  order:Pick<SourceInitialBill,"sourceInvoices"|"containerNumber"|"operationMode"|"sourceOrderId">, entries:DomesticEntry[],directCost?:DirectCost) {
+export function applyDomesticEntries<TInvoice extends {invoiceStatus: string}>(base:ReturnType<typeof calculatePeriodLedgerExpenses>,
+  order:Pick<SourceInitialBill,"containerNumber"|"operationMode"|"sourceOrderId"> & {sourceInvoices: TInvoice[]}, entries:DomesticEntry[],directCost?:DirectCost) {
   const registered=entries.filter(e=>e.orderId===order.sourceOrderId);
   const direct=order.operationMode==="direct_delivery";
   const cost=directCost?.orderId===order.sourceOrderId&&directCost.container===keyText(order.containerNumber)?directCost:undefined;

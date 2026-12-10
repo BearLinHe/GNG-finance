@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupContainerExpenses, oakExpenseDisplayLine, type ExpenseDisplayLine } from "../lib/container-expense-groups";
+import { expensePalletBreakdown, groupContainerExpenses, oakExpenseDisplayLine, type ExpenseDisplayLine } from "../lib/container-expense-groups";
 
 const row=(key:string,accountCode:string,cents:number|null):ExpenseDisplayLine=>
   ({key,accountCode,label:key,basis:key,cents,category:"warehouse"});
+
+test("按本柜排车板数计算单板均价，保留整车总板数与其余计入依据", () => {
+  const line = { basis: "BESTWAY009 · 2386013417 · 排车板数 10/32 · 已送达 · 财务第 67 行", cents: 15688 };
+  const result = expensePalletBreakdown(line)!;
+  assert.deepEqual([result.container, result.total, result.averageUsd?.toFixed(2), result.basis],
+    [10, 32, "15.69", "BESTWAY009 · 2386013417 · 已送达 · 财务第 67 行"]);
+  const trip = "5 卸整趟 $1900.00 · 财务行 2、3、4、5、6";
+  assert.deepEqual(expensePalletBreakdown({ basis: trip + " · 本柜排车板数 5/10", cents: 95000 }),
+    { container: 5, total: 10, averageUsd: 190, basis: trip });
+  assert.equal(expensePalletBreakdown({ basis: "按排车板数 1/2", cents: 0 })?.averageUsd, 0);
+  assert.equal(expensePalletBreakdown({ basis: line.basis, cents: null })?.averageUsd, null);
+  assert.equal(expensePalletBreakdown({ basis: "排车板数 0/32", cents: 0 })?.averageUsd, null);
+  for (const basis of ["09/26-10/25 · 264 个拆柜均摊", "分摊权重 1/2", "排车板数 3/0", "排车板数 33/32"]) {
+    assert.equal(expensePalletBreakdown({ basis, cents: 1316 }), null);
+  }
+});
 
 for(const site of ["107","108"])test(site+": 分类不依赖显示名称，每一笔只汇总一次",()=>{
   const rows=[row("预约A",site+".2.2.1",5775),row("预约B",site+".2.2.1",6269),row("预约C",site+".2.2.1",3522),

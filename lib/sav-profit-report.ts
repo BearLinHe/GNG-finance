@@ -3,8 +3,11 @@ import {savExpenseLines,type SavLedger} from "./sav-warehouse-ledger";
 import {filterSavProfits,type SavProfitFilters,type SavProfitRow} from "./sav-profit-scope";
 import {summarizeCustomerProfits} from "./finance-customer-profit";
 import {AssistantInputError,type AssistantPage} from "./finance-assistant";
+import {readNonAmazonPcts} from "./container-destination-db";
+import {withSavReadonly} from "./sav-source-db";
+import {readProfitMetricQuery} from "./profit-metrics";
 
-type Selection=SavProfitFilters & {period:string;digest:string;confirmed:boolean};
+type Selection=SavProfitFilters & {period:string;digest:string;confirmed:boolean;metricParams?:string};
 export function savRankingSelection(page?:AssistantPage):Selection|null{
   if(page?.module!=="sav"||page.title!=="拆柜单柜盈亏")return null;
   try{
@@ -13,7 +16,9 @@ export function savRankingSelection(page?:AssistantPage):Selection|null{
     if(!f||!day(f.period)||typeof f.digest!=="string"||!/^[a-f0-9]{64}$/.test(f.digest)||typeof f.confirmed!=="boolean"||
       !["unload","pickup","freight"].includes(f.scope)||!(f.from===""||day(f.from))||!(f.to===""||day(f.to))||
       (f.from&&f.to&&f.from>f.to)||typeof f.query!=="string"||typeof f.customer!=="string")return null;
-    return {period:f.period,digest:f.digest,confirmed:f.confirmed,scope:f.scope,from:f.from,to:f.to,query:f.query,customer:f.customer};
+    if(f.metricParams!==undefined&&(typeof f.metricParams!=="string"||f.metricParams.length>500))return null;
+    return {period:f.period,digest:f.digest,confirmed:f.confirmed,scope:f.scope,from:f.from,to:f.to,query:f.query,customer:f.customer,
+      ...(f.metricParams?{metricParams:f.metricParams}:{})};
   }catch{return null;}
 }
 
@@ -24,14 +29,17 @@ export function savProfitOrderIds(l:SavLedger){
 }
 
 export async function readSavProfitRows(l:SavLedger,ledgers:SavLedger[]):Promise<SavProfitRow[]>{
-  const info=await readSavOrderInfo(savProfitOrderIds(l),l.start,l.end),bills=await readSavBills(info.map(o=>o.id));
+  const info=await readSavOrderInfo(savProfitOrderIds(l),l.start,l.end);
+  const ids=info.map(o=>o.id);
+  const [bills,percentages]=await Promise.all([readSavBills(ids),withSavReadonly(c=>readNonAmazonPcts(c,ids))]);
   const members=new Map(l.members.map(m=>[m.id,m])),common=new Set(ledgers.flatMap(other=>other.members.map(m=>m.id)));
   return info.map(({id,container,customer,pickup})=>{
     const inv=bills.filter(b=>b.id===id);
     const income=inv.length&&inv.every(b=>b.currency==="USD"&&b.cents!==null)?inv.reduce((s,b)=>s+b.cents!,0):null;
     const lines=savExpenseLines(ledgers,id),expense=lines.reduce((s,x)=>s+x.cents,0);
     return {id,container,customer,pickup,hasFreight:Object.values(l.freight).some(g=>Boolean(g.byOrder[id])),unload:members.get(id)?.unload||null,
-      income,expense,balance:income!==null&&common.has(id)?income-expense:null,bills:inv.length,lineCount:lines.length,billStatuses:[...new Set(inv.map(b=>b.status))]};
+      income,expense,balance:income!==null&&common.has(id)?income-expense:null,nonAmazonPct:percentages.get(id)??null,
+      bills:inv.length,lineCount:lines.length,billStatuses:[...new Set(inv.map(b=>b.status))]};
   });
 }
 
@@ -39,7 +47,8 @@ export async function savCustomerProfitRanking(f:Selection){
   const records=await readSavLedgers(),rec=records.find(r=>r.ledger.start===f.period);
   if(!rec||rec.digest!==f.digest||rec.confirmed!==f.confirmed)throw new AssistantInputError("SAV 账期数据已变化，请刷新拆柜页后重查。");
   const l=rec.ledger,ledgers=records.filter(r=>!rec.confirmed||r.confirmed).map(r=>r.ledger);
-  const rows=filterSavProfits(await readSavProfitRows(l,ledgers),l,f);
+  const metrics=f.metricParams?readProfitMetricQuery(new URLSearchParams(f.metricParams)):undefined;
+  const rows=filterSavProfits(await readSavProfitRows(l,ledgers),l,f,metrics);
   const scope={operationMode:"unload",dateField:({pickup:"pickupDate",unload:"unloadDate",freight:"freight"} as const)[f.scope],
     dateFrom:f.scope==="freight"||!f.from||f.from<l.start?l.start:f.from,dateTo:f.scope==="freight"||!f.to||f.to>l.end?l.end:f.to,search:f.query,customerName:f.customer};
   const summary=summarizeCustomerProfits(rows.map(r=>({sourceOrderId:r.id,customerName:r.customer,netProfit:r.balance===null?null:r.balance/100})));
