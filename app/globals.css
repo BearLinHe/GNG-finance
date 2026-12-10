@@ -446,6 +446,19 @@ body {
 .profit-overview-item.income strong { color: #0f766e; }
 .profit-overview-item.expense strong { color: #9a3412; }
 
+@media (min-width: 1101px) {
+  .profit-margin-overview { grid-template-columns: minmax(0,.65fr) repeat(2,minmax(0,1fr)) minmax(0,1.35fr) minmax(0,.85fr); }
+}
+@media (min-width: 681px) and (max-width: 1100px) {
+  .profit-margin-overview > :nth-child(3), .profit-margin-overview > :nth-child(4) { border-bottom: 1px solid var(--line); }
+  .profit-margin-overview > :nth-child(4) { border-right: 0; }
+  .profit-margin-overview > :last-child { grid-column: 1 / -1; }
+}
+@media (min-width: 681px) {
+  .table-workspace-main:has(> .profit-margin-overview) { overflow-y: auto; }
+  .table-workspace-main:has(> .profit-margin-overview) > .container-profit-grid { min-height: 260px; }
+}
+
 .operating-standards {
   min-height: 0;
   flex: 1 1 auto;

@@ -1,6 +1,8 @@
 "use client";
 import { type ReactNode, useId } from "react";
 import { Search, XCircle } from "lucide-react";
+import { analyzeProfitMargins, type MarginRow } from "@/lib/profit-margin";
+import ProfitMarginCurve from "./profit-margin-curve";
 
 type Filters<T extends string> = {
   query: string; onQuery: (v:string)=>void; queryLabel: string; placeholder: string;
@@ -22,8 +24,13 @@ export function ProfitFilters<T extends string>(p:Filters<T>){
     {p.children}
   </div>;
 }
-export function ProfitOverview({items}:{items:{label:string;value:string;note:string;tone?:string}[]}){
-  return <div className="profit-overview">{items.map(({label,value,note,tone})=><div className={`profit-overview-item ${tone||""}`} key={label}><span>{label}</span><strong>{value}</strong><small>{note}</small></div>)}</div>;
+export function ProfitOverview({items,rows,scope}:{items:{label:string;value:string;note:string;tone?:string}[]; rows:readonly MarginRow[]; scope:"筛选"|"本页"}){
+  const data=analyzeProfitMargins(rows),rate=data.margin;
+  const marginItem={label:scope+"利润率",value:rate!==null?rate.toFixed(2)+"%":data.excluded.pending?"待核算":"—",
+    note:rate!==null?"按已匹配支出 · 合计利润 ÷ 合计收入":!rows.length?"无符合条件的柜":data.excluded.pending?"有待核算柜":"合计收入非正",
+    tone:rate===null||rate===0?"":rate>0?"positive":"negative"};
+  return <><div className="profit-overview profit-margin-overview">{[...items,marginItem].map(({label,value,note,tone})=><div className={`profit-overview-item ${tone||""}`} key={label}><span>{label}</span><strong>{value}</strong><small>{note}</small></div>)}</div>
+    <ProfitMarginCurve data={data} scope={scope==="本页"?"本页":"全部筛选结果"}/></>;
 }
 export function ProfitPagination(p:{total:number;page:number;size:number;disabled?:boolean;onPage:(v:number)=>void;onSize:(v:number)=>void}){
   const pages=Math.max(1,Math.ceil(p.total/p.size));

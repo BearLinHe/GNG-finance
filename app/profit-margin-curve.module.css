@@ -1,0 +1,31 @@
+.panel { flex: none; margin-bottom: 12px; border-block: 1px solid var(--line); background: var(--panel); color: var(--text); }
+.panel summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; min-height: 38px; padding: 8px 14px; list-style: none; cursor: pointer; }
+.panel summary::-webkit-details-marker { display: none; }
+.panel summary strong { font-size: 13px; }
+.panel summary span, .axes, .scale, .xaxis, .skip { color: var(--muted); font-size: 11px; }
+.panel summary svg:first-child { color: #11796a; }
+.panel summary svg:last-child { margin-left: auto; transform: rotate(-90deg); }
+.panel[open] summary svg:last-child { transform: none; }
+.body { padding: 0 16px 10px; }
+.axes, .xaxis { display: flex; justify-content: space-between; gap: 8px; }
+.chart { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 2px 8px; margin: 9px 0 6px; font-variant-numeric: tabular-nums; }
+.scale { position: relative; min-width: 40px; display: grid; }
+.scale span { position: relative; height: 0; line-height: 0; grid-area: 1/1; text-align: right; }
+.plot { position: relative; height: 112px; min-width: 0; }
+.plot svg { overflow: visible; display: block; }
+.targets { position: absolute; inset: -5px 0; display: grid; grid-template-columns: repeat(10,minmax(0,1fr)); }
+.targets button { min-width: 0; border: 0; background: transparent; padding: 0; cursor: pointer; }
+.targets button:disabled { cursor: default; }
+.targets button:focus-visible, .panel summary:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.xaxis { grid-column: 2; position: relative; height: 15px; }
+.xaxis span { position: absolute; top: 0; transform: translateX(-50%); }
+.xaxis span:nth-child(1) { left: 0; transform: none; }
+.xaxis span:nth-child(2) { left: 20%; }
+.xaxis span:nth-child(3) { left: 40%; }
+.xaxis span:nth-child(4) { left: 60%; }
+.xaxis span:nth-child(5) { left: 80%; }
+.xaxis span:last-child { right: 0; transform: none; }
+.readout { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 14px; color: #41556b; font-size: 12px; font-variant-numeric: tabular-nums; }
+.readout strong, .readout b { color: var(--text); }
+.skip { display: block; margin-top: 5px; }
+.empty { padding: 8px 0; color: var(--muted); }

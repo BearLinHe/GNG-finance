@@ -67,7 +67,7 @@ export default function SavProfitList({data,period,changePeriod,onSelect,error}:
     </ProfitFilters>
     {invalid&&<div className="error" role="alert">开始日期不能晚于结束日期</div>}
     {error?<div className="error" role="alert">{error}</div>:!data?<p className="muted" role="status">正在读取 SAV 核算…</p>:!p?<p className="muted">尚无已上传的仓库支出周期</p>:<>
-    <ProfitOverview items={[
+    <ProfitOverview rows={rows} scope="筛选" items={[
       {label:"柜号总数",value:String(rows.length),note:"符合当前筛选"},
       {label:"筛选账单收入",value:money(rows.length&&rows.every(r=>r.income===null)?null:total("income")),note:rows.filter(r=>r.income===null).length+" 柜收入待核",tone:"income"},
       {label:"筛选匹配支出",value:money(total("expense")),note:"本柜实账及周期公共支出",tone:"expense"},

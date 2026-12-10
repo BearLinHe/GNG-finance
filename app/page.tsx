@@ -1702,7 +1702,9 @@ export default function Home() {
         ) : null}
 
         {tab === "container" ? (
-          <ProfitOverview items={[
+          <ProfitOverview scope="本页" rows={containerProfitRows.map(r=>({
+            nonAmazonPct:r.nonAmazonPct,income:Math.round(r.incomeAmount*100),balance:r.netProfit===null?null:Math.round(r.netProfit*100)
+          }))} items={[
             {label:"柜号总数",value:containerProfitTotalCount.toLocaleString(),note:"符合当前搜索"},
             {label:"本页账单收入",value:money(containerProfitPageSummary.income),note:"全部有效源系统账单",tone:"income"},
             {label:"本页匹配支出",value:money(containerProfitPageSummary.expense),note:"按支出标准自动计算",tone:"expense"},
