@@ -33,9 +33,10 @@ export async function GET(req:NextRequest){
     const rows=info.map(({id,container,customer,pickup})=>{
       const m=member.get(id),inv=bills.filter(b=>b.id===id);
       const income=inv.length&&inv.every(b=>b.currency==="USD"&&b.cents!==null)?inv.reduce((s,b)=>s+b.cents!,0):null;
-      const expense=savExpenseLines(ledgers,id).reduce((s,x)=>s+x.cents,0);
+      const lines=savExpenseLines(ledgers,id),expense=lines.reduce((s,x)=>s+x.cents,0);
       const hasCommon=ledgers.some(other=>other.members.some(v=>v.id===id));
-      return {id,container,customer,pickup,hasFreight:groups.some(([,g])=>Boolean(g.byOrder[id])),unload:m?.unload||null,income,expense,balance:income!==null&&hasCommon?income-expense:null,bills:inv.length};
+      return {id,container,customer,pickup,hasFreight:groups.some(([,g])=>Boolean(g.byOrder[id])),unload:m?.unload||null,income,expense,balance:income!==null&&hasCommon?income-expense:null,bills:inv.length,
+        lineCount:lines.length,billStatuses:[...new Set(inv.map(b=>b.status))]};
     });
     return NextResponse.json({...header,rows});
   }catch(e){return error(e instanceof SavRuntimeError?e.message:"SAV 仓库核算读取失败",503);}

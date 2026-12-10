@@ -26,7 +26,7 @@ export function planSavLedger(book:SavWarehouseBook,source:string,members:SavMem
     members:[...members].sort((a,b)=>a.id-b.id),freight};
 }
 
-export type SavBill = { id:number; invoice:string; cents:number|null; currency:string };
+export type SavBill = { id:number; invoice:string; cents:number|null; currency:string; status:string };
 export function savExpenseLines(ledgers:SavLedger[],id:number) {
   return ledgers.flatMap(l=>{
     const i=l.members.findIndex(m=>m.id===id),period=l.start+" 至 "+l.end;

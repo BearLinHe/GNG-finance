@@ -72,7 +72,7 @@ export async function confirmSavLedger(start:string,digest:string){
   return withSystemClient(async c=>Boolean((await c.query("update sav_warehouse_periods set confirmed=true where start_day=$1 and digest=$2 returning start_day",[start,digest])).rowCount));
 }
 export async function readSavBills(ids:number[]){
-  return withSavReadonly(async c=>(await c.query<SavBill>(`select i.order_id::int id,i.invoice_number invoice,round(i.total_amount::numeric*100)::int cents,upper(coalesce(i.currency,'USD')) currency
+  return withSavReadonly(async c=>(await c.query<SavBill>(`select i.order_id::int id,i.invoice_number invoice,round(i.total_amount::numeric*100)::int cents,upper(coalesce(i.currency,'USD')) currency,lower(trim(coalesce(i.status,''))) status
     from public.invoices i join public.orders o on o.order_id=i.order_id where ${eligible} and o.order_id=any($1::bigint[])
     and lower(trim(coalesce(i.status,''))) not in ('void','voided','cancelled','canceled','作废','已取消') order by i.invoice_id`,[ids])).rows);
 }

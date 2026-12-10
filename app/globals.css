@@ -288,7 +288,7 @@ body {
   margin-left: auto;
 }
 
-.container-profit-grid {
+.grid.container-profit-grid {
   grid-template-columns: minmax(0, 1fr);
 }
 

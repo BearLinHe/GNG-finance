@@ -1,12 +1,9 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import {
-  type ColumnDef,
-  flexRender,
-  getCoreRowModel,
-  useReactTable
-} from "@tanstack/react-table";
+import { type ColumnDef } from "@tanstack/react-table";
+import DataTable from "./workspace-data-table";
+import { ProfitFilters, ProfitOverview, ProfitPagination } from "./container-profit-ui";
 import {
   ChevronDown,
   ChevronRight,
@@ -578,70 +575,6 @@ function feeStatusLabel(fee: FeeRow) {
   return fee.is_active ? "启用" : "停用";
 }
 
-type DataTableProps<T> = {
-  data: T[];
-  columns: ColumnDef<T>[];
-  emptyText?: string;
-  emptyColSpan?: number;
-  onRowClick?: (row: T) => void;
-  rowClassName?: (row: T) => string;
-  tableClassName?: string;
-};
-
-function DataTable<T>({
-  data,
-  columns,
-  emptyText = "暂无数据",
-  emptyColSpan,
-  onRowClick,
-  rowClassName,
-  tableClassName
-}: DataTableProps<T>) {
-  const table = useReactTable({
-    data,
-    columns,
-    getCoreRowModel: getCoreRowModel()
-  });
-
-  const headerGroups = table.getHeaderGroups();
-  const rows = table.getRowModel().rows;
-
-  return (
-    <table className={tableClassName}>
-      <thead>
-        {headerGroups.map((headerGroup) => (
-          <tr key={headerGroup.id}>
-            {headerGroup.headers.map((header) => (
-              <th key={header.id}>
-                {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-              </th>
-            ))}
-          </tr>
-        ))}
-      </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr
-            key={row.id}
-            className={rowClassName?.(row.original)}
-            onClick={onRowClick ? () => onRowClick(row.original) : undefined}
-          >
-            {row.getVisibleCells().map((cell) => (
-              <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
-            ))}
-          </tr>
-        ))}
-        {!rows.length ? (
-          <tr>
-            <td colSpan={emptyColSpan || columns.length} className="muted">
-              {emptyText}
-            </td>
-          </tr>
-        ) : null}
-      </tbody>
-    </table>
-  );
-}
 
 export default function Home() {
   const assistantEnabled=useAssistantEnabled();
@@ -667,6 +600,7 @@ export default function Home() {
   const [containerKind, setContainerKind] = useState<InitialBillKind>("unload");
   const [standardCategory, setStandardCategory] = useState<StandardCategory>("warehouse");
   const [savLegacy,setSavLegacy]=useState(false),[savExpanded,setSavExpanded]=useState(true);
+  const [savProfitRevision,setSavProfitRevision]=useState(0);
   const [savCounts,setSavCounts]=useState<Record<string,{orders:number;bills:number}>>({});
   useEffect(()=>{if(activeModule!=="sav")return;const ac=new AbortController();
     fetch("/api/sav-accounting/bills?counts=1",{signal:ac.signal}).then(async r=>r.ok?await r.json():[])
@@ -1152,8 +1086,6 @@ export default function Home() {
   const initialPageStart = initialTotalCount === 0 ? 0 : (initialPage - 1) * initialPageSize + 1;
   const initialPageEnd = Math.min(initialPage * initialPageSize, initialTotalCount);
   const containerTotalPages = Math.max(1, Math.ceil(containerProfitTotalCount / containerPageSize));
-  const containerPageStart = containerProfitTotalCount === 0 ? 0 : (containerPage - 1) * containerPageSize + 1;
-  const containerPageEnd = Math.min(containerPage * containerPageSize, containerProfitTotalCount);
   const feeTotalPages = Math.max(1, Math.ceil(feeTotalCount / feePageSize));
   const feePageStart = feeTotalCount === 0 ? 0 : (feePage - 1) * feePageSize + 1;
   const feePageEnd = Math.min(feePage * feePageSize, feeTotalCount);
@@ -1606,6 +1538,7 @@ export default function Home() {
           </div>
           <div className="top-actions">
             {activeModule==="sav"&&<button className="button ghost" onClick={()=>setSavLegacy(v=>!v)}>{savLegacy?"返回单柜核算":"运输测算"}</button>}
+            {activeModule==="sav"&&!savLegacy&&tab==="container"&&containerKind==="unload"&&<button className="button ghost" onClick={()=>setSavProfitRevision(n=>n+1)}><RefreshCw size={16}/>刷新</button>}
             {navigationReady && activeModule === "external" && tab !== "fees" ? <button className="button ghost" onClick={() => void loadCurrentTab(true)} disabled={loading}>
               <RefreshCw size={16} />
               刷新
@@ -1621,7 +1554,7 @@ export default function Home() {
           </div>
         </div>
 
-        {!navigationReady ? <div className="muted" role="status">读取中...</div> : activeModule === "sav" ? (savLegacy?<SavContainerAccounting/>:tab==="initial"||tab==="container"&&containerKind==="direct_delivery"?<SavSourceBills key={tab+initialKind+containerKind} kind={tab==="initial"?initialKind:containerKind} profit={tab==="container"}/>:tab==="fees"&&standardCategory!=="warehouse"?<section className="panel"><div className="panel-head"><h2 className="panel-title">{expenseCategoryLabels[standardCategory]}明细</h2></div><p className="inspector-empty">暂无已登记的 SAV {expenseCategoryLabels[standardCategory]}</p></section>:<SavWarehouse key={tab} expenses={tab==="fees"}/>) : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
+        {!navigationReady ? <div className="muted" role="status">读取中...</div> : activeModule === "sav" ? (savLegacy?<SavContainerAccounting/>:tab==="initial"||tab==="container"&&containerKind==="direct_delivery"?<SavSourceBills key={tab+initialKind+containerKind} kind={tab==="initial"?initialKind:containerKind} profit={tab==="container"}/>:tab==="fees"&&standardCategory!=="warehouse"?<section className="panel"><div className="panel-head"><h2 className="panel-title">{expenseCategoryLabels[standardCategory]}明细</h2></div><p className="inspector-empty">暂无已登记的 SAV {expenseCategoryLabels[standardCategory]}</p></section>:<SavWarehouse revision={savProfitRevision} key={tab} expenses={tab==="fees"}/>) : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
         {tab === "fees" ? <OperatingStandards key={standardCategory} category={standardCategory} onSaved={() => containerProfitsCache.clear()} /> : null}
 
         {tab === "fees" ? null : tab === "initial" ? (
@@ -1707,48 +1640,13 @@ export default function Home() {
             </div>
           </div>
         ) : (
-          <div className="toolbar initial-toolbar container-profit-toolbar">
-            <div className="field">
-              <label>柜号 / 产品</label>
-              <div className="search-input-wrap">
-                <Search size={16} />
-                <input
-                  value={containerSearch}
-                  onChange={(event) => {
-                    setContainerSearch(event.target.value);
-                    setContainerPage(1);
-                  }}
-                  placeholder="柜号或仓点"
-                />
-              </div>
-            </div>
-            <div className="field">
-              <label>客户</label>
-              <input
-                value={containerCustomerFilter}
-                onChange={(event) => {
-                  setContainerCustomerFilter(event.target.value);
-                  setContainerPage(1);
-                }}
-                placeholder="客户名称"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="profit-date-field">日期类型</label>
-              <select
-                id="profit-date-field"
-                value={containerDateField}
-                onChange={(event) => {
-                  setContainerDateField(event.target.value as InitialDateField);
-                  setContainerPage(1);
-                }}
-              >
-                {Object.entries(initialDateFieldLabels).map(([key, label]) => (
-                  <option key={key} value={key}>{label}</option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
+          <ProfitFilters query={containerSearch} onQuery={v=>{setContainerSearch(v);setContainerPage(1);}} queryLabel="柜号 / 产品" placeholder="柜号或仓点"
+            customer={containerCustomerFilter} onCustomer={v=>{setContainerCustomerFilter(v);setContainerPage(1);}}
+            dateField={containerDateField} dateFields={initialDateFieldLabels} onDateField={v=>{setContainerDateField(v);setContainerPage(1);}}
+            from={containerDateFrom} to={containerDateTo} onFrom={v=>{setContainerDateFrom(v);setContainerPage(1);}} onTo={v=>{setContainerDateTo(v);setContainerPage(1);}}
+            canClear={Boolean(containerSearch||containerCustomerFilter||containerDateFrom||containerDateTo||containerDateField!=="pickupDate")}
+            onClear={()=>{setContainerSearch("");setContainerCustomerFilter("");setContainerDateField("pickupDate");setContainerDateFrom("");setContainerDateTo("");setContainerPage(1);}}
+            period={<>
               <label htmlFor="profit-pickup-period">提柜核算周期</label>
               <select id="profit-pickup-period"
                 value={pickupPeriod ? warehousePeriodKey(pickupPeriod) : containerDateFrom || containerDateTo ? "custom" : ""}
@@ -1769,50 +1667,7 @@ export default function Home() {
               {pickupPeriodsError && <button type="button" className="button ghost" onClick={() => setPeriodReload(n => n + 1)}>
                 <RefreshCw size={14} />重新读取已登记周期
               </button>}
-            </div>
-            <div className="field">
-              <label htmlFor="profit-date-from">开始日期</label>
-              <input
-                id="profit-date-from"
-                type="date"
-                value={containerDateFrom}
-                onChange={(event) => {
-                  setContainerDateFrom(event.target.value);
-                  setContainerPage(1);
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="profit-date-to">结束日期</label>
-              <input
-                id="profit-date-to"
-                type="date"
-                value={containerDateTo}
-                onChange={(event) => {
-                  setContainerDateTo(event.target.value);
-                  setContainerPage(1);
-                }}
-              />
-            </div>
-            <div className="field action-field">
-              <label>&nbsp;</label>
-              <button
-                className="button ghost"
-                onClick={() => {
-                  setContainerSearch("");
-                  setContainerCustomerFilter("");
-                  setContainerDateField("pickupDate");
-                  setContainerDateFrom("");
-                  setContainerDateTo("");
-                  setContainerPage(1);
-                }}
-                disabled={!containerSearch && !containerCustomerFilter && !containerDateFrom && !containerDateTo && containerDateField === "pickupDate"}
-              >
-                <XCircle size={16} />
-                清空
-              </button>
-            </div>
-          </div>
+            </>}/>
         )}
 
         {tab !== "fees" && error ? <div className="error">{error}</div> : null}
@@ -1836,28 +1691,13 @@ export default function Home() {
         ) : null}
 
         {tab === "container" ? (
-          <div className="profit-overview">
-            <div className="profit-overview-item">
-              <span>柜号总数</span>
-              <strong>{containerProfitTotalCount.toLocaleString()}</strong>
-              <small>符合当前搜索</small>
-            </div>
-            <div className="profit-overview-item income">
-              <span>本页账单收入</span>
-              <strong>{money(containerProfitPageSummary.income)}</strong>
-              <small>全部有效源系统账单</small>
-            </div>
-            <div className="profit-overview-item expense">
-              <span>本页匹配支出</span>
-              <strong>{money(containerProfitPageSummary.expense)}</strong>
-              <small>按支出标准自动计算</small>
-            </div>
-            <div className={`profit-overview-item result ${profitTone(containerProfitPageSummary.profit)}`}>
-              <span>本页净盈亏</span>
-              <strong>{profitText(containerProfitPageSummary.profit)}</strong>
-              <small>盈利 {containerProfitPageSummary.profitableCount} · 亏损 {containerProfitPageSummary.lossCount} · 持平 {containerProfitPageSummary.breakEvenCount} · 待核算 {containerProfitPageSummary.pendingCount}</small>
-            </div>
-          </div>
+          <ProfitOverview items={[
+            {label:"柜号总数",value:containerProfitTotalCount.toLocaleString(),note:"符合当前搜索"},
+            {label:"本页账单收入",value:money(containerProfitPageSummary.income),note:"全部有效源系统账单",tone:"income"},
+            {label:"本页匹配支出",value:money(containerProfitPageSummary.expense),note:"按支出标准自动计算",tone:"expense"},
+            {label:"本页净盈亏",value:profitText(containerProfitPageSummary.profit),tone:"result "+profitTone(containerProfitPageSummary.profit),
+              note:`盈利 ${containerProfitPageSummary.profitableCount} · 亏损 ${containerProfitPageSummary.lossCount} · 持平 ${containerProfitPageSummary.breakEvenCount} · 待核算 ${containerProfitPageSummary.pendingCount}`}
+          ]}/>
         ) : null}
 
         {tab !== "fees" ? <div className={`grid ${tab === "initial" ? "initial-grid" : tab === "container" ? "container-profit-grid" : ""}`}>
@@ -1940,32 +1780,8 @@ export default function Home() {
                 </button>
               </div>
             ) : tab === "container" ? (
-              <div className="pagination">
-                <div className="pagination-info">
-                  显示 {containerPageStart}-{containerPageEnd} / {containerProfitTotalCount}
-                </div>
-                <select
-                  className="page-size"
-                  value={containerPageSize}
-                  onChange={(event) => {
-                    setContainerPageSize(Number(event.target.value));
-                    setContainerPage(1);
-                  }}
-                >
-                  <option value={25}>25 / 页</option>
-                  <option value={50}>50 / 页</option>
-                  <option value={100}>100 / 页</option>
-                  <option value={200}>200 / 页</option>
-                  <option value={300}>300 / 页</option>
-                </select>
-                <button className="button ghost" disabled={loading || containerPage <= 1} onClick={() => setContainerPage((page) => Math.max(1, page - 1))}>
-                  上一页
-                </button>
-                <span className="page-current">{containerPage} / {containerTotalPages}</span>
-                <button className="button ghost" disabled={loading || containerPage >= containerTotalPages} onClick={() => setContainerPage((page) => Math.min(containerTotalPages, page + 1))}>
-                  下一页
-                </button>
-              </div>
+              <ProfitPagination total={containerProfitTotalCount} page={containerPage} size={containerPageSize} disabled={loading}
+                onSize={v=>{setContainerPageSize(v);setContainerPage(1);}} onPage={setContainerPage}/>
             ) : null}
           </section>
 

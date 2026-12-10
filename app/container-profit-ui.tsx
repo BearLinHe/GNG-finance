@@ -1,0 +1,33 @@
+"use client";
+import { type ReactNode, useId } from "react";
+import { Search, XCircle } from "lucide-react";
+
+type Filters<T extends string> = {
+  query: string; onQuery: (v:string)=>void; queryLabel: string; placeholder: string;
+  customer: string; onCustomer: (v:string)=>void;
+  dateField: T; dateFields: Record<T,string>; onDateField: (v:T)=>void;
+  period: ReactNode; from: string; to: string; onFrom:(v:string)=>void; onTo:(v:string)=>void;
+  min?: string; max?: string; disableDates?: boolean; onClear:()=>void; canClear:boolean;
+};
+export function ProfitFilters<T extends string>(p:Filters<T>){
+  const id=useId();
+  return <div className="toolbar initial-toolbar container-profit-toolbar">
+    <div className="field"><label htmlFor={id+"query"}>{p.queryLabel}</label><div className="search-input-wrap"><Search size={16}/><input id={id+"query"} value={p.query} placeholder={p.placeholder} onChange={e=>p.onQuery(e.target.value)}/></div></div>
+    <div className="field"><label htmlFor={id+"customer"}>客户</label><input id={id+"customer"} value={p.customer} placeholder="客户名称" onChange={e=>p.onCustomer(e.target.value)}/></div>
+    <div className="field"><label htmlFor="profit-date-field">日期类型</label><select id="profit-date-field" value={p.dateField} onChange={e=>p.onDateField(e.target.value as T)}>{(Object.keys(p.dateFields) as T[]).map(k=><option key={k} value={k}>{p.dateFields[k]}</option>)}</select></div>
+    <div className="field">{p.period}</div>
+    <div className="field"><label htmlFor="profit-date-from">开始日期</label><input id="profit-date-from" type="date" value={p.from} min={p.min} max={p.max} disabled={p.disableDates} onChange={e=>p.onFrom(e.target.value)}/></div>
+    <div className="field"><label htmlFor="profit-date-to">结束日期</label><input id="profit-date-to" type="date" value={p.to} min={p.min} max={p.max} disabled={p.disableDates} onChange={e=>p.onTo(e.target.value)}/></div>
+    <div className="field action-field"><label aria-hidden="true">&nbsp;</label><button className="button ghost" onClick={p.onClear} disabled={!p.canClear}><XCircle size={16}/>清空</button></div>
+  </div>;
+}
+export function ProfitOverview({items}:{items:{label:string;value:string;note:string;tone?:string}[]}){
+  return <div className="profit-overview">{items.map(({label,value,note,tone})=><div className={`profit-overview-item ${tone||""}`} key={label}><span>{label}</span><strong>{value}</strong><small>{note}</small></div>)}</div>;
+}
+export function ProfitPagination(p:{total:number;page:number;size:number;disabled?:boolean;onPage:(v:number)=>void;onSize:(v:number)=>void}){
+  const pages=Math.max(1,Math.ceil(p.total/p.size));
+  return <div className="pagination"><div className="pagination-info">显示 {p.total?(p.page-1)*p.size+1:0}-{Math.min(p.page*p.size,p.total)} / {p.total}</div>
+    <select className="page-size" aria-label="每页柜数" value={p.size} onChange={e=>p.onSize(Number(e.target.value))}>{[25,50,100,200,300].map(n=><option key={n} value={n}>{n} / 页</option>)}</select>
+    <button className="button ghost" disabled={p.disabled||p.page<=1} onClick={()=>p.onPage(p.page-1)}>上一页</button><span className="page-current">{p.page} / {pages}</span><button className="button ghost" disabled={p.disabled||p.page>=pages} onClick={()=>p.onPage(p.page+1)}>下一页</button>
+  </div>;
+}
