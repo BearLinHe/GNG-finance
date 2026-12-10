@@ -31,6 +31,7 @@ import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
 import SavWarehouse from "./sav-warehouse";
 import SavSourceBills from "./sav-source-bills";
+import ContainerDestinationMix from "./container-destination-mix";
 import FinanceAssistantDock from './finance-assistant-dock';
 import type {ConversationMeta} from '@/lib/finance-chat-archive';
 import { FinancePageContext, useAssistantEnabled, type FactSource } from './finance-page-context';
@@ -1956,6 +1957,7 @@ export default function Home() {
                       <div><span>还柜日期</span><strong>{formatDate(selectedContainerProfit.returnDeadline)}</strong></div>
                     </div>
 
+                    <ContainerDestinationMix key={selectedContainerProfit.sourceOrderId} site="oak" id={selectedContainerProfit.sourceOrderId}/>
                     <div className="inspector-section-head">
                       <div><h4>收入明细</h4><p>同一柜号下全部非作废源系统账单</p></div>
                       <strong>{activeSourceInvoices(selectedContainerProfit.sourceInvoices).length} 张</strong>

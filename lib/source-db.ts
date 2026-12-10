@@ -1,4 +1,5 @@
 import { Pool, type PoolClient } from "pg";
+import {readDestinationMix} from "./container-destination-db";
 import type { SourceContainerMatch } from "./domestic-profit";
 
 export type SourceContainer = {
@@ -237,6 +238,10 @@ async function withReadonlySource<T>(fn: (client: PoolClient) => Promise<T>) {
   } finally {
     client.release();
   }
+}
+
+export function readOakDestinationMix(id:number){
+  return withReadonlySource(client=>readDestinationMix(client,id));
 }
 
 export async function freightSourceFacts(numbers:string[], refs:string[]) {

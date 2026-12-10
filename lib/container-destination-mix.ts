@@ -1,0 +1,45 @@
+export type MixSite="sav"|"oak";
+export type MixMetric="pallets"|"volume"|"points";
+export type MixKind="amazon"|"other"|"unknown";
+export type DestinationRow={
+  detail:boolean;header:boolean;locationId:string|null;label:string|null;locationType:string|null;
+  received:number|null;estimated:number|null;volume:number|null;
+};
+const totals=()=>({pallets:0,volume:0,points:0});
+type Point=ReturnType<typeof totals>&{kind:MixKind;label:string;key:string;missing:ReturnType<typeof totals>};
+function classify(type:string|null):MixKind{
+  switch(type?.trim().toLowerCase()){
+    case "amazon":return "amazon";
+    case "warehouse":case "composite":case "walmart":case "port":return "other";
+    default:return "unknown";
+  }
+}
+export function summarizeDestinations(rows:DestinationRow[]){
+  const groups={amazon:totals(),other:totals(),unknown:totals()},all=totals(),missing=totals(),points=new Map<string,Point>();
+  let estimatedLines=0,details=0,header=false;
+  for(const r of rows){
+    if(!r.detail&&!r.header)continue;
+    if(r.detail)details++;
+    header||=r.header;
+    const label=r.label?.trim()||"",knownPoint=Boolean(r.locationId||label);
+    const key=r.locationId?"id:"+r.locationId:label?"text:"+label.toUpperCase():"unknown";
+    const kind=classify(r.locationType),existing=points.get(key);
+    const point=existing??{key,label:label||(r.locationId?"仓点 #"+r.locationId:"未填写仓点"),kind,...totals(),missing:totals()};
+    if(!existing&&knownPoint){point.points=1;groups[kind].points++;all.points++;}
+    if(!knownPoint){missing.points++;point.missing.points++;}
+    if(r.detail){
+      const actual=r.received!==null&&r.received>=0?r.received:null;
+      const estimate=r.estimated!==null&&r.estimated>0?r.estimated:null;
+      if(actual===null&&estimate!==null)estimatedLines++;
+      const values={pallets:actual??estimate,volume:r.volume!==null&&r.volume>0?r.volume:null};
+      for(const metric of ["pallets","volume"] as const){
+        const n=values[metric];
+        if(n===null){missing[metric]++;point.missing[metric]++;}
+        else{groups[kind][metric]+=n;all[metric]+=n;point[metric]+=n;}
+      }
+    }
+    points.set(key,point);
+  }
+  return {all,groups,missing,estimatedLines,details,header,points:[...points.values()].sort((a,b)=>a.label.localeCompare(b.label))};
+}
+export type DestinationMix=ReturnType<typeof summarizeDestinations>;

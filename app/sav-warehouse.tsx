@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, RefreshCw, Upload, X } from "lucide-react";
 import type { SavBill } from "@/lib/sav-warehouse-ledger";
 import SavProfitList, { balanceTone, type SavProfitRow as Row } from "./sav-profit-list";
+import ContainerDestinationMix from "./container-destination-mix";
 
 type Period={start:string;end:string;confirmed:boolean};
 type Account={code:string;label:string;cents:number};
@@ -24,6 +25,7 @@ function Drawer({row,start,close}:{row:Row;start:string;close:()=>void}){
     <div className="inspector-titlebar"><h2>单柜盈亏详情</h2><button className="drawer-close" aria-label="关闭详情" onClick={close}><X size={18}/></button></div>
     <div className="inspector-body"><div className="profit-detail-hero"><div><span className="mode-tag">拆柜</span><h3>{row.container}</h3><p>{row.customer}</p></div><div className={"profit-detail-result "+balanceTone(row.balance)}><span>收入减已匹配支出</span><strong>{money(row.balance)}</strong></div></div>
     <div className="profit-equation"><div className="income"><span>账单收入</span><strong>{money(row.income)}</strong></div><b>−</b><div className="expense"><span>匹配支出</span><strong>{row.lineCount?money(row.expense):"未登记"}</strong></div><b>=</b><div className={balanceTone(row.balance)}><span>盈亏差额</span><strong>{money(row.balance)}</strong></div></div>
+    <ContainerDestinationMix site="sav" id={row.id}/>
     <div className="inspector-section-head"><h4>收入明细</h4><strong>{row.bills} 张有效源账单</strong></div>
     {error?<p role="alert">{error}</p>:!data?<p role="status">读取中…</p>:<>
     {data.bills.map((b,i)=><div className="matched-expense-row" key={i}><strong>{b.invoice}</strong><span>源系统账单 · {b.currency}</span><strong>{b.currency==="USD"?money(b.cents):"待核对"}</strong></div>)}
