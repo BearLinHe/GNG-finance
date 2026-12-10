@@ -7,7 +7,7 @@ type Filters<T extends string> = {
   customer: string; onCustomer: (v:string)=>void;
   dateField: T; dateFields: Record<T,string>; onDateField: (v:T)=>void;
   period: ReactNode; from: string; to: string; onFrom:(v:string)=>void; onTo:(v:string)=>void;
-  min?: string; max?: string; disableDates?: boolean; onClear:()=>void; canClear:boolean;
+  min?: string; max?: string; disableDates?: boolean; onClear:()=>void; canClear:boolean; children?: ReactNode;
 };
 export function ProfitFilters<T extends string>(p:Filters<T>){
   const id=useId();
@@ -19,6 +19,7 @@ export function ProfitFilters<T extends string>(p:Filters<T>){
     <div className="field"><label htmlFor="profit-date-from">开始日期</label><input id="profit-date-from" type="date" value={p.from} min={p.min} max={p.max} disabled={p.disableDates} onChange={e=>p.onFrom(e.target.value)}/></div>
     <div className="field"><label htmlFor="profit-date-to">结束日期</label><input id="profit-date-to" type="date" value={p.to} min={p.min} max={p.max} disabled={p.disableDates} onChange={e=>p.onTo(e.target.value)}/></div>
     <div className="field action-field"><label aria-hidden="true">&nbsp;</label><button className="button ghost" onClick={p.onClear} disabled={!p.canClear}><XCircle size={16}/>清空</button></div>
+    {p.children}
   </div>;
 }
 export function ProfitOverview({items}:{items:{label:string;value:string;note:string;tone?:string}[]}){

@@ -1676,10 +1676,10 @@ export default function Home() {
               {pickupPeriodsError && <button type="button" className="button ghost" onClick={() => setPeriodReload(n => n + 1)}>
                 <RefreshCw size={14} />重新读取已登记周期
               </button>}
-            </>}/>
+            </>}>
+            <ProfitMetricFilters query={profitMetrics} onChange={changeProfitMetrics}/>
+          </ProfitFilters>
         )}
-
-        {tab === "container" && <ProfitMetricFilters query={profitMetrics} onChange={changeProfitMetrics}/>}
 
         {tab !== "fees" && error ? <div className="error">{error}</div> : null}
 

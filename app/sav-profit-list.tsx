@@ -62,8 +62,9 @@ export default function SavProfitList({data,period,changePeriod,onSelect,error}:
       period={<><label htmlFor="sav-warehouse-period">核算周期</label><select id="sav-warehouse-period" value={p?.start||period} onChange={e=>{changePeriod(e.target.value);setFrom(null);setTo(null);setPage(1);}}>{data?.periods.map(o=><option key={o.start} value={o.start}>{o.start} 至 {o.end}{o.confirmed?"":" · 预览"}</option>)}</select></>}
       from={scope==="freight"?p?.start||"":first} to={scope==="freight"?p?.end||"":last} min={p?.start} max={p?.end} disableDates={scope==="freight"}
       onFrom={v=>{setFrom(v);setPage(1);}} onTo={v=>{setTo(v);setPage(1);}}
-      onClear={reset} canClear={Boolean(query||customer||scope!=="unload"||from!==null||to!==null||hasProfitMetricQuery(metrics))}/>
-    <ProfitMetricFilters query={metrics} onChange={updateMetrics}/>
+      onClear={reset} canClear={Boolean(query||customer||scope!=="unload"||from!==null||to!==null||hasProfitMetricQuery(metrics))}>
+      <ProfitMetricFilters query={metrics} onChange={updateMetrics}/>
+    </ProfitFilters>
     {invalid&&<div className="error" role="alert">开始日期不能晚于结束日期</div>}
     {error?<div className="error" role="alert">{error}</div>:!data?<p className="muted" role="status">正在读取 SAV 核算…</p>:!p?<p className="muted">尚无已上传的仓库支出周期</p>:<>
     <ProfitOverview items={[

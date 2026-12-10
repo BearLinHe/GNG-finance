@@ -17,8 +17,9 @@ export default function SavSourceBills({kind,profit=false}:{kind:string;profit?:
     if(profit){params.set("view","profit");writeProfitMetricQuery(params,metrics);}
     fetch("/api/sav-accounting/bills?"+params,{signal:ac.signal}).then(async res=>{const j=await res.json();if(!res.ok)throw Error(j.error);return j;}).then(result=>{if(!ac.signal.aborted)setData(result);}).catch(e=>{if(!ac.signal.aborted)setErr(e.message);});
   },150);return ()=>{clearTimeout(timer);ac.abort();};},[kind,page,q,profit,metrics]);
-  return <><div className="toolbar initial-toolbar"><div className="field"><label htmlFor="sav-source-q">柜号 / 客户</label><div className="search-input-wrap"><Search size={16}/><input id="sav-source-q" value={q} onChange={e=>{search(e.target.value);setPage(1);}}/></div></div></div>
-  {profit&&<ProfitMetricFilters query={metrics} onChange={changeMetrics}/>}
+  return <><div className="toolbar initial-toolbar"><div className="field"><label htmlFor="sav-source-q">柜号 / 客户</label><div className="search-input-wrap"><Search size={16}/><input id="sav-source-q" value={q} onChange={e=>{search(e.target.value);setPage(1);}}/></div></div>
+    {profit&&<ProfitMetricFilters query={metrics} onChange={changeMetrics}/>}
+  </div>
   {err?<p role="alert" className="error">{err}</p>:null}
   <div className="grid container-profit-grid"><section className="panel"><div className="panel-head"><h2 className="panel-title">{profit?"直送单柜盈亏":"源系统有效账单"}</h2><span className="panel-context">{data?data.total+" 柜":"读取中…"}</span></div>
   <div className="table-wrap"><table className="initial-table sav-warehouse-table"><thead><tr><th>柜号 / 客户</th>
