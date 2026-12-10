@@ -2430,19 +2430,8 @@ button {
   grid-template-columns: minmax(320px, 1fr) 96px;
 }
 
-.toolbar.container-profit-toolbar {
-  grid-template-columns: minmax(120px, 1fr) minmax(110px, 1fr) minmax(100px, .7fr)
-    minmax(220px, 1.3fr) repeat(2, minmax(136px, .8fr)) 96px;
-}
-
 .container-profit-toolbar .field {
   min-width: 0;
-}
-
-@media (min-width: 1101px) and (max-width: 1439px) {
-  .toolbar.container-profit-toolbar {
-    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(220px, 1.2fr);
-  }
 }
 
 .search-input-wrap {
@@ -4322,3 +4311,56 @@ tr.selected td {
 .sav-warehouse-table td:last-child {text-align:right;font-variant-numeric:tabular-nums}
 .sav-warehouse-drawer[open] {position:fixed;margin:0 0 0 auto;inset:0;max-width:100vw;max-height:100dvh;height:100dvh;border:0;display:flex;flex-direction:column;padding:0}
 .sav-warehouse-drawer::backdrop {background:rgba(24,35,48,.32)}
+
+/* Keep filters and metrics compact so the scrollable ledger gets the remaining height. */
+.main:has(> .container-profit-toolbar) { padding-block: 12px; }
+.main:has(> .container-profit-toolbar) > .page-head { margin-bottom: 8px; }
+.main:has(> .container-profit-toolbar) > .page-head .page-title { font-size: 20px; }
+.main:has(> .container-profit-toolbar) > .page-head .page-subtitle { display: none; }
+.toolbar.container-profit-toolbar {
+  grid-template-columns: minmax(100px,1fr) minmax(90px,.85fr) minmax(160px,1fr) auto;
+  padding: 8px 12px; gap: 8px 12px; margin-bottom: 7px;
+}
+.profit-filter-actions { display: flex; align-items: center; gap: 6px; }
+.profit-filter-actions .icon-button { height: 36px; width: 36px; }
+.profit-filter-actions i { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.profit-advanced-filters:not([hidden]) {
+  display: grid; grid-column: 1/-1; grid-template-columns: repeat(3,minmax(0,1fr)) minmax(300px,2.5fr);
+  align-items: end; gap: 10px; border-top: 1px solid var(--line); padding-top: 8px;
+}
+.profit-advanced-filters > [role="group"] { grid-column: auto; grid-template-columns: repeat(2,minmax(0,1fr)); border: 0; padding: 0; gap: 10px; }
+.profit-margin-overview { margin-bottom: 7px; }
+.profit-margin-overview > .profit-overview-item { position: relative; padding: 7px 12px; }
+.profit-margin-overview > :last-child > span { padding-right: 56px; }
+.profit-margin-overview strong { margin: 2px 0; font-size: 17px; }
+.profit-curve-trigger { display: inline-flex; align-items: center; gap: 3px; position: absolute; top: 3px; right: 6px;
+  min-height: 24px; padding: 1px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--blue-dark); font: inherit; font-size: 12px; cursor: pointer; }
+.profit-curve-trigger:hover, .profit-curve-trigger:focus-visible { background: var(--blue-soft); }
+.profit-margin-overview ~ .container-profit-grid .panel-head { min-height: 37px; padding: 7px 12px; }
+.profit-margin-overview ~ .container-profit-grid .panel-title { font-size: 14px; }
+.profit-margin-overview ~ .container-profit-grid .container-profit-table td { height: 47px; padding-block: 5px; }
+.profit-margin-overview ~ .container-profit-grid .pagination { padding-block: 4px; min-height: 42px; }
+.sidebar-toggle.profit-mobile-nav-toggle { display: none; }
+.profit-panel-actions,.profit-export-action { display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap; }
+.profit-export-action .button { min-height:28px;height:28px;padding-inline:8px;white-space:nowrap; }
+.profit-panel-actions .panel-context,.profit-export-action [role=alert] { font-size:12px; }
+@media (max-width:1000px) {
+  .profit-advanced-filters:not([hidden]) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .profit-advanced-filters > [role="group"] { grid-column: 1/-1; }
+}
+@media (max-width:680px) {
+  .app-shell:has(.container-profit-toolbar) .sidebar-toggle:not(.profit-mobile-nav-toggle),
+  .app-shell:not(.mobile-profit-nav-open):has(.container-profit-toolbar) .side-nav,
+  .main:has(> .container-profit-toolbar) > .page-head { display: none; }
+  .app-shell:has(.container-profit-toolbar) .profit-mobile-nav-toggle { display: grid; }
+  .toolbar.container-profit-toolbar { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .profit-panel-actions .panel-context { display:none; }
+  .profit-period-field select { text-overflow: ellipsis; }
+  .profit-filter-actions { justify-self: end; }
+  .profit-filter-actions .button { padding-inline: 8px; }
+  .profit-advanced-filters:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .profit-advanced-filters > .field:first-child { grid-column: 1/-1; }
+  .profit-advanced-filters > [role="group"] { grid-template-columns: repeat(auto-fit,minmax(min(100%,160px),1fr)); }
+  .profit-margin-overview { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .profit-margin-overview > :last-child { grid-column: 1/-1; }
+}

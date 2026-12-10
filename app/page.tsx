@@ -6,6 +6,9 @@ import DataTable from "./workspace-data-table";
 import { ProfitMetricFilters, ProfitSortHeader } from "./profit-metric-controls";
 import { defaultProfitMetricQuery, hasProfitMetricQuery, writeProfitMetricQuery, type ProfitMetricQuery } from "@/lib/profit-metrics";
 import { ProfitFilters, ProfitOverview, ProfitPagination } from "./container-profit-ui";
+import ProfitExportButton from "./profit-export-button";
+import {allProfitExportRows,type ProfitExportRow} from "@/lib/container-profit-export";
+import { analyzeProfitMargins } from "@/lib/profit-margin";
 import {
   ChevronDown,
   ChevronRight,
@@ -16,6 +19,7 @@ import {
   ClipboardList,
   Database,
   Layers3,
+  Menu,
   Pencil,
   Plus,
   RefreshCw,
@@ -621,12 +625,18 @@ export default function Home() {
   const [initialRows, setInitialRows] = useState<InitialBillRow[]>([]);
   const [initialTotalCount, setInitialTotalCount] = useState(0);
   const [containerProfitRows, setContainerProfitRows] = useState<ContainerProfitRow[]>([]);
+  const pageMargins=useMemo(()=>analyzeProfitMargins(containerProfitRows.map(r=>({
+    nonAmazonPct:r.nonAmazonPct,income:Math.round(r.incomeAmount*100),balance:r.netProfit===null?null:Math.round(r.netProfit*100)
+  }))),[containerProfitRows]);
+  const settledPageProfit=pageMargins.settledProfit===null?null:pageMargins.settledProfit/100;
   const [containerProfitTotalCount, setContainerProfitTotalCount] = useState(0);
   const [containerProfitPageSummary, setContainerProfitPageSummary] = useState<ContainerProfitPageSummary>(emptyContainerProfitPageSummary);
   const [selectedContainerProfit, setSelectedContainerProfit] = useState<ContainerProfitRow | null>(null);
   const [mixContainer, setMixContainer] = useState<{id: number; container: string} | null>(null);
   const [operationModes, setOperationModes] = useState<SourceOperationMode[]>([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileProfitNavOpen, setMobileProfitNavOpen] = useState(false);
+  useEffect(() => { setMobileProfitNavOpen(false); }, [activeModule, tab, containerKind]);
   const [expandedNav, setExpandedNav] = useState<"source" | "standards" | "profit" | null>("source");
   const [selectedInitialRow, setSelectedInitialRow] = useState<InitialBillRow | null>(null);
   const [expandedProductRows, setExpandedProductRows] = useState<Set<number>>(new Set());
@@ -759,25 +769,38 @@ export default function Home() {
     }
   }
 
+  function containerProfitParams(page:number,pageSize:number) {
+    const params = new URLSearchParams({
+      search: containerSearch.trim(),
+      operationMode: containerKind,
+      page: String(page),
+      pageSize: String(pageSize)
+    });
+    writeProfitMetricQuery(params, profitMetrics);
+    if (containerCustomerFilter.trim()) params.set("customerName", containerCustomerFilter.trim());
+    if (containerDateFrom || containerDateTo) {
+      params.set("dateField", containerDateField);
+      if (containerDateFrom) params.set("dateFrom", containerDateFrom);
+      if (containerDateTo) params.set("dateTo", containerDateTo);
+    }
+    return params;
+  }
+
+  function exportContainerProfits(){
+    return allProfitExportRows(async page=>{
+      const params=containerProfitParams(page,100);
+      params.set("view","export");
+      return readJson<{rows:ProfitExportRow[];totalCount:number}>(await fetch(`/api/container-profits?${params}`));
+    });
+  }
+
   async function loadContainerProfits(page = containerPage, pageSize = containerPageSize, force = false) {
     const requestId = containerLoadSeq.current + 1;
     containerLoadSeq.current = requestId;
     setLoading(true);
     setError("");
     try {
-      const params = new URLSearchParams({
-        search: containerSearch.trim(),
-        operationMode: containerKind,
-        page: String(page),
-        pageSize: String(pageSize)
-      });
-      writeProfitMetricQuery(params, profitMetrics);
-      if (containerCustomerFilter.trim()) params.set("customerName", containerCustomerFilter.trim());
-      if (containerDateFrom || containerDateTo) {
-        params.set("dateField", containerDateField);
-        if (containerDateFrom) params.set("dateFrom", containerDateFrom);
-        if (containerDateTo) params.set("dateTo", containerDateTo);
-      }
+      const params=containerProfitParams(page,pageSize);
       const cacheKey = params.toString();
       const cached = containerProfitsCache.get(cacheKey);
       if (force) params.set("refresh", "1");
@@ -1362,7 +1385,7 @@ export default function Home() {
   ], []);
 
   return (
-    <FinancePageContext.Provider value={assistantFacts}><div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}${assistantEnabled?' with-assistant':''}`}>
+    <FinancePageContext.Provider value={assistantFacts}><div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}${mobileProfitNavOpen ? " mobile-profit-nav-open" : ""}${assistantEnabled?' with-assistant':''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
           <div className="brand-mark">G</div>
@@ -1379,8 +1402,16 @@ export default function Home() {
           >
             {sidebarCollapsed ? <ChevronsRight size={17} /> : <ChevronsLeft size={17} />}
           </button>
+          <button className="sidebar-toggle profit-mobile-nav-toggle" type="button"
+            aria-expanded={mobileProfitNavOpen} aria-controls="workspace-module-nav"
+            aria-label="核算导航" title="核算导航" onClick={() => {
+              setSidebarCollapsed(false);
+              setMobileProfitNavOpen(open => !open);
+            }}>
+            {mobileProfitNavOpen ? <X size={17} /> : <Menu size={17} />}
+          </button>
         </div>
-        <nav className="side-nav" aria-label="核算模块">
+        <nav id="workspace-module-nav" className="side-nav" aria-label="核算模块">
           <div className="nav-section">
             <div className="nav-section-label">核算工作台</div>
             <button
@@ -1654,6 +1685,7 @@ export default function Home() {
             dateField={containerDateField} dateFields={initialDateFieldLabels} onDateField={v=>{setContainerDateField(v);setContainerPage(1);}}
             from={containerDateFrom} to={containerDateTo} onFrom={v=>{setContainerDateFrom(v);setContainerPage(1);}} onTo={v=>{setContainerDateTo(v);setContainerPage(1);}}
             canClear={Boolean(hasProfitMetricQuery(profitMetrics)||containerSearch||containerCustomerFilter||containerDateFrom||containerDateTo||containerDateField!=="pickupDate")}
+            advancedActive={Boolean(containerDateField!=="pickupDate"||(!pickupPeriod&&(containerDateFrom||containerDateTo))||profitMetrics.nonAmazonPct.value||profitMetrics.netProfit.value)}
             onClear={()=>{setContainerSearch("");setContainerCustomerFilter("");setContainerDateField("pickupDate");setContainerDateFrom("");setContainerDateTo("");changeProfitMetrics(defaultProfitMetricQuery);}}
             period={<>
               <label htmlFor="profit-pickup-period">提柜核算周期</label>
@@ -1702,13 +1734,11 @@ export default function Home() {
         ) : null}
 
         {tab === "container" ? (
-          <ProfitOverview scope="本页" rows={containerProfitRows.map(r=>({
-            nonAmazonPct:r.nonAmazonPct,income:Math.round(r.incomeAmount*100),balance:r.netProfit===null?null:Math.round(r.netProfit*100)
-          }))} items={[
+          <ProfitOverview scope="本页" data={pageMargins} items={[
             {label:"柜号总数",value:containerProfitTotalCount.toLocaleString(),note:"符合当前搜索"},
             {label:"本页账单收入",value:money(containerProfitPageSummary.income),note:"全部有效源系统账单",tone:"income"},
             {label:"本页匹配支出",value:money(containerProfitPageSummary.expense),note:"按支出标准自动计算",tone:"expense"},
-            {label:"本页净盈亏",value:profitText(containerProfitPageSummary.profit),tone:"result "+profitTone(containerProfitPageSummary.profit),
+            {label:pageMargins.excluded.pending?"本页已核算净盈亏":"本页净盈亏",value:pageMargins.count?profitText(settledPageProfit):"—",tone:"result "+profitTone(settledPageProfit),
               note:`盈利 ${containerProfitPageSummary.profitableCount} · 亏损 ${containerProfitPageSummary.lossCount} · 持平 ${containerProfitPageSummary.breakEvenCount} · 待核算 ${containerProfitPageSummary.pendingCount}`}
           ]}/>
         ) : null}
@@ -1722,7 +1752,11 @@ export default function Home() {
               {tab === "initial" ? (
                 <span className="panel-context">第 {initialPage} / {initialTotalPages} 页</span>
               ) : tab === "container" ? (
-                <span className="panel-context">第 {containerPage} / {containerTotalPages} 页</span>
+                <div className="profit-panel-actions"><span className="panel-context">第 {containerPage} / {containerTotalPages} 页</span>
+                  <ProfitExportButton disabled={!pickupPeriod?"请先选择已登记的提柜核算周期":loading?"正在读取":error||(!containerProfitTotalCount?"没有符合条件的柜号":undefined)}
+                    title={`OAK ${operationModeLabels[containerKind]}单柜盈亏`} scope={`${initialDateFieldLabels[containerDateField]}：${containerDateFrom} 至 ${containerDateTo}`}
+                    filename={`OAK-${operationModeLabels[containerKind]}单柜盈亏-${containerDateFrom}至${containerDateTo}`} read={exportContainerProfits}/>
+                </div>
               ) : loading ? <span className="muted">处理中</span> : null}
             </div>
             <div className="table-wrap">
@@ -2106,7 +2140,7 @@ export default function Home() {
         let facts:object|null=assistantFacts.current?.key===key ? assistantFacts.current.read() : null;
         if(activeModule==='external' && !loading && !error){
           if(tab==='initial')facts={业务:operationModeLabels[initialKind],页码:initialPage,符合筛选的订单数:initialTotalCount,本页订单数:initialRows.length,本页有效账单数:initialRows.reduce((n,r)=>n+r.invoiceCount,0),本页账单金额:Number(initialRows.reduce((n,r)=>n+Number(r.sourceInvoiceTotalAmount),0).toFixed(2))};
-          if(tab==='container')facts={业务:operationModeLabels[containerKind],页码:containerPage,符合筛选的柜数:containerProfitTotalCount,本页柜数:containerProfitRows.length,仅本页合计:containerProfitPageSummary,本页有未匹配费用的柜数:containerProfitRows.filter(r=>r.unmatchedExpenseCount>0).length};
+          if(tab==='container')facts={业务:operationModeLabels[containerKind],页码:containerPage,符合筛选的柜数:containerProfitTotalCount,本页柜数:containerProfitRows.length,仅本页合计:containerProfitPageSummary,本页已核算:{柜数:pageMargins.settledCount,收入USD:pageMargins.settledIncome/100,净盈亏USD:settledPageProfit,利润率百分比:pageMargins.margin},本页有未匹配费用的柜数:containerProfitRows.filter(r=>r.unmatchedExpenseCount>0).length};
         }
         if(activeModule==='external' && tab==='container')facts={...facts,筛选条件:{operationMode:containerKind,dateField:containerDateField,dateFrom:containerDateFrom||null,dateTo:containerDateTo||null,search:containerSearch.trim()||null,customerName:containerCustomerFilter.trim()||null}};
         return {module:activeModule,title:pageTitle,facts:JSON.stringify(facts ?? {状态:'无可用的页面摘要，不推断账目'})};

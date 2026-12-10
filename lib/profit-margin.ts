@@ -20,7 +20,9 @@ export function analyzeProfitMargins(rows: readonly MarginRow[]) {
     plotted++;
   }
   return {
-    margin: !excluded.pending && totalIncome > 0 ? 100 * totalProfit / totalIncome : null,
+    settledCount: rows.length - excluded.pending, settledIncome: totalIncome,
+    settledProfit: rows.length > excluded.pending ? totalProfit : null,
+    margin: totalIncome > 0 ? 100 * totalProfit / totalIncome : null,
     plotted, excluded, count: rows.length,
     groups: groups.map(g => ({...g, margin: g.count ? 100 * g.profit / g.income : null}))
   };

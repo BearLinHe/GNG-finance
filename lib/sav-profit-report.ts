@@ -6,6 +6,7 @@ import {AssistantInputError,type AssistantPage} from "./finance-assistant";
 import {readNonAmazonPcts} from "./container-destination-db";
 import {withSavReadonly} from "./sav-source-db";
 import {readProfitMetricQuery} from "./profit-metrics";
+import {exportFreight} from "./container-profit-export";
 
 type Selection=SavProfitFilters & {period:string;digest:string;confirmed:boolean;metricParams?:string};
 export function savRankingSelection(page?:AssistantPage):Selection|null{
@@ -39,7 +40,7 @@ export async function readSavProfitRows(l:SavLedger,ledgers:SavLedger[]):Promise
     const lines=savExpenseLines(ledgers,id),expense=lines.reduce((s,x)=>s+x.cents,0);
     return {id,container,customer,pickup,hasFreight:Object.values(l.freight).some(g=>Boolean(g.byOrder[id])),unload:members.get(id)?.unload||null,
       income,expense,balance:income!==null&&common.has(id)?income-expense:null,nonAmazonPct:percentages.get(id)??null,
-      bills:inv.length,lineCount:lines.length,billStatuses:[...new Set(inv.map(b=>b.status))]};
+      freight:exportFreight(lines),bills:inv.length,lineCount:lines.length,billStatuses:[...new Set(inv.map(b=>b.status))]};
   });
 }
 

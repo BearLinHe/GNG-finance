@@ -75,7 +75,7 @@ test('SAV rankings require a selected, valid SAV unload report',()=>{
 });
 test('SAV page and ranking filters include all pages and distinguish pickup, unload and freight',()=>{
   const row:SavProfitRow={id:1,customer:'Acme',container:'ABCU',unload:savFilters.from,pickup:'2026-09-25',hasFreight:false,
-    balance:null,income:null,expense:100,nonAmazonPct:null,bills:0,lineCount:1,billStatuses:[]};
+    balance:null,income:null,expense:100,nonAmazonPct:null,bills:0,lineCount:1,billStatuses:[],freight:{truck:{cents:0,pallets:0},pickup:{cents:0,pallets:0}}};
   const list=[...Array.from({length:101},(_,i)=>({...row,id:i+1})),{...row,id:102,container:'XYZ',customer:'OTHER',unload:null,pickup:savFilters.to,hasFreight:true}];
   const p={start:savFilters.period,end:savFilters.to};
   assert.equal(filterSavProfits(list,p,{...savFilters,query:' ab ',customer:'acme'}).length,101);

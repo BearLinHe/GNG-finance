@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { priceContainerRows } from "@/lib/container-profit-rows";
+import { oakExportRow, type OakExportSource } from "@/lib/container-profit-export";
 import { domesticLedgerScope } from "@/lib/domestic-profit-db";
 import { applyProfitMetrics, hasProfitMetricQuery, readProfitMetricQuery } from "@/lib/profit-metrics";
 import { createAsyncReadCache } from "@/lib/async-read-cache";
@@ -9,7 +10,7 @@ import { listExpenseStandards } from "@/lib/system-db";
 export const dynamic = "force-dynamic";
 
 type ProfitResponse = {
-  rows: Array<Record<string, unknown>>;
+  rows: OakExportSource[];
   totalCount: number;
   page: number;
   pageSize: number;
@@ -63,6 +64,9 @@ export async function GET(request: Request) {
     const requestedMode = url.searchParams.get("operationMode") || "";
     const operationMode = ["unload", "direct_delivery"].includes(requestedMode) ? requestedMode : undefined;
     const forceRefresh = url.searchParams.get("refresh") === "1";
+    const exportPage = url.searchParams.get("view") === "export";
+    const respond = (data:ProfitResponse, cache:string) => NextResponse.json(exportPage ?
+      {rows:data.rows.map(oakExportRow),totalCount:data.totalCount} : data, {headers:{"X-Finance-Cache":cache}});
     const [expenseStandards,domestic] = await Promise.all([listExpenseStandards(),domesticLedgerScope()]);
     const standardsVersion = expenseStandards.map(s => [s.id, s.updated_at, s.freight_revision]);
     const metrics = readProfitMetricQuery(url.searchParams);
@@ -71,9 +75,7 @@ export async function GET(request: Request) {
     const cacheKey = JSON.stringify({ page, pageSize, scopeKey, metrics });
     const cached = responseCache.get(cacheKey);
     if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
-      return NextResponse.json(cached.payload, {
-        headers: { "X-Finance-Cache": "HIT" }
-      });
+      return respond(cached.payload,"HIT");
     }
 
     let sourceRows: Awaited<ReturnType<typeof searchSourceContainerProfitRows>>;
@@ -119,9 +121,7 @@ export async function GET(request: Request) {
     responseCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, payload });
     if (responseCache.size > 40) responseCache.delete(responseCache.keys().next().value as string);
 
-    return NextResponse.json(payload, {
-      headers: { "X-Finance-Cache": "MISS" }
-    });
+    return respond(payload,"MISS");
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "读取单柜盈亏失败" },
