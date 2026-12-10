@@ -29,6 +29,19 @@ test("direct freight replaces all three pooled costs without changing the common
 
 const periodKey = "pickup:2026-08-26:2026-09-25";
 
+test("OAK pools net rent by unload period, conserves cents and does not charge direct or SAV orders",()=>{
+  for(const [gotionStorageIncome,n,expected] of [[20586,264,8510166],[21256.80,373,8443086],[110000,3,-431234]]){
+    const rent=standard({is_period_ledger:true,category:"warehouse",account_code:"107.3.3",amount:151087.66,
+      operation_mode:"unload",rentOffsets:{rentIncome:45400,gotionStorageIncome}});
+    const amounts=Array.from({length:n},(_,i)=>calculatePeriodLedgerExpenses(facts({unloadDate:"2026-09-01",
+      periodAllocations:{"unload:2026-08-26:2026-09-25":{containerCount:n,position:i+1}}}),[rent]).totalExpense);
+    assert.equal(amounts.reduce((s,a)=>s+Math.round(a*100),0),expected);
+    assert.equal(calculatePeriodLedgerExpenses(facts({operationMode:"direct_delivery",unloadDate:"2026-09-01"}),[rent]).expenseLines.length,0);
+    const f=facts({unloadDate:"2026-09-01",periodAllocations:{"unload:2026-08-26:2026-09-25":{containerCount:1,position:1}}});
+    assert.equal(calculatePeriodLedgerExpenses(f,[{...rent,account_code:"108.3.3"}]).totalExpense,151087.66);
+  }
+});
+
 test("dray already in a direct tariff is not added twice; other order freight stays unchanged",()=>{
   const dray=standard({is_period_ledger:true,category:"warehouse",account_code:"107.2.1.1",freight_revision:"v1",freight_total_cents:10000});
   const other={...dray,id:2,account_code:"107.2.1.2"};

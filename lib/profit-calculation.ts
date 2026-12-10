@@ -1,5 +1,7 @@
 import type { SourceAllocationScope, SourceContainerExpenseFacts } from "@/lib/source-db";
 import { freightAccounts, type FreightByStandard } from "./warehouse-freight";
+import {oakRentCode,netRentCents} from "./warehouse-accounts";
+import {money} from "./money";
 import {keyText,type DomesticEntry} from "./domestic-profit";
 import {feeLabels,validFeeTotal,type DirectCost} from "./direct-cost";
 import {directQuoteCents,quoteBasis} from "./oak-direct-quote";
@@ -231,7 +233,12 @@ function appendPeriodCosts(facts: PeriodLedgerFacts, standards: ExpenseStandard[
       });
       continue;
     }
-    const totalCents = Math.round(standard.amount * 100);
+    const isOakRent = Boolean(standard.is_period_ledger && standard.category==="warehouse" && standard.account_code===oakRentCode);
+    const offsets = isOakRent ? standard.rentOffsets : undefined;
+    const totalCents = offsets ? netRentCents(standard.amount,offsets) : Math.round(standard.amount * 100);
+    const basis = offsets
+      ? `仓库租金 ${money(standard.amount)} − 仓租收入 ${money(offsets.rentIncome)} − 仓储收入-其他（仅 Gotion） ${money(offsets.gotionStorageIncome)} = ${money(totalCents/100)}`
+      : `${standard.standard_name} ${money(standard.amount)}${isOakRent?"（原登记毛额，收入抵扣未登记）":""}`;
     const baseCents = Math.floor(totalCents / containerCount);
     const remainderCents = totalCents - baseCents * containerCount;
     const position = Math.max(hasPeriod
@@ -257,7 +264,7 @@ function appendPeriodCosts(facts: PeriodLedgerFacts, standards: ExpenseStandard[
       standardName: periodLabel
         ? `${standard.standard_name}均摊（${periodLabel}）`
         : `${unloadMonth} ${standard.standard_name}均摊`,
-      condition: `${hasPeriod ? `${standard.period_start} 至 ${standard.period_end}` : unloadMonth} ${standard.standard_name} $${standard.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ÷ ${dateLabel}日期在${hasPeriod ? "周期内" : "当月"}的 ${containerCount} 个${containerLabel}`,
+      condition: `${hasPeriod ? `${standard.period_start} 至 ${standard.period_end}` : unloadMonth} ${basis} ÷ ${dateLabel}日期在${hasPeriod ? "周期内" : "当月"}的 ${containerCount} 个${containerLabel}`,
       warehousePoint: null,
       quantity: 1,
       unitAmount: allocatedAmount,

@@ -2,7 +2,7 @@ import { Pool, type PoolClient } from "pg";
 import { toNumber } from "./money";
 import { freightTableSql, type FreightByStandard, type FreightLine } from "./warehouse-freight";
 import type { Allocation } from "./warehouse-freight-plan";
-import { checkWarehouseChanges, leafAccounts, validateAccountRows, validatePeriod, type WarehouseChange, type WarehousePeriod } from "./warehouse-accounts";
+import { checkWarehouseChanges, leafAccounts, sameRentOffsets, validateAccountRows, validatePeriod, type RentOffsets, type WarehouseChange, type WarehousePeriod } from "./warehouse-accounts";
 
 const amountSourceKeys = ["operator", "finance", "warehouse", "transport"] as const;
 const amountSourceKeySet = new Set<string>(amountSourceKeys);
@@ -128,6 +128,7 @@ export type ExpenseStandard = {
   freight_total_cents?: number | null;
   freight_pending?: {ref:string; cents:number}[];
   account_code?: string | null;
+  rentOffsets?: RentOffsets;
   is_period_ledger?: boolean;
   category: "transport" | "warehouse" | "domestic";
   standard_kind: "fixed" | "monthly";
@@ -357,6 +358,7 @@ async function ensureSystemSchemaOnce() {
       schemaQuery("alter table expense_standards add column if not exists period_start date");
       schemaQuery("alter table expense_standards add column if not exists period_end date");
       schemaQuery("alter table expense_standards add column if not exists account_code varchar(32)");
+      schemaQuery("alter table expense_standards add column if not exists rent_offsets jsonb");
       schemaQuery("alter table expense_standards add column if not exists is_period_ledger boolean not null default false");
       schemaQuery(freightTableSql);
       schemaQuery(`create unique index if not exists idx_warehouse_account_period
@@ -1443,6 +1445,7 @@ function normalizeExpenseStandard(row: Record<string, unknown>): ExpenseStandard
   return {
     id: Number(row.id),
     account_code: row.account_code ? String(row.account_code) : null,
+    rentOffsets: row.rent_offsets ? row.rent_offsets as RentOffsets : undefined,
     freight_revision: row.freight_revision ? String(row.freight_revision) : null,
     freight_total_cents: row.freight_total_cents == null ? null : Number(row.freight_total_cents),
     freight_pending: Array.isArray(row.freight_pending) ? row.freight_pending : [],
@@ -1601,7 +1604,7 @@ export async function saveWarehousePeriod(period: WarehousePeriod, changes: Ware
   allocations?:Record<string,Allocation & {revision:string}>) {
   validatePeriod(period);
   if (!Array.isArray(changes)) throw new Error("缺少支出明细");
-  validateAccountRows(changes.map(c => ({ code: c.code, amount: c.amount === null ? 0 : c.amount })));
+  validateAccountRows(changes.map(c => ({ ...c, amount: c.amount === null ? 0 : c.amount })));
   await ensureSystemSchema();
   await withSystemClient(client=>postWarehouseTransaction(client,period,changes,source,allocations));
 }
@@ -1612,26 +1615,28 @@ export async function postWarehouseTransaction(client:PoolClient,period:Warehous
     try {
       await client.query("select pg_advisory_xact_lock(19431, 107)");
       const codes = changes.map(c => c.code);
-      const existing = await client.query(`select account_code, amount,
+      const existing = await client.query(`select account_code, amount, rent_offsets,
           (period_start = $2::date and period_end = $3::date) as exact
         from expense_standards where is_active and account_code = any($1::text[])
         and period_start <= $3::date and period_end >= $2::date`, [codes, period.start, period.end]);
-      checkWarehouseChanges(changes, existing.rows.map(r => ({ code: r.account_code, amount: Number(r.amount), exact: r.exact })));
+      checkWarehouseChanges(changes, existing.rows.map(r => ({ code: r.account_code, amount: Number(r.amount), exact: r.exact, rentOffsets:r.rent_offsets })));
       const removed = changes.filter(c => c.amount === null).map(c => c.code);
       if (removed.length) await client.query(`update expense_standards set is_active = false, updated_at = now()
         where is_active and account_code = any($1::text[]) and period_start = $2::date and period_end = $3::date`,
         [removed, period.start, period.end]);
-      const posted = changes.filter(c => c.amount !== null && !existing.rows.some(r=>r.exact && r.account_code===c.code && Number(r.amount)===c.amount)).map(c => ({
-        code: c.code, name: leafAccounts.find(a => a.code === c.code)!.name, amount: c.amount
+      const posted = changes.filter(c => c.amount !== null && !existing.rows.some(r=>r.exact && r.account_code===c.code && Number(r.amount)===c.amount &&
+        (!c.rentOffsets||sameRentOffsets(r.rent_offsets,c.rentOffsets)))).map(c => ({
+        code: c.code, name: leafAccounts.find(a => a.code === c.code)!.name, amount: c.amount, rent_offsets:c.rentOffsets
       }));
       if (posted.length) await client.query(`insert into expense_standards
         (account_code, standard_name, amount, category, standard_kind, unit, billing_month, period_start, period_end,
-         application_rule, operation_mode, description, is_period_ledger)
+         application_rule, operation_mode, description, is_period_ledger, rent_offsets)
         select code, name, amount, 'warehouse', 'monthly', '周期', date_trunc('month', $3::date)::date,
-          $2::date, $3::date, 'monthly_prorated', 'unload', $4, true
-        from jsonb_to_recordset($1::jsonb) as x(code text, name text, amount numeric)
+          $2::date, $3::date, 'monthly_prorated', 'unload', $4, true, rent_offsets
+        from jsonb_to_recordset($1::jsonb) as x(code text, name text, amount numeric, rent_offsets jsonb)
         on conflict (account_code, period_start, period_end) where account_code is not null and is_active
-        do update set amount = excluded.amount, description = excluded.description, updated_at = now()`,
+        do update set amount = excluded.amount, description = excluded.description,
+          rent_offsets=coalesce(excluded.rent_offsets,expense_standards.rent_offsets), updated_at = now()`,
         [JSON.stringify(posted), period.start, period.end, source]);
       for(const [code,g] of Object.entries(allocations??{})){
         if(!changes.some(c=>c.code===code&&c.amount!==null&&Math.round(c.amount*100)===g.totalCents))

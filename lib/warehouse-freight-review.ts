@@ -4,6 +4,7 @@ import { buildFreightPlan } from "./warehouse-freight-plan";
 import type { FreightDraft, FreightReview } from "./warehouse-freight-preview";
 import { freightSourceFacts } from "./source-db";
 import { withSystemClient } from "./system-db";
+import {oakRentCode,sameRentOffsets} from "./warehouse-accounts";
 
 function seal(draft:FreightDraft) {
   const key=process.env.WAREHOUSE_PREVIEW_SECRET || process.env.SYSTEM_DATABASE_URL;
@@ -25,15 +26,16 @@ export async function previewWarehouseUpload(buffer:Buffer, source:string){
   const groups=Object.fromEntries(Object.entries(plan).map(([code,g])=>[code,{...g,
     revision:createHash("sha256").update(JSON.stringify(g)).digest("hex")}]));
   const period=summary.period;
-  const state=await withSystemClient(async c=>(await c.query(`select s.account_code,s.amount,f.revision
+  const state=await withSystemClient(async c=>(await c.query(`select s.account_code,s.amount,s.rent_offsets,f.revision
     from expense_standards s left join warehouse_freight_actuals f using(account_code,period_start,period_end)
     where s.is_active and s.is_period_ledger and s.category='warehouse' and period_start=$1 and period_end=$2`,
     [period.start,period.end])).rows);
   const previous=Object.fromEntries(state.map(r=>[r.account_code,Number(r.amount)]));
-  const draft:FreightDraft={source,period,expires:Date.now()+60*60*1000,rows:summary.rows,previous,groups};
+  const previousRentOffsets=state.find(r=>r.account_code===oakRentCode)?.rent_offsets??undefined;
+  const draft:FreightDraft={source,period,expires:Date.now()+60*60*1000,rows:summary.rows,previous,previousRentOffsets,groups};
   const conflict=state.filter(r=>groups[r.account_code]&&r.revision&&r.revision!==groups[r.account_code].revision).map(r=>String(r.account_code));
   const booked=Object.entries(groups).every(([code,g])=>state.some(r=>r.account_code===code&&r.revision===g.revision))&&
-    summary.rows.every(r=>previous[r.code]===r.amount);
+    summary.rows.every(r=>previous[r.code]===r.amount && (!r.rentOffsets||sameRentOffsets(previousRentOffsets,r.rentOffsets)));
   const freight:FreightReview={draft,signature:seal(draft).toString("hex"),conflict,booked};
   return {...summary,freight};
 }

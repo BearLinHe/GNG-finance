@@ -5,22 +5,38 @@ import { parseWarehouseWorkbook } from "../lib/warehouse-expense-import";
 import { accountingPeriod, currentAccountingPeriod, registeredWarehousePeriods, accountTotal, checkWarehouseChanges, validatePeriod, validateAccountRows } from "../lib/warehouse-accounts";
 import { periodExpenseInput } from "../lib/period-expense-input";
 
-async function workbook(data: unknown[][], period?: string) {
+async function workbook(data: unknown[][], period?: string, storage?:unknown[][]) {
   const book = new ExcelJS.Workbook(), sheet = book.addWorksheet("2026 10月 OAK仓库损益表");
   if (period) sheet.getCell("G1").value = period;
   sheet.addRow(["科目编码", "10月"]);
   for (const row of data) sheet.addRow(row);
+  if(storage){const store=book.addWorksheet("仓储收入-其他");for(const row of storage)store.addRow(row);}
   const detail = book.addWorksheet("明细"); detail.mergeCells("A1:B2");
   return Buffer.from(await book.xlsx.writeBuffer());
 }
-test("parses a period, posts only leaves, preserves zero, ignores income", async () => {
+const rentRows=[["107.3.3",151087.66],["107.1.3",45400],["107.1.4.2",23467.5]];
+const storageHeader=["部门","客户","Invoice #","Invc金额","支票金额"];
+test("parses a period, posts only expense leaves, preserves gross rent and reads only OAK Gotion invoices", async () => {
   const fixture = await workbook([["107.1",10000], ["107.2.1",323137], ["107.2.1.1",142450], ["107.2.1.2",180687],
-    ["107.2.3.3",{formula:"0+0",result:0}], ["107.3.3",151087.66]]);
+    ["107.2.3.3",{formula:"0+0",result:0}],...rentRows,["107.1.3.2",9600]],undefined,[
+      ["部门","客户","Invoice #","Invc金额","送仓地点"],["OAK","GOTION","ST123",20586,"AAA"],storageHeader,
+      ["OAK"," Gotion ","ST123",20586],["OAK","其他","ST124",2881.5],["SAV","GOTION","ST125",99]]);
   const preview = await parseWarehouseWorkbook(fixture,"财务.xlsx");
   assert.deepEqual(preview.period,{start:"2026-09-26",end:"2026-10-25"});
   assert.equal(preview.rows.length,4);
   assert.equal(preview.rows.find(r=>r.code === "107.2.3.3")?.amount,0);
   assert.equal(accountTotal("107",preview.rows),474224.66);
+  assert.deepEqual(preview.rows.find(r=>r.code==="107.3.3")?.rentOffsets,{rentIncome:45400,gotionStorageIncome:20586});
+});
+test("missing or ambiguous Gotion evidence never falls back to the overall other-storage total",async()=>{
+  await assert.rejects(parseWarehouseWorkbook(await workbook(rentRows),"OAK.xlsx"),/明细页/);
+  for(const [rows,reason] of [
+    [[storageHeader],/缺少 OAK/],
+    [[storageHeader,["OAK","GOTION","A",1],["OAK","gotion","A",1]],/重复/],
+    [[storageHeader,["OAK","GOTION","A",null]],/金额为空/],
+  ] as [unknown[][],RegExp][])await assert.rejects(parseWarehouseWorkbook(await workbook(rentRows,undefined,rows),"OAK.xlsx"),reason);
+  const p=await parseWarehouseWorkbook(await workbook(rentRows,undefined,[storageHeader,["OAK","其他","A",23467.5]]),"OAK.xlsx");
+  assert.equal(p.rows.find(r=>r.code==="107.3.3")?.rentOffsets?.gotionStorageIncome,0);
 });
 test("the report's explicit period takes precedence over its month, and invalid dates are rejected", async () => {
   for (const [label, start, end] of [
@@ -65,10 +81,18 @@ test("pickup shortcuts include only distinct registered date ranges, without fil
 });
 
 test("saves are repeatable without double posting; overlapping periods and stale edits are rejected", () => {
-  const code = "107.3.3", posted = [{code, amount:20, exact:true}];
+  const code = "107.3.4", posted = [{code, amount:20, exact:true}];
   checkWarehouseChanges([{code,previous:null,amount:20}],posted);
   checkWarehouseChanges([{code,previous:20,amount:0}],posted);
   checkWarehouseChanges([{code,previous:20,amount:null}],posted);
   assert.throws(()=>checkWarehouseChanges([{code,previous:17,amount:0}],posted), /已被修改/);
   assert.throws(()=>checkWarehouseChanges([{code,previous:null,amount:20}],[{...posted[0],exact:false}]), /重叠/);
+});
+
+test("rent offsets can be registered without changing gross; stale offsets cannot overwrite a newer confirmation",()=>{
+  const rentOffsets={rentIncome:10,gotionStorageIncome:5};
+  const row={code:"107.3.3",amount:100,exact:true,rentOffsets};
+  checkWarehouseChanges([{code:row.code,amount:100,previous:100,rentOffsets}],[row]);
+  assert.throws(()=>checkWarehouseChanges([{code:row.code,amount:100,previous:100,rentOffsets:{...rentOffsets,rentIncome:12}}],[row]),/抵扣已被修改/);
+  assert.throws(()=>checkWarehouseChanges([{code:row.code,amount:100,previous:null}],[]),/同时登记/);
 });

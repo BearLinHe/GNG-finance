@@ -37,8 +37,17 @@ export const warehouseAccounts = chart.map(([code, name]) => ({
   code, name, leaf: !chart.some(([child]) => child.startsWith(code + "."))
 }));
 export const leafAccounts = warehouseAccounts.filter(a => a.leaf);
-export type AccountAmount = { code: string; amount: number };
-export type WarehouseChange = { code: string; amount: number | null; previous: number | null };
+export const oakRentCode = "107.3.3";
+export const rentIncomeAccounts = {rentIncome:"107.1.3", otherStorageIncome:"107.1.4.2"} as const;
+export type RentOffsets = {rentIncome:number; gotionStorageIncome:number};
+export function netRentCents(gross:number, offsets:RentOffsets) {
+  return Math.round(gross*100)-Math.round(offsets.rentIncome*100)-Math.round(offsets.gotionStorageIncome*100);
+}
+export function sameRentOffsets(a?:RentOffsets|null,b?:RentOffsets|null) {
+  return a?.rentIncome===b?.rentIncome && a?.gotionStorageIncome===b?.gotionStorageIncome;
+}
+export type AccountAmount = { code: string; amount: number; rentOffsets?:RentOffsets };
+export type WarehouseChange = { code: string; amount: number | null; previous: number | null; rentOffsets?:RentOffsets; previousRentOffsets?:RentOffsets|null };
 export type WarehousePeriod = { start: string; end: string };
 export type WarehousePreview = { rows: AccountAmount[]; sheet: string; period: WarehousePeriod | null };
 
@@ -77,6 +86,9 @@ export function validateAccountRows(rows: AccountAmount[]) {
     if (!row || !leafAccounts.some(a => a.code === row.code)) throw new Error("只允许保存末级支出科目");
     if (seen.has(row.code)) throw new Error(`科目重复：${row.code}`);
     seen.add(row.code);
+    if (row.rentOffsets !== undefined && (row.code!==oakRentCode || !row.rentOffsets ||
+      ![row.rentOffsets.rentIncome,row.rentOffsets.gotionStorageIncome].every(n=>Number.isFinite(n)&&n>=0&&n<=9999999999.99&&Math.round(n*100)/100===n)))
+      throw new Error("仓租抵扣需要两项有效的当期收入，最多两位小数");
     if (!Number.isFinite(row.amount) || row.amount < 0 || row.amount > 9999999999.99 ||
       Math.round(row.amount * 100) / 100 !== row.amount) throw new Error(`${row.code} 金额无效，请输入非负金额，最多两位小数`);
   }
@@ -88,13 +100,18 @@ export function accountTotal(code: string, rows: AccountAmount[]) {
 }
 
 // The caller holds the database transaction lock for this check and the subsequent write.
-export function checkWarehouseChanges(changes: WarehouseChange[], overlaps: { code: string; amount: number; exact: boolean }[]) {
+export function checkWarehouseChanges(changes: WarehouseChange[], overlaps: (AccountAmount & { exact: boolean })[]) {
   for (const change of changes) {
     const matches = overlaps.filter(r => r.code === change.code);
     if (change.amount !== null && matches.some(r => !r.exact))
       throw new Error(`科目 ${change.code} 与已登记周期重叠，请选择原周期修改`);
     const current = matches.find(r => r.exact)?.amount ?? null;
+    const offsets=matches.find(r=>r.exact)?.rentOffsets;
+    if(change.code===oakRentCode&&change.amount!==null&&change.amount!==current&&!change.rentOffsets&&!offsets)
+      throw new Error("新增或修改仓库租金时，请同时登记仓租收入和 Gotion 仓储收入");
     if (current !== change.previous && current !== change.amount)
       throw new Error(`科目 ${change.code} 已被修改，请重新读取后核对`);
+    if(change.rentOffsets && !sameRentOffsets(offsets,change.previousRentOffsets) && !sameRentOffsets(offsets,change.rentOffsets))
+      throw new Error("仓库租金抵扣已被修改，请重新读取后核对");
   }
 }

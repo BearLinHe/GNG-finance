@@ -11,7 +11,7 @@ export async function GET() {
   try {
     const standards = await listExpenseStandards({ category: "warehouse", standardKind: "monthly" });
     return NextResponse.json({ rows: standards.filter(s => s.account_code).map(s => ({
-      code: s.account_code, amount: s.amount, start: s.period_start, end: s.period_end,
+      code: s.account_code, amount: s.amount, rentOffsets:s.rentOffsets, start: s.period_start, end: s.period_end,
       freightTotalCents:s.freight_total_cents, pending:s.freight_pending
     })) });
   } catch (err) { return errorResponse(err, 500); }
@@ -33,7 +33,7 @@ export async function PUT(request: Request) {
     if(body.freight){
       const {draft,signature}=body.freight as {draft:FreightDraft;signature:string};
       verifyFreightDraft(draft,signature);
-      await saveWarehousePeriod(draft.period,draft.rows.map(r=>({...r,previous:draft.previous[r.code]??null})),draft.source,draft.groups);
+      await saveWarehousePeriod(draft.period,draft.rows.map(r=>({...r,previous:draft.previous[r.code]??null,previousRentOffsets:draft.previousRentOffsets})),draft.source,draft.groups);
       return NextResponse.json({saved:true});
     }
     const { period, changes, source } = body;
