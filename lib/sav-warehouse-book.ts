@@ -3,7 +3,8 @@ import { dray, pickup, truck, type Charge } from "./warehouse-freight-plan";
 
 export const savFreight:Record<string,string> = { [dray]: "108.2.1.1", [truck]: "108.2.1.2", [pickup]: "108.2.2.1" };
 export type SavAccount = { code: string; label: string; cents: number };
-export type SavCharge = Charge & { alternate?: string };
+export type SavTripStop={day:string;trailer:string;driver:string;sequence:string};
+export type SavCharge = Charge & { alternate?: string;trip?:SavTripStop };
 export type SavWarehouseBook = { start: string; end: string; cost: number; expense: number;
   shared: SavAccount[]; charges: SavCharge[]; totals: Record<string,number> };
 
@@ -13,6 +14,13 @@ function value(c: ExcelJS.Cell) {
   return v && typeof v === "object" && "result" in v ? v.result : v;
 }
 const text = (c: ExcelJS.Cell) => String(value(c) ?? "").trim();
+function tripStop(r:ExcelJS.Row,cols:{day:number;trailer:number;driver:number;sequence:number}):SavTripStop {
+  const day=value(r.getCell(cols.day)),seq=value(r.getCell(cols.sequence));
+  // Excel frequently stores "6/8" as June 8. The month is the stop index, not the service month.
+  const sequence=seq instanceof Date?(seq.getUTCMonth()+1)+"/"+seq.getUTCDate():String(seq??"").normalize("NFKC").replace(/\s+/g,"");
+  const dayText=day instanceof Date?day.toISOString().slice(0,10):String(day??"").trim().match(/^(\d{4}-\d{2}-\d{2})(?:$|[T ])/)?.[1]??"";
+  return {day:dayText,trailer:text(r.getCell(cols.trailer)),driver:text(r.getCell(cols.driver)),sequence};
+}
 function cents(c: ExcelJS.Cell) {
   const v = value(c);
   if (typeof v !== "number" || !Number.isSafeInteger(Math.round(v*100)) || Math.abs(v*100-Math.round(v*100))>0.0001)
@@ -74,6 +82,7 @@ export function readSavWarehouseBook(book: ExcelJS.Workbook): SavWarehouseBook {
       const self=key===pickup,s=sheet(self?"亚马逊自提":"SAV车队运输服务费-送目标仓点");
       const id=col(s,self?"Shipment ID":"预约号码"), dest=col(s,self?"Shipment delivery location":"目的地"), amount=col(s,self?"Amount paid":"价格");
       const method=self?0:col(s,"派送方式"), alt=self?col(s,"Shipment Ref ID"):0, invoice=self?col(s,"Invoice ID"):0, currency=self?col(s,"Amount paid unit"):0, paid=self?col(s,"Date paid"):0;
+      const tripCols=self?null:{day:col(s,"送货日期"),trailer:col(s,"Trailer/柜号"),driver:col(s,"送仓司机"),sequence:col(s,"卸货顺序")};
       s.eachRow((r,row)=>{
         if(row===1)return;
         const ref=text(r.getCell(id)),point=text(r.getCell(dest)).toUpperCase();
@@ -81,7 +90,8 @@ export function readSavWarehouseBook(book: ExcelJS.Workbook): SavWarehouseBook {
         if(self&&text(r.getCell(currency)).toUpperCase()!=="USD")throw new Error("自提清单币种不是 USD");
         charges.push({code:key,ref,point,row,cents:cents(r.getCell(amount)),method:self?"自提":text(r.getCell(method)),
           issue:!ref||!point?"缺少预约号或目的地":undefined,alternate:self?text(r.getCell(alt)):undefined,
-          invoiceId:self?text(r.getCell(invoice)):undefined,paidAt:self?text(r.getCell(paid)):undefined});
+          invoiceId:self?text(r.getCell(invoice)):undefined,paidAt:self?text(r.getCell(paid)):undefined,
+          trip:tripCols?tripStop(r,tripCols):undefined});
       });
     }
     if(charges.filter(c=>c.code===key).reduce((s,c)=>s+c.cents,0)!==totals[key])throw new Error(code+" 运输清单与科目金额不符");

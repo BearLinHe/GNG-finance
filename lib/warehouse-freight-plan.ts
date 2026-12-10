@@ -12,15 +12,30 @@ export type Allocation = {totalCents:number; byOrder:Record<string,Detail[]>; pe
 export type FreightPlan = Record<string,Allocation>;
 
 // Largest remainder, with source order ID as a stable tie-breaker. Never lose a cent.
-function allocate(cents:number, weights:{id:number;container:string;pallets:number}[]) {
+type Weight={id:number;container:string;pallets:number};
+export function allocateFreightCents(cents:number, weights:Weight[]) {
   const total = weights.reduce((s,w)=>s+BigInt(w.pallets),BigInt(0));
   const shares = weights.map(w=>{
-    const scaled=BigInt(cents)*BigInt(w.pallets);
+    const scaled=BigInt(Math.abs(cents))*BigInt(w.pallets);
     return {...w,cents:Number(scaled/total),remainder:scaled%total};
   }).sort((a,b)=>a.remainder===b.remainder?a.id-b.id:a.remainder>b.remainder?-1:1);
-  const left=cents-shares.reduce((s,w)=>s+w.cents,0);
-  shares.forEach((s,i)=>{if(i<left)s.cents++;});
+  const left=Math.abs(cents)-shares.reduce((s,w)=>s+w.cents,0);
+  shares.forEach((s,i)=>{s.cents=(s.cents+(i<left?1:0))*Math.sign(cents);});
   return shares;
+}
+
+export function resolveFreightStop(c:Charge,appointments:Appointment[]):{reason:string}|{appointment:Appointment;weights:Weight[]} {
+  const matches=appointments.filter(a=>a.ref===c.ref&&a.method===(c.method??freightAccounts[c.code])&&a.point===c.point);
+  const detailed=matches.filter(a=>a.lines.length>0),enabled=detailed.filter(a=>a.enabled);
+  const candidates=enabled.length?enabled:detailed;
+  if(candidates.length!==1)return {reason:!matches.length?"预约号、派送方式或目的仓未匹配":candidates.length?"多个预约有排车明细，无法唯一确定收费趟次":"预约没有分柜排车明细"};
+  const appointment=candidates[0], weights=new Map<number,Weight>();
+  for(const l of appointment.lines){
+    if(!l.id||!l.container||!Number.isSafeInteger(l.pallets)||l.pallets!<=0)return {reason:"预约分柜明细缺少有效订单或正数排车板数"};
+    const w=weights.get(l.id)??{id:l.id,container:l.container,pallets:0};
+    w.pallets+=l.pallets!;weights.set(w.id,w);
+  }
+  return {appointment,weights:[...weights.values()]};
 }
 
 export function buildFreightPlan(charges:Charge[], totals:Record<string,number>, orders:Order[], appointments:Appointment[]):FreightPlan {
@@ -42,24 +57,10 @@ export function buildFreightPlan(charges:Charge[], totals:Record<string,number>,
       (group.byOrder[matches[0].id]??=[]).push({...base,container:matches[0].container,cents:c.cents,basis:`财务${c.leg}清单第 ${c.row} 行`});
       continue;
     }
-    const matches=appointments.filter(a=>a.ref===c.ref&&a.method===(c.method??freightAccounts[c.code])&&a.point===c.point);
-    const detailed=matches.filter(a=>a.lines.length>0);
-    const enabled=detailed.filter(a=>a.enabled);
-    const candidates=enabled.length?enabled:detailed;
-    if(candidates.length!==1){
-      hold(!matches.length?"预约号、派送方式或目的仓未匹配":candidates.length?"多个预约有排车明细，无法唯一确定收费趟次":"预约没有分柜排车明细");
-      continue;
-    }
-    const a=candidates[0], weights=new Map<number,{id:number;container:string;pallets:number}>();
-    if(a.lines.some(l=>!l.id||!l.container||!Number.isSafeInteger(l.pallets)||l.pallets!<=0)){
-      hold("预约分柜明细缺少有效订单或正数排车板数");continue;
-    }
-    for(const l of a.lines){
-      const w=weights.get(l.id!)??{id:l.id!,container:l.container!,pallets:0};
-      w.pallets+=l.pallets!;weights.set(w.id,w);
-    }
-    const total=[...weights.values()].reduce((s,w)=>s+w.pallets,0);
-    for(const w of allocate(c.cents,[...weights.values()]))
+    const stop=resolveFreightStop(c,appointments);
+    if("reason" in stop){hold(stop.reason);continue;}
+    const {appointment:a,weights}=stop,total=weights.reduce((s,w)=>s+w.pallets,0);
+    for(const w of allocateFreightCents(c.cents,weights))
       (group.byOrder[w.id]??=[]).push({...base,container:w.container,cents:w.cents,
         basis:`排车板数 ${w.pallets}/${total} · ${a.completed?"已送达":"财务已列费，未确认送达"}${!a.enabled?" · 预约已停用":""}${a.rejected||c.rejected?" · 拒收收费":""} · 财务第 ${c.row} 行`});
   }

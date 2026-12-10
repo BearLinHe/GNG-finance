@@ -40,7 +40,7 @@ export async function matchSavBook(book:SavWarehouseBook,source:string) {
 }
 const table=`create table if not exists sav_warehouse_periods(start_day date primary key,end_day date not null,
   digest text not null,ledger jsonb not null,confirmed boolean not null default false,created_at timestamptz not null default now())`;
-export async function stageSavLedgers(ledgers:SavLedger[],replacePreview=false) {
+export async function stageSavLedgers(ledgers:SavLedger[],replaceDigests?:ReadonlyMap<string,string>) {
   return withSystemClient(async c=>{
     await c.query("begin");
     try{
@@ -51,7 +51,7 @@ export async function stageSavLedgers(ledgers:SavLedger[],replacePreview=false) 
         const existing=await c.query("select digest,confirmed,start_day::text start,end_day::text as end from sav_warehouse_periods where start_day<=$2 and end_day>=$1",[l.start,l.end]);
         if(existing.rowCount){
           const old=existing.rows[0]; if(old.digest===digest)continue;
-          if(replacePreview && !old.confirmed && old.start===l.start && old.end===l.end){
+          if(replaceDigests?.get(l.start)===old.digest && !old.confirmed && old.start===l.start && old.end===l.end){
             await c.query("update sav_warehouse_periods set ledger=$1::jsonb,digest=$2 where start_day=$3",[json,digest,l.start]); continue;
           }
           throw new Error("已存在相同或重叠的 SAV 周期，不覆盖原数据："+l.start);

@@ -5,11 +5,13 @@ require.extensions[".ts"]=(m,p)=>m._compile(ts.transpileModule(fs.readFileSync(p
 }).outputText,p);
 require("@next/env").loadEnvConfig(process.cwd());
 const {readSavWarehouseBook}=require("../lib/sav-warehouse-book");
-const {matchSavBook,stageSavLedgers,readSavBills}=require("../lib/sav-warehouse-db");
+const {matchSavBook,stageSavLedgers,readSavBills,readSavLedgers}=require("../lib/sav-warehouse-db");
 const {savExpenseLines}=require("../lib/sav-warehouse-ledger");
 async function run(){
   const args=process.argv.slice(2),files=args.filter(a=>!a.startsWith("--"));
   if(!files.length)throw Error("请指定 SAV 损益表 .xlsx");
+  const replace=args.includes("--stage")&&args.includes("--replace-preview")?
+    new Map((await readSavLedgers()).filter(r=>!r.confirmed).map(r=>[r.ledger.start,r.digest])):undefined;
   const ledgers=[];
   for(const file of files){
     const book=new ExcelJS.Workbook();await book.xlsx.readFile(file);
@@ -32,6 +34,6 @@ async function run(){
       return [m.container,m.unload,income===null?"待核对":income/100,expense/100,income===null?"待核对":(income-expense)/100];
     })]);
   }
-  if(args.includes("--stage")){await stageSavLedgers(ledgers,args.includes("--replace-preview"));console.log("已保存预览，尚未确认入账");}
+  if(args.includes("--stage")){await stageSavLedgers(ledgers,replace);console.log("已保存预览，尚未确认入账");}
 }
 run().then(()=>process.exit(0)).catch(e=>{console.error(e.message);process.exit(1);});

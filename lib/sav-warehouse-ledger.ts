@@ -1,4 +1,5 @@
-import { buildFreightPlan, dray, type Appointment, type FreightPlan, type Order } from "./warehouse-freight-plan";
+import { dray, type Appointment, type FreightPlan, type Order } from "./warehouse-freight-plan";
+import {buildSavFreightPlan} from "./sav-multistop";
 import type { SavWarehouseBook } from "./sav-warehouse-book";
 
 export type SavMember = { id: number; container: string; unload: string };
@@ -19,7 +20,7 @@ export function planSavLedger(book:SavWarehouseBook,source:string,members:SavMem
     if(byRef(c.ref))return {...c,issue:"Shipment ID 和 Shipment Ref ID 对应不同预约"};
     return {...c,ref:c.alternate};
   });
-  const freight=buildFreightPlan(charges,book.totals,orders,appointments);
+  const freight=buildSavFreightPlan(charges,book.totals,orders,appointments);
   const allocated=Object.values(freight).reduce((s,g)=>s+g.totalCents,0)+book.shared.reduce((s,a)=>s+a.cents,0);
   if(allocated!==book.cost+book.expense)throw new Error("分配金额与总表不一致");
   return {start:book.start,end:book.end,cost:book.cost,expense:book.expense,source,shared:book.shared,
