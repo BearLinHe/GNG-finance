@@ -202,8 +202,7 @@ export async function getSavSourceAccounting(rawFilters: SavSourceFilters = {}):
       ? `AND o.operation_mode='unload' AND coalesce(o.status,'') NOT IN ('cancelled','canceled','已取消')
          AND EXISTS(SELECT 1 FROM public.order_detail od LEFT JOIN public.locations dl ON dl.location_id=od.delivery_location_id WHERE od.order_id=o.order_id AND ${privateDetail})`
       : "";
-    const orderWhere = `o.warehouse_id=1
-      AND ($1::date IS NULL OR o.pickup_date >= $1::date)
+    const orderWhere = `($1::date IS NULL OR o.pickup_date >= $1::date)
       AND ($2::date IS NULL OR o.pickup_date < $2::date + interval '1 day')
       AND ($3='' OR o.order_number ILIKE '%'||$3||'%' OR c.name ILIKE '%'||$3||'%')
       AND ($4='' OR c.name ILIKE '%'||$4||'%') ${scopeWhere}`;
@@ -291,7 +290,7 @@ export async function getSavSourceAccounting(rawFilters: SavSourceFilters = {}):
       notes: [
         filters.scope === "excel"
           ? "范围：Excel私仓口径，SAV拆柜订单中私仓及非亚马逊扣货／已放行货物；同趟范围外货物仍参与分摊。"
-          : "范围：CoreFlow SAV 仓库（warehouse_id=1）全部订单，包括拆柜、直送、亚马逊、未分类、无货物明细及未填提柜日期订单；归档、取消订单也列出并保留原状态。",
+          : "范围：CoreFlow SAV 源库全部订单，包括拆柜、直送、亚马逊、未分类、无货物明细及未填提柜日期订单；归档、取消订单也列出并保留原状态。",
         filters.scope === "excel"
           ? "收入沿用 Excel 核对口径：仅派送费 Delivery 和出库费 Pallets Out；分货、贴标、提拆、组合柜、仓储等费用排除。未知费用保留为待分类。"
           : "收入归集本柜全部有效USD账单，包含拆柜、直送、仓储及负数账单；账单总额与有效明细有差异时以单独调整行对齐。其他币种待核对，不直接折算为美元。",

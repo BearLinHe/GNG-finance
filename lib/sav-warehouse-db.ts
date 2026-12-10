@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { withSystemClient } from "./system-db";
 import { withSavReadonly } from "./sav-source-db";
+import { savUnloadScope as eligible } from "./sav-order-scope";
 import { planSavLedger, type SavBill, type SavLedger, type SavMember } from "./sav-warehouse-ledger";
 import type { SavWarehouseBook } from "./sav-warehouse-book";
 import type { Appointment, Order } from "./warehouse-freight-plan";
 
-const eligible="o.warehouse_id=1 and o.operation_mode='unload' and lower(trim(coalesce(o.status,''))) not in ('archived','cancelled','canceled','void','作废','已取消')";
 export async function matchSavBook(book:SavWarehouseBook,source:string) {
   const facts=await withSavReadonly(async c=>{
     const members=await c.query<SavMember>(`select o.order_id::int id,upper(trim(o.order_number)) container,min(ir.planned_unload_at)::date::text unload
@@ -32,7 +32,7 @@ export async function matchSavBook(book:SavWarehouseBook,source:string) {
   const ledger=planSavLedger(book,source,facts.members,facts.orders,facts.trips);
   for(const group of Object.values(ledger.freight)){
     for(const id of facts.outside){
-      for(const d of group.byOrder[id]||[])group.pending.push({...d,reason:"不属于已登记的 SAV 有效拆柜 · "+d.basis});
+      for(const d of group.byOrder[id]||[])group.pending.push({...d,reason:"关联源订单不是有效拆柜 · "+d.basis});
       delete group.byOrder[id];
     }
   }

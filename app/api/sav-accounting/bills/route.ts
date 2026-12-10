@@ -1,7 +1,7 @@
 import { NextRequest,NextResponse } from "next/server";
 import { withSavReadonly } from "@/lib/sav-source-db";
+import { savBillingScope as where } from "@/lib/sav-order-scope";
 export const dynamic="force-dynamic";
-const where="o.warehouse_id=1 and o.operation_mode in ('unload','direct_delivery') and lower(trim(coalesce(o.status,''))) not in ('archived','cancelled','canceled','作废','已取消')";
 const bill="lower(trim(coalesce(i.status,''))) not in ('void','voided','cancelled','canceled','作废','已取消')";
 export async function GET(req:NextRequest){
   const p=req.nextUrl.searchParams;
