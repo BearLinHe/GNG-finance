@@ -12,6 +12,7 @@ import {
 import { applyDomesticEntries,calculatePeriodLedgerExpenses } from "@/lib/profit-calculation";
 import {loadDomesticEntries} from "@/lib/domestic-profit-db";
 import {loadDirectCosts} from "@/lib/direct-cost-db";
+import {includesDirectDray} from "@/lib/direct-cost";
 
 import { loadPeriodAllocations } from "@/lib/container-period-expenses";
 
@@ -60,8 +61,7 @@ export async function GET(request: Request) {
     const freight = await loadOrderFreight(expenseStandards, [profile.sourceOrderId]);
     const base = calculatePeriodLedgerExpenses({
       ...expenseFacts,
-      directQuoteIncludesDray:profile.operationMode==="direct_delivery"&&direct[0]?.quote!==undefined
-        &&direct[0].container===profile.containerNumber.trim().toUpperCase(),
+      directQuoteIncludesDray:includesDirectDray(direct[0],profile),
       freight: freight.get(profile.sourceOrderId),
       operationMode: profile.operationMode,
       pickupDate: profile.pickupDate,

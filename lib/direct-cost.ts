@@ -3,7 +3,11 @@ import type {DirectQuote} from "./oak-direct-quote";
 
 export const feeLabels={delivery:"派送费",redelivery:"二次派送费",unloading:"卸货费"} as const;
 export type DirectCost = {orderId:number; container:string; destination:string; cents:number; file:string; sheet:string; row:number; invoice:string; beforeUnload?:boolean;
-  quote?:DirectQuote; reviewedFees?:{mode:"unload"|"direct_delivery";lines:SalesFee[]}|null};
+  quote?:DirectQuote; confirmedBase?:{destination:string;cents:number;basis:string}; reviewedFees?:{mode:"unload"|"direct_delivery";lines:SalesFee[]}|null};
+export function includesDirectDray(cost:DirectCost|undefined,order:{sourceOrderId:number;containerNumber:string;operationMode:string|null}) {
+  return order.operationMode==="direct_delivery" && cost?.orderId===order.sourceOrderId &&
+    cost.container===order.containerNumber.trim().toUpperCase() && !!(cost.confirmedBase||cost.quote);
+}
 export function validFeeTotal(cost:DirectCost){
   const lines=cost.reviewedFees?.lines;
   return Array.isArray(lines)&&lines.length>0&&lines.length<=3&&lines.every(f=>f&&Object.hasOwn(feeLabels,f.kind)&&Number.isSafeInteger(f.cents)&&f.cents>0)&&

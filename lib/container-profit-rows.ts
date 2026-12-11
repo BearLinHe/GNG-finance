@@ -2,6 +2,7 @@ import { loadPeriodAllocations } from './container-period-expenses';
 import { applyDomesticEntries,calculatePeriodLedgerExpenses } from './profit-calculation';
 import {loadDomesticEntries} from './domestic-profit-db';
 import {loadDirectCosts} from './direct-cost-db';
+import {includesDirectDray} from './direct-cost';
 import type { SourceInitialBill } from './source-db';
 import { loadOrderFreight, type ExpenseStandard } from './system-db';
 
@@ -18,8 +19,7 @@ export async function priceContainerRows<T extends LedgerOrder>(sourceRows: T[],
   return sourceRows.map(row => {
     const expense = applyDomesticEntries(calculatePeriodLedgerExpenses({
       directRejectionUnload: row.directRejectionUnload, freight: freight.get(row.sourceOrderId), operationMode: row.operationMode,
-      directQuoteIncludesDray:row.operationMode==="direct_delivery"&&directByOrder.get(row.sourceOrderId)?.quote!==undefined
-        &&directByOrder.get(row.sourceOrderId)?.container===row.containerNumber.trim().toUpperCase(),
+      directQuoteIncludesDray:includesDirectDray(directByOrder.get(row.sourceOrderId),row),
       pickupDate: row.pickupDate, unloadDate: row.unloadDate,
       monthlyAllocationContainerCount: 0, monthlyAllocationPosition: 0, periodAllocations: allocationsFor(row.sourceOrderId)
     }, standards),row,domestic.filter(e=>e.orderId===row.sourceOrderId),directByOrder.get(row.sourceOrderId));

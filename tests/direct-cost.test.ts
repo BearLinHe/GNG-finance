@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import {openSalesWorkbook} from "../lib/domestic-sales-workbook";
-import {checkDirectCosts,directCostSheet} from "../lib/direct-cost";
+import {checkDirectCosts,directCostSheet,includesDirectDray} from "../lib/direct-cost";
 import {applyDomesticEntries} from "../lib/profit-calculation";
 import type {SalesTab} from "../lib/domestic-profit";
 import type {SourceInvoiceSummary} from "../lib/source-db";
@@ -72,6 +72,26 @@ test("explicitly reviewed rows do not become importable, including on a repeat u
   assert.equal(checkDirectCosts(tab,[source],[],[skip])[0].status,"excluded");
   assert.equal(checkDirectCosts(tab,[source],[],[{...skip,cents:50000}])[0].status,"review");
   assert.equal(checkDirectCosts(tab,[source],[],[{...skip,invoice:"OTHER"}])[0].status,"ready");
+});
+test("an approved all-in price replaces only the same direct order's base, not its sales share",()=>{
+  const order={sourceOrderId:1,containerNumber:"BOX",operationMode:"direct_delivery",sourceInvoices:[{invoiceStatus:"approved"}]};
+  const base={expenseLines:[],expenses:[],totalExpense:0,hasAllocatedCosts:false};
+  const share={...cost,id:"s",billCents:144000,cents:22000};
+  for(const cents of [55000,104000,131300]){
+    const confirmedBase={cents,destination:"收货地址",basis:"按柜确认的计价依据"};
+    const saved={...cost,quote,confirmedBase};
+    const calc=applyDomesticEntries(base,order,[share],saved);
+    assert.equal(calc.hasAllocatedCosts,true);
+    assert.deepEqual(calc.expenseLines.map(l=>l.amount),[cents/100,220]);
+    assert.equal(calc.expenseLines[0].condition,confirmedBase.basis);
+    assert.equal(calc.expenseLines[0].warehousePoint,confirmedBase.destination);
+    assert.equal(includesDirectDray(saved,order),true);
+    for(const other of [{...order,sourceOrderId:2},{...order,containerNumber:"OTHER"},{...order,operationMode:"unload"}]){
+      assert.equal(includesDirectDray(saved,other),false);
+      assert.ok(!applyDomesticEntries(base,other,[],saved).expenseLines.some(l=>l.matched));
+    }
+    assert.equal(applyDomesticEntries(base,order,[],saved).hasAllocatedCosts,false);
+  }
 });
 test("reviewed unload fees are preserved; direct delivery is never charged on top of the quote",()=>{
   const fees=[{kind:"redelivery" as const,cents:42000},{kind:"unloading" as const,cents:20000}];

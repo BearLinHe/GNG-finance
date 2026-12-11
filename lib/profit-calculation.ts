@@ -459,10 +459,11 @@ export function applyDomesticEntries<TInvoice extends {invoiceStatus: string}>(b
   if(!registered.length&&!direct&&!beforeUnload&&!cost?.reviewedFees)return base;
   const lines=[...base.expenseLines];
   if(direct){
-    const quote=cost?.quote, amount=quote?directQuoteCents(quote)/100:0;
-    lines.push({key:"direct-container-base",category:"transport",standardName:"直送基础成本（仓点标准）",
-      condition:quote?quoteBasis(quote):"未匹配到适用的仓点报价，不使用销售表成本价",
-      warehousePoint:quote?.destination??cost?.destination??null,quantity:quote?1:0,matched:!!quote,unitAmount:amount,amount});
+    const fixed=cost?.confirmedBase,quote=cost?.quote,matched=!!(fixed||quote);
+    const amount=(fixed?.cents??(quote?directQuoteCents(quote):0))/100;
+    lines.push({key:"direct-container-base",category:"transport",standardName:fixed?"直送基础成本（按柜确认）":"直送基础成本（仓点标准）",
+      condition:fixed?.basis??(quote?quoteBasis(quote):"未匹配到适用的仓点报价，不使用销售表成本价"),
+      warehousePoint:fixed?.destination??quote?.destination??cost?.destination??null,quantity:matched?1:0,matched,unitAmount:amount,amount});
     if(!registered.length)lines.push({key:"domestic-share-pending",category:"domestic",standardName:"国内利润分成",
       condition:"尚未匹配到本柜的 OAK 销售表国内利润记录",warehousePoint:null,quantity:0,matched:false,unitAmount:0,amount:0});
   }

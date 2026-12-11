@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import {withSystemClient} from "./system-db";
 import {findOakDomesticContainers,oakHeaderOnlyDirectIds} from "./source-db";
-import {directCostOrderIds} from "./direct-cost-db";
+import {confirmedBasesRevision,directCostOrderIds} from "./direct-cost-db";
 import {checkSales,type DomesticEntry,type SalesTab,type SaleSelection} from "./domestic-profit";
 
 const exists=async(c:PoolClient)=>Boolean((await c.query("select to_regclass('oak_domestic_profit') as tbl")).rows[0].tbl);
@@ -20,7 +20,7 @@ export const domesticLedgerScope=async ()=>{
   const directIds=await directCostOrderIds(c);
   const hasQuotes=(await c.query("select to_regclass('oak_direct_quote_sheets') as tbl")).rows[0].tbl;
   const quote=hasQuotes?(await c.query("select min(starts_on)::text since,string_agg(version,',' order by starts_on) revision from oak_direct_quote_sheets")).rows[0]:null;
-  return {since:quote?.since as string|null,revision:`${scope.revision}:${directIds.length}:${quote?.revision??""}`,orderIds:[...scope.orderIds,...directIds]};
+  return {since:quote?.since as string|null,revision:`${scope.revision}:${directIds.length}:${quote?.revision??""}:${await confirmedBasesRevision(c)}`,orderIds:[...scope.orderIds,...directIds]};
   });
   const headerOnly=state.since?await oakHeaderOnlyDirectIds(state.since):[];
   return {revision:state.revision,orderIds:[...new Set([...state.orderIds,...headerOnly])]};

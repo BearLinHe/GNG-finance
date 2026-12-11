@@ -8,6 +8,9 @@ import type {DirectCost} from "./direct-cost";
 const fields=`order_id as "orderId",container,destination,cents::float8 as cents,source_file as file,source_sheet as sheet,source_row as row,invoice,
   (to_jsonb(t)->>'before_unload')::boolean is true as "beforeUnload",to_jsonb(t)->'reviewed_fees' as "reviewedFees"`;
 const exists=async(c:PoolClient)=>Boolean((await c.query("select to_regclass('oak_direct_container_cost') as tbl")).rows[0].tbl);
+const hasConfirmedBases=async(c:PoolClient)=>Boolean((await c.query("select to_regclass('oak_direct_confirmed_bases') as tbl")).rows[0].tbl);
+export const confirmedBasesRevision=async(c:PoolClient)=>await hasConfirmedBases(c)?
+  (await c.query("select md5(string_agg(to_jsonb(b)::text,',' order by order_id)) as revision from oak_direct_confirmed_bases b")).rows[0].revision??"":"";
 async function read(c:PoolClient,ids:number[]) {
   if(!ids.length||!await exists(c))return [];
   return (await c.query<DirectCost>(`select ${fields} from oak_direct_container_cost t where order_id=any($1::int[])`,[ids])).rows;
@@ -24,6 +27,15 @@ export async function loadDirectCosts(ids:number[],directIds:number[]=[]) {
   if(!ids.length)return [];
   const {saved,rates}=await withSystemClient(async c=>{
     const saved=await read(c,ids),rates=await quoteRates(c);
+    if(saved.length&&await hasConfirmedBases(c)){
+      const {rows}=await c.query<{order_id:number;container:string}&NonNullable<DirectCost["confirmedBase"]>>(
+        "select order_id,container,destination,cents,basis from oak_direct_confirmed_bases where order_id=any($1::int[])",[ids]);
+      const byId=new Map(rows.map(r=>[r.order_id,r]));
+      for(const row of saved){
+        const b=byId.get(row.orderId);
+        if(b?.container===row.container)row.confirmedBase={destination:b.destination,cents:b.cents,basis:b.basis};
+      }
+    }
     if(rates.length&&saved.length){
       const apps=await c.query<{order_id:number;version:string;destination:string}>(`select order_id,version,destination
         from oak_direct_quote_applications where order_id=any($1::int[])`,[saved.map(r=>r.orderId)]);
@@ -40,7 +52,7 @@ export async function loadDirectCosts(ids:number[],directIds:number[]=[]) {
   });
   if(!rates.length)return saved;
   const byId=new Map(saved.map(r=>[r.orderId,r]));
-  const targets=await oakDirectQuoteTargets(directIds.filter(id=>!byId.get(id)?.quote),rates[rates.length-1].startsOn);
+  const targets=await oakDirectQuoteTargets(directIds.filter(id=>!byId.get(id)?.quote&&!byId.get(id)?.confirmedBase),rates[rates.length-1].startsOn);
   for(const target of targets){
     const quote=matchDirectQuote(target,rates);
     if(!quote)continue;
