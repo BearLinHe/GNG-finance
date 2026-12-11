@@ -22,7 +22,7 @@ export async function previewWarehouseUpload(buffer:Buffer, source:string){
   const {charges,totals}=freightInput;
   const facts=await freightSourceFacts([...new Set(charges.flatMap(c=>c.container?[c.container]:[]))],
     [...new Set(charges.filter(c=>!c.container).map(c=>c.ref))]);
-  const plan=buildFreightPlan(charges,totals,facts.orders,facts.appointments);
+  const plan=buildFreightPlan(charges,totals,facts.orders,facts.appointments,{combinePaidPickupInvoices:true});
   const groups=Object.fromEntries(Object.entries(plan).map(([code,g])=>[code,{...g,
     revision:createHash("sha256").update(JSON.stringify(g)).digest("hex")}]));
   const period=summary.period;

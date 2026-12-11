@@ -6,7 +6,8 @@ export type Charge = { code:string; row:number; ref:string; cents:number; point?
 export type Order = {id:number; container:string; mbl:string|null; day:string|null};
 export type Appointment = {id:string; ref:string; method:string; point:string; enabled:boolean; completed:boolean; rejected:boolean;
   lines:{id:number|null; container:string|null; pallets:number|null}[]};
-type Detail = FreightLine & {row:number; invoiceId?:string; paidAt?:string};
+type Payment = {row:number; invoiceId:string; paidAt:string; cents:number};
+type Detail = FreightLine & {row:number; invoiceId?:string; paidAt?:string; payments?:Payment[]};
 export type Held = {ref:string; cents:number; reason:string; row:number; point?:string; container?:string; invoiceId?:string; paidAt?:string};
 export type Allocation = {totalCents:number; byOrder:Record<string,Detail[]>; pending:Held[]};
 export type FreightPlan = Record<string,Allocation>;
@@ -38,18 +39,40 @@ export function resolveFreightStop(c:Charge,appointments:Appointment[]):{reason:
   return {appointment,weights:[...weights.values()]};
 }
 
-export function buildFreightPlan(charges:Charge[], totals:Record<string,number>, orders:Order[], appointments:Appointment[]):FreightPlan {
+function pickupPayments(rows:Charge[]):Payment[]|string {
+  const invoices=new Set<string>(),payments:Payment[]=[];
+  for(const r of rows){
+    if(r.issue||!r.ref||!r.point||r.point!==rows[0].point||r.method!==rows[0].method)
+      return "同一自提预约的明细不完整或目的仓、派送方式不一致";
+    const invoiceId=r.invoiceId?.trim(),paidAt=r.paidAt?.trim();
+    if(!invoiceId||!paidAt||!Number.isFinite(Date.parse(paidAt.replace(/\[[^\]]+\]$/,"")))||r.cents<=0)
+      return "同一自提预约有多笔费用，缺少独立的发票号、付款日期或正数金额";
+    if(invoices.has(invoiceId.toUpperCase()))return "同一自提预约内发票号重复，不能重复分摊";
+    invoices.add(invoiceId.toUpperCase());payments.push({row:r.row,invoiceId,paidAt,cents:r.cents});
+  }
+  return payments;
+}
+
+export function buildFreightPlan(charges:Charge[], totals:Record<string,number>, orders:Order[], appointments:Appointment[],
+  options:{combinePaidPickupInvoices?:boolean}={}):FreightPlan {
   const plan:FreightPlan=Object.fromEntries(Object.entries(totals).map(([code,totalCents])=>[code,{totalCents,byOrder:{},pending:[]}]));
   const key=(c:Charge)=>JSON.stringify([c.code,c.leg,c.container??c.ref]);
-  const counts=new Map<string,number>();
-  for(const c of charges)counts.set(key(c),(counts.get(key(c))??0)+1);
+  const byKey=new Map<string,Charge[]>();
+  for(const c of charges){const k=key(c),rows=byKey.get(k)??[];rows.push(c);byKey.set(k,rows);}
   for(const c of charges){
     const group=plan[c.code];
     if(!group)throw new Error("运费明细缺少对应科目："+c.code);
     const base={row:c.row,ref:c.ref,point:c.point,invoiceId:c.invoiceId,paidAt:c.paidAt};
     const hold=(reason:string)=>group.pending.push({...base,cents:c.cents,container:c.container,reason});
     if(c.issue){hold(c.issue);continue;}
-    if(counts.get(key(c))!==1){hold("财务清单内重复，需区分收费趟次");continue;}
+    const rows=byKey.get(key(c))!;
+    let payments:Payment[]|undefined;
+    if(rows.length>1){
+      if(c.code!==pickup||!options.combinePaidPickupInvoices){hold("财务清单内重复，需区分收费趟次");continue;}
+      const result=pickupPayments(rows);
+      if(typeof result==="string"){hold(result);continue;}
+      payments=result;
+    }
     if(c.code===dray){
       let matches=orders.filter(o=>o.container===c.container);
       if(matches.length>1)matches=matches.filter(o=>c.mbl&&o.mbl===c.mbl&&(!c.orderDay||o.day===c.orderDay));
@@ -59,10 +82,16 @@ export function buildFreightPlan(charges:Charge[], totals:Record<string,number>,
     }
     const stop=resolveFreightStop(c,appointments);
     if("reason" in stop){hold(stop.reason);continue;}
+    // Hold unresolved invoices individually above; split a verified appointment only once.
+    if(payments&&c!==rows[0])continue;
     const {appointment:a,weights}=stop,total=weights.reduce((s,w)=>s+w.pallets,0);
-    for(const w of allocateFreightCents(c.cents,weights))
-      (group.byOrder[w.id]??=[]).push({...base,container:w.container,cents:w.cents,
-        basis:`排车板数 ${w.pallets}/${total} · ${a.completed?"已送达":"财务已列费，未确认送达"}${!a.enabled?" · 预约已停用":""}${a.rejected||c.rejected?" · 拒收收费":""} · 财务第 ${c.row} 行`});
+    const cents=payments?payments.reduce((s,p)=>s+p.cents,0):c.cents;
+    const evidence=payments?payments.map(p=>`财务第 ${p.row} 行 发票 ${p.invoiceId} $${(p.cents/100).toFixed(2)}`).join(" + "):`财务第 ${c.row} 行`;
+    const source=payments?{...base,invoiceId:payments.map(p=>p.invoiceId).join(" / "),paidAt:payments.map(p=>p.paidAt).join(" / "),payments}:base;
+    const rejected=a.rejected||rows.some(r=>r.rejected);
+    for(const w of allocateFreightCents(cents,weights))
+      (group.byOrder[w.id]??=[]).push({...source,container:w.container,cents:w.cents,
+        basis:`排车板数 ${w.pallets}/${total} · ${a.completed?"已送达":"财务已列费，未确认送达"}${!a.enabled?" · 预约已停用":""}${rejected?(payments?" · 预约标记拒收":" · 拒收收费"):""} · ${evidence}`});
   }
   for(const [code,g] of Object.entries(plan)){
     const sum=[...Object.values(g.byOrder).flat(),...g.pending].reduce((s,l)=>s+l.cents,0);

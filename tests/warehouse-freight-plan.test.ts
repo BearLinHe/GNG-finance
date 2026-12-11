@@ -54,3 +54,36 @@ test("自提拒收已收费且送达完成仍按排车板数计费，保留付�
   assert.equal(g.pending.length,0);assert.match(g.byOrder[20][0].basis,/拒收收费/);
   assert.equal(g.byOrder[20][0].invoiceId,"paid-01");
 });
+
+const paidPickup:Charge[]=[
+  {...charge,code:pickup,row:51,cents:17440,invoiceId:"I51",paidAt:"2026-09-10T11:06:16.212+08:00[Asia/Shanghai]"},
+  {...charge,code:pickup,row:135,cents:41997,invoiceId:"I135",paidAt:"2026-08-26"}
+];
+const pickupTrip={...trip,method:"自提",completed:false,rejected:true};
+function oakPickup(rows:Charge[],appointments:Appointment[]=[pickupTrip]){
+  return buildFreightPlan(rows,{[pickup]:rows.reduce((s,r)=>s+r.cents,0)},[],appointments,{combinePaidPickupInvoices:true})[pickup];
+}
+test("OAK pools distinct paid invoices and counts one pallet split per pickup appointment",()=>{
+  const single=oakPickup(paidPickup,[{...pickupTrip,lines:[{id:10,container:"A",pallets:27}]}]);
+  assert.equal(single.pending.length,0);assert.equal(single.byOrder[10].length,1);
+  const line=single.byOrder[10][0];
+  assert.equal(line.cents,59437);assert.match(line.basis,/27\/27/);
+  assert.deepEqual(line.payments,paidPickup.map(({row,cents,invoiceId,paidAt})=>({row,cents,invoiceId,paidAt})));
+  // Two one-cent invoices split across two equal containers: pool first to avoid a two-cent rounding bias.
+  const small=paidPickup.map(r=>({...r,cents:1})),equal={...pickupTrip,lines:trip.lines.slice(1)};
+  const run=()=>oakPickup(small,[equal]);
+  assert.deepEqual(Object.values(run().byOrder).map(xs=>xs.map(x=>x.cents)),[[1],[1]]);
+  assert.deepEqual(run(),run());
+  assert.equal(buildFreightPlan(paidPickup,{[pickup]:59437},[],[pickupTrip])[pickup].pending.length,2);
+});
+test("OAK keeps each invoice pending when the group lacks unique paid evidence or an unambiguous dispatch",()=>{
+  for(const change of [{invoiceId:" i51 "},{invoiceId:""},{paidAt:""},{paidAt:"unpaid"},{cents:0},
+    {point:"SCK1"},{issue:"数据不完整"}]){
+    const rows=[paidPickup[0],{...paidPickup[1],...change}],g=oakPickup(rows);
+    assert.deepEqual(g.byOrder,{});assert.deepEqual(g.pending.map(p=>[p.row,p.cents]),rows.map(r=>[r.row,r.cents]));
+  }
+  for(const appointments of [[],[pickupTrip,{...pickupTrip,id:"2"}]]){
+    const g=oakPickup(paidPickup,appointments);
+    assert.equal(g.pending.length,2);assert.deepEqual(g.byOrder,{});
+  }
+});
