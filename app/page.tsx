@@ -37,6 +37,7 @@ import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
 import SavWarehouse from "./sav-warehouse";
 import SavSourceBills from "./sav-source-bills";
+import SavDirectProfits from "./sav-direct-profits";
 import SavDirectRateStandards from "./sav-direct-rate-standards";
 import ContainerDestinationMix, { DestinationMixCell, DestinationMixDialog } from "./container-destination-mix";
 import ContainerExpenseBreakdown from "./container-expense-breakdown";
@@ -1096,7 +1097,7 @@ export default function Home() {
       : "支出标准";
   const pageSubtitle =
     !navigationReady ? "" : activeModule === "sav"
-      ? savLegacy ? "订单收入与运输测算依据" : tab === "fees" ? "周期实账与单柜支出标准" : tab === "container" && containerKind==="unload" ? "拆柜收入汇总源系统有效账单，仓库支出按柜号和拆柜周期核算" : "按柜号汇总 SAV 源系统有效账单"
+      ? savLegacy ? "订单收入与运输测算依据" : tab === "fees" ? "周期实账与单柜支出标准" : tab === "container" ? containerKind==="unload" ? "拆柜收入汇总源系统有效账单，仓库支出按柜号和拆柜周期核算" : "源账单收入 · SAV 目的仓报价 · 单柜直送成本" : "按柜号汇总 SAV 源系统有效账单"
       : activeModule === "oak-transport"
       ? ""
       : tab === "initial"
@@ -1578,8 +1579,8 @@ export default function Home() {
             <span>{pageTitle}</span>
           </div>
           <div className="top-actions">
-            {activeModule==="sav"&&<button className="button ghost" onClick={()=>setSavLegacy(v=>!v)}>{savLegacy?"返回单柜核算":"运输测算"}</button>}
-            {activeModule==="sav"&&!savLegacy&&tab==="container"&&containerKind==="unload"&&<button className="button ghost" onClick={()=>setSavProfitRevision(n=>n+1)}><RefreshCw size={16}/>刷新</button>}
+            {activeModule==="sav"&&(savLegacy||(tab==="fees"&&standardCategory==="transport"))&&<button className="button ghost" onClick={()=>setSavLegacy(v=>!v)}>{savLegacy?"返回支出标准":"运输测算"}</button>}
+            {activeModule==="sav"&&!savLegacy&&tab==="container"&&<button className="button ghost" onClick={()=>setSavProfitRevision(n=>n+1)}><RefreshCw size={16}/>刷新</button>}
             {navigationReady && activeModule === "external" && tab !== "fees" ? <button className="button ghost" onClick={() => void loadCurrentTab(true)} disabled={loading}>
               <RefreshCw size={16} />
               刷新
@@ -1595,7 +1596,14 @@ export default function Home() {
           </div>
         </div>
 
-        {!navigationReady ? <div className="muted" role="status">读取中...</div> : activeModule === "sav" ? (savLegacy?<SavContainerAccounting/>:tab==="initial"||tab==="container"&&containerKind==="direct_delivery"?<SavSourceBills key={tab+initialKind+containerKind} kind={tab==="initial"?initialKind:containerKind} profit={tab==="container"}/>:tab==="fees"&&standardCategory==="transport"?<SavDirectRateStandards/>:tab==="fees"&&standardCategory==="domestic"?<section className="panel"><div className="panel-head"><h2 className="panel-title">{expenseCategoryLabels[standardCategory]}明细</h2></div><p className="inspector-empty">暂无已登记的 SAV {expenseCategoryLabels[standardCategory]}</p></section>:<SavWarehouse revision={savProfitRevision} key={tab} expenses={tab==="fees"}/>) : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
+        {!navigationReady ? <div className="muted" role="status">读取中...</div> : activeModule === "sav" ? (
+          savLegacy?<SavContainerAccounting/>:
+          tab==="initial"?<SavSourceBills key={initialKind} kind={initialKind}/>:
+          tab==="container"&&containerKind==="direct_delivery"?<SavDirectProfits revision={savProfitRevision}/>:
+          tab==="fees"&&standardCategory==="transport"?<SavDirectRateStandards/>:
+          tab==="fees"&&standardCategory==="domestic"?<section className="panel"><div className="panel-head"><h2 className="panel-title">{expenseCategoryLabels[standardCategory]}明细</h2></div><p className="inspector-empty">暂无已登记的 SAV {expenseCategoryLabels[standardCategory]}</p></section>:
+          <SavWarehouse revision={savProfitRevision} key={tab} expenses={tab==="fees"}/>
+        ) : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
         {tab === "fees" ? <OperatingStandards key={standardCategory} category={standardCategory} onSaved={() => containerProfitsCache.clear()} /> : null}
 
         {tab === "fees" ? null : tab === "initial" ? (

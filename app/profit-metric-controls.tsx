@@ -20,11 +20,11 @@ export function ProfitSortHeader({metric, query, onChange,site="oak"}: Controls 
   </button>;
 }
 
-export function ProfitMetricFilters({query, onChange,site="oak"}: Controls) {
+export function ProfitMetricFilters({query, onChange,site="oak",metrics=profitMetrics}: Controls & {metrics?:readonly ProfitMetric[]}) {
   const labels=metricLabels(site);
   const id = useId();
   return <div className={styles.filters} role="group" aria-label="占比和盈亏筛选">
-    {profitMetrics.map(metric => {
+    {metrics.map(metric => {
       const {op, value} = query[metric];
       const set = (changes: Partial<ProfitMetricQuery[typeof metric]>) =>
         onChange({...query, [metric]: {...query[metric], ...changes}});

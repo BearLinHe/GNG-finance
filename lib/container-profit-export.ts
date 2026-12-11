@@ -7,6 +7,7 @@ export type ExportFreight = { truck: FreightTotal; pickup: FreightTotal };
 export type ProfitExportRow = {
   id: number; container: string; customer: string|null; nonAmazonPct: number|null; business: string;
   income: number|null; expense: number|null; profit: number|null; freight: ExportFreight;
+  directQuote?:{point:string; cents:number|null; deliveryCents:number|null; start:string|null; note:string};
 };
 
 // Use only the container's share on a charged line, never the trip total or a manual allocation weight.
