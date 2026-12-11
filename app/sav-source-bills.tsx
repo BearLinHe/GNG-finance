@@ -4,8 +4,9 @@ import { ChevronLeft,ChevronRight,Search } from "lucide-react";
 import {DestinationMixCell,DestinationMixDialog} from "./container-destination-mix";
 import {defaultProfitMetricQuery,writeProfitMetricQuery,type ProfitMetricQuery} from "@/lib/profit-metrics";
 import {ProfitMetricFilters,ProfitSortHeader} from "./profit-metric-controls";
+import {savDrayCents,savMarkupPercent,type SavDirectEstimate} from "@/lib/sav-direct-price";
 type Bill={invoice:string;cents:number|null;currency:string;status:string};
-type Result={total:number;rows:{id:number;container:string;customer:string;pickup:string;bills:Bill[];nonAmazonPct?:number|null}[]};
+type Result={total:number;rows:{id:number;container:string;customer:string;pickup:string;bills:Bill[];nonAmazonPct?:number|null;directEstimate?:SavDirectEstimate}[]};
 const usd=(c:number)=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(c/100);
 export default function SavSourceBills({kind,profit=false}:{kind:string;profit?:boolean}){
   const [data,setData]=useState<Result|null>(null),[q,search]=useState(""),[page,setPage]=useState(1),[err,setErr]=useState("");
@@ -24,10 +25,10 @@ export default function SavSourceBills({kind,profit=false}:{kind:string;profit?:
   <div className="grid container-profit-grid"><section className="panel"><div className="panel-head"><h2 className="panel-title">{profit?"直送单柜盈亏":"源系统有效账单"}</h2><span className="panel-context">{data?data.total+" 柜":"读取中…"}</span></div>
   <div className="table-wrap"><table className="initial-table sav-warehouse-table"><thead><tr><th>柜号 / 客户</th>
     {profit&&<th><ProfitSortHeader site="sav" metric="nonAmazonPct" query={metrics} onChange={changeMetrics}/></th>}
-    <th>提柜日期</th><th>账单明细</th><th>账单收入</th>{profit&&<><th>直送支出</th><th><ProfitSortHeader metric="netProfit" query={metrics} onChange={changeMetrics}/></th></>}</tr></thead><tbody>
+    <th>提柜日期</th><th>账单明细</th><th>账单收入</th>{profit&&<><th>直送基础成本（试算）</th><th><ProfitSortHeader metric="netProfit" query={metrics} onChange={changeMetrics}/></th></>}</tr></thead><tbody>
   {data?.rows.map(r=><tr key={r.id}><td>{profit?<DestinationMixCell site="sav" container={r.container} customer={r.customer} onOpen={()=>select(r)}/>:<><strong>{r.container}</strong><small>{r.customer}</small></>}</td>
     {profit&&<td>{r.nonAmazonPct==null?"—":r.nonAmazonPct.toFixed(1)+"%"}</td>}
-    <td>{r.pickup||"—"}</td><td>{r.bills.length?<details><summary>{r.bills.length} 张账单</summary>{r.bills.map((b,i)=><p key={i}>{b.invoice} · {b.currency} {b.cents===null?"待核对":(b.cents/100).toFixed(2)}</p>)}</details>:"无有效账单"}</td><td>{r.bills.length&&r.bills.every(b=>b.currency==="USD"&&b.cents!==null)?usd(r.bills.reduce((s,b)=>s+b.cents!,0)):"待核算"}</td>{profit&&<><td>未登记直送成本</td><td>待核算</td></>}</tr>)}
+    <td>{r.pickup||"—"}</td><td>{r.bills.length?<details><summary>{r.bills.length} 张账单</summary>{r.bills.map((b,i)=><p key={i}>{b.invoice} · {b.currency} {b.cents===null?"待核对":(b.cents/100).toFixed(2)}</p>)}</details>:"无有效账单"}</td><td>{r.bills.length&&r.bills.every(b=>b.currency==="USD"&&b.cents!==null)?usd(r.bills.reduce((s,b)=>s+b.cents!,0)):"待核算"}</td>{profit&&<><td>{r.directEstimate&&"totalCents" in r.directEstimate?<><strong>{usd(r.directEstimate.totalCents)}</strong><small>{r.directEstimate.point} · ({usd(r.directEstimate.deliveryCents)} + {usd(savDrayCents)}) × {1+savMarkupPercent/100}</small></>:<>待核价<small>{r.directEstimate?.reason}</small></>}</td><td>待核算</td></>}</tr>)}
   {data&&!data.rows.length&&<tr><td colSpan={profit?7:4}>没有符合条件的柜号</td></tr>}</tbody></table></div>
   <div className="pagination"><button className="button ghost" disabled={page===1} aria-label="上一页" onClick={()=>setPage(page-1)}><ChevronLeft size={15}/></button><span>第 {page} 页</span><button className="button ghost" disabled={!data||page*50>=data.total} aria-label="下一页" onClick={()=>setPage(page+1)}><ChevronRight size={15}/></button></div></section></div>
   {profit&&selected&&<DestinationMixDialog key={selected.id} site="sav" id={selected.id} container={selected.container} close={()=>select(null)}/>}</>;

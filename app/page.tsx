@@ -37,6 +37,7 @@ import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
 import SavWarehouse from "./sav-warehouse";
 import SavSourceBills from "./sav-source-bills";
+import SavDirectRateStandards from "./sav-direct-rate-standards";
 import ContainerDestinationMix, { DestinationMixCell, DestinationMixDialog } from "./container-destination-mix";
 import ContainerExpenseBreakdown from "./container-expense-breakdown";
 import { oakExpenseDisplayLine } from "@/lib/container-expense-groups";
@@ -1594,7 +1595,7 @@ export default function Home() {
           </div>
         </div>
 
-        {!navigationReady ? <div className="muted" role="status">读取中...</div> : activeModule === "sav" ? (savLegacy?<SavContainerAccounting/>:tab==="initial"||tab==="container"&&containerKind==="direct_delivery"?<SavSourceBills key={tab+initialKind+containerKind} kind={tab==="initial"?initialKind:containerKind} profit={tab==="container"}/>:tab==="fees"&&standardCategory!=="warehouse"?<section className="panel"><div className="panel-head"><h2 className="panel-title">{expenseCategoryLabels[standardCategory]}明细</h2></div><p className="inspector-empty">暂无已登记的 SAV {expenseCategoryLabels[standardCategory]}</p></section>:<SavWarehouse revision={savProfitRevision} key={tab} expenses={tab==="fees"}/>) : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
+        {!navigationReady ? <div className="muted" role="status">读取中...</div> : activeModule === "sav" ? (savLegacy?<SavContainerAccounting/>:tab==="initial"||tab==="container"&&containerKind==="direct_delivery"?<SavSourceBills key={tab+initialKind+containerKind} kind={tab==="initial"?initialKind:containerKind} profit={tab==="container"}/>:tab==="fees"&&standardCategory==="transport"?<SavDirectRateStandards/>:tab==="fees"&&standardCategory==="domestic"?<section className="panel"><div className="panel-head"><h2 className="panel-title">{expenseCategoryLabels[standardCategory]}明细</h2></div><p className="inspector-empty">暂无已登记的 SAV {expenseCategoryLabels[standardCategory]}</p></section>:<SavWarehouse revision={savProfitRevision} key={tab} expenses={tab==="fees"}/>) : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
         {tab === "fees" ? <OperatingStandards key={standardCategory} category={standardCategory} onSaved={() => containerProfitsCache.clear()} /> : null}
 
         {tab === "fees" ? null : tab === "initial" ? (
