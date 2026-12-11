@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import ExcelJS from "exceljs";
 import { parseWarehouseWorkbook } from "../lib/warehouse-expense-import";
+import { readFreightCharges } from "../lib/warehouse-freight-workbook";
+import { dray, truck, pickup, buildFreightPlan } from "../lib/warehouse-freight-plan";
 import { accountingPeriod, currentAccountingPeriod, registeredWarehousePeriods, accountTotal, checkWarehouseChanges, validatePeriod, validateAccountRows } from "../lib/warehouse-accounts";
 import { periodExpenseInput } from "../lib/period-expense-input";
 
@@ -16,6 +18,27 @@ async function workbook(data: unknown[][], period?: string, storage?:unknown[][]
 }
 const rentRows=[["107.3.3",151087.66],["107.1.3",45400],["107.1.4.2",23467.5]];
 const storageHeader=["部门","客户","Invoice #","Invc金额","支票金额"];
+test("September freight tabs use the expense register and the date from each container block",()=>{
+  const book=new ExcelJS.Workbook(),s=book.addWorksheet("OAK码头车队运输费-提还柜");
+  book.addWorksheet("OAK码头运输费-提还柜"); // Income register, not fleet expense.
+  s.addRows([
+    ["柜号","MBL","订单日期","提柜日期","柜号","MBL","订单日期","提柜日期","还柜日期","提柜数量",1,"还柜数量",1],
+    ["BOX1","M1","2026-08-01","2026-08-26","BOX2","M2","2026-08-02","2026-08-10","2026-08-29","提柜单价",275,"还柜单价",275]
+  ]);
+  book.addWorksheet("OAK车队运输费-送目标仓点").addRows([["目的地","ISA/预约号","价格"],["MCC1","123",440]]);
+  const rows=[{code:dray,amount:550},{code:truck,amount:440}],period=accountingPeriod(2026,9);
+  const input=readFreightCharges(book,period,rows)!;
+  assert.deepEqual(input.charges.filter(c=>c.code===dray).map(c=>[c.container,c.day,c.mbl,c.orderDay,c.issue]),[
+    ["BOX1","2026-08-26","M1","2026-08-01",undefined],["BOX2","2026-08-29","M2","2026-08-02",undefined]]);
+  assert.deepEqual(input.charges.filter(c=>c.code===truck).map(c=>[c.ref,c.point,c.cents]),[["123","MCC1",44000]]);
+  assert.doesNotThrow(()=>buildFreightPlan(input.charges,input.totals,[],[]));
+  assert.throws(()=>readFreightCharges(book,period,[...rows,{code:pickup,amount:1}]),/缺少运费明细表/);
+  s.getCell("I1").value="其他";
+  s.spliceColumns(4,0,["还柜日期","2026-08-28"]);
+  assert.throws(()=>readFreightCharges(book,period,rows),/缺少列：还柜日期/);
+  book.addWorksheet("OAK车队运输服务费-提还柜");
+  assert.throws(()=>readFreightCharges(book,period,rows),/多张运费明细表/);
+});
 test("parses a period, posts only expense leaves, preserves gross rent and reads only OAK Gotion invoices", async () => {
   const fixture = await workbook([["107.1",10000], ["107.2.1",323137], ["107.2.1.1",142450], ["107.2.1.2",180687],
     ["107.2.3.3",{formula:"0+0",result:0}],...rentRows,["107.1.3.2",9600]],undefined,[
