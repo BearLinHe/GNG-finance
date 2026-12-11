@@ -5,20 +5,22 @@ import type {DestinationMix,MixKind,MixMetric,MixSite} from "@/lib/container-des
 import styles from "./container-destination-mix.module.css";
 
 const metrics={pallets:"板数",volume:"体积",points:"仓点数"},units={pallets:"板",volume:"m³",points:"个仓点"};
-const labels={amazon:"Amazon",other:"非 Amazon",unknown:"待确认"},kinds:MixKind[]=["amazon","other","unknown"];
+const kinds:MixKind[]=["amazon","other","unknown"];
+const mixTitle=(site:MixSite)=>site==="sav"?"Amazon + Walmart / 其他仓点占比":"Amazon / 非 Amazon 仓点占比";
 const percent=(n:number,total:number)=>total>0?(n*100/total).toFixed(1)+"%":"—";
 const qty=(n:number)=>n.toLocaleString("zh-CN",{maximumFractionDigits:3});
 
-export function DestinationMixCell({container,customer,onOpen}:{container:string;customer?:string|null;onOpen:()=>void}){
+export function DestinationMixCell({container,customer,onOpen,site="oak"}:{container:string;customer?:string|null;onOpen:()=>void;site?:MixSite}){
   return <div className="profit-container-shortcuts">
     <div className="container-cell"><strong>{container}</strong><span>{customer||"未关联客户"}</span></div>
-    <button type="button" className="icon-button" title="查看 Amazon / 非 Amazon 仓点占比"
+    <button type="button" className="icon-button" title={"查看 "+mixTitle(site)}
       aria-label={container+" 仓点占比"} aria-haspopup="dialog"
       onClick={e=>{e.stopPropagation();onOpen();}}><ChartPie size={15} aria-hidden="true"/></button>
   </div>;
 }
 
 export default function ContainerDestinationMix({site,id}:{site:MixSite;id:number}){
+  const labels={amazon:site==="sav"?"Amazon + Walmart":"Amazon",other:site==="sav"?"其他仓点":"非 Amazon",unknown:"待确认"};
   const [data,setData]=useState<DestinationMix|null>(null),[error,setError]=useState(""),[rev,retry]=useState(0);
   const [choice,choose]=useState<MixMetric|null>(null);
   useEffect(()=>{
@@ -32,7 +34,7 @@ export default function ContainerDestinationMix({site,id}:{site:MixSite;id:numbe
   },[site,id,rev]);
   const metric=choice??(data?.all.pallets?"pallets":data?.all.volume?"volume":data?.all.points?"points":"pallets"),total=data?.all[metric]??0;
   return <section className={styles.section} aria-label="目的仓点占比">
-    <div className={styles.head}><h4>Amazon / 非 Amazon 仓点占比</h4>{!!data?.points.length&&<div role="group" aria-label="占比口径" className={styles.switcher}>
+    <div className={styles.head}><h4>{mixTitle(site)}</h4>{!!data?.points.length&&<div role="group" aria-label="占比口径" className={styles.switcher}>
       {(Object.keys(metrics) as MixMetric[]).map(m=><button type="button" key={m} aria-pressed={metric===m} onClick={()=>choose(m)}>{metrics[m]}</button>)}
     </div>}</div>
     {error?<div role="alert">{error} <button type="button" className="icon-button" title="重新读取仓点" aria-label="重新读取仓点" onClick={()=>retry(v=>v+1)}><RefreshCw size={14}/></button></div>

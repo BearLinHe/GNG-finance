@@ -18,8 +18,8 @@ const usd=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 export const balanceTone=(c:number|null)=>c===null?"pending":c>0?"positive":c<0?"negative":"neutral";
 const statuses:Record<string,string>={draft:"草稿",issued:"已开票",audited:"已审核"};
 const profitColumns=(openMix:(r:SavProfitRow)=>void,query:ProfitMetricQuery,onChange:(v:ProfitMetricQuery)=>void):ColumnDef<SavProfitRow>[]=>[
-  {header:"海柜",cell:({row:{original:r}})=><DestinationMixCell container={r.container} customer={r.customer} onOpen={()=>openMix(r)}/>},
-  {id:"nonAmazonPct",header:()=><ProfitSortHeader metric="nonAmazonPct" query={query} onChange={onChange}/>,
+  {header:"海柜",cell:({row:{original:r}})=><DestinationMixCell site="sav" container={r.container} customer={r.customer} onOpen={()=>openMix(r)}/>},
+  {id:"nonAmazonPct",header:()=><ProfitSortHeader site="sav" metric="nonAmazonPct" query={query} onChange={onChange}/>,
     cell:({row:{original:r}})=>r.nonAmazonPct===null?"—":r.nonAmazonPct.toFixed(1)+"%"},
   {header:"业务信息",cell:({row:{original:r}})=><div className="profit-order-meta"><span className="profit-mode-tag">拆柜</span><small>提柜 {r.pickup?.slice(5)||"—"} · 本期拆柜 {r.unload?.slice(5)||"—"}</small></div>},
   {header:"账单收入",cell:({row:{original:r}})=><div className="amount-cell income-amount"><strong>{money(r.income)}</strong><span>{r.bills} 张有效账单</span></div>},
@@ -68,11 +68,11 @@ export default function SavProfitList({data,period,changePeriod,onSelect,error}:
       onFrom={v=>{setFrom(v);setPage(1);}} onTo={v=>{setTo(v);setPage(1);}}
       onClear={reset} canClear={Boolean(query||customer||scope!=="unload"||from!==null||to!==null||hasProfitMetricQuery(metrics))}
       advancedActive={Boolean(scope!=="unload"||from!==null||to!==null||metrics.nonAmazonPct.value||metrics.netProfit.value)}>
-      <ProfitMetricFilters query={metrics} onChange={updateMetrics}/>
+      <ProfitMetricFilters site="sav" query={metrics} onChange={updateMetrics}/>
     </ProfitFilters>
     {invalid&&<div className="error" role="alert">开始日期不能晚于结束日期</div>}
     {error?<div className="error" role="alert">{error}</div>:!data?<p className="muted" role="status">正在读取 SAV 核算…</p>:!p?<p className="muted">尚无已上传的仓库支出周期</p>:<>
-    <ProfitOverview data={margins} scope="筛选" items={[
+    <ProfitOverview site="sav" data={margins} scope="筛选" items={[
       {label:"柜号总数",value:String(rows.length),note:"符合当前筛选"},
       {label:"筛选账单收入",value:money(rows.length&&rows.every(r=>r.income===null)?null:total("income")),note:rows.filter(r=>r.income===null).length+" 柜收入待核",tone:"income"},
       {label:"筛选匹配支出",value:money(total("expense")),note:"本柜实账及周期公共支出",tone:"expense"},
@@ -80,7 +80,7 @@ export default function SavProfitList({data,period,changePeriod,onSelect,error}:
     ]}/>
     <div className="grid container-profit-grid"><section className="panel"><div className="panel-head"><h2 className="panel-title">单柜盈亏明细</h2>
     <div className="profit-panel-actions"><span className="panel-context">{p.confirmed?"已登记":"预览 · 未入账"} · 第 {current} / {pages} 页</span>
-    <ProfitExportButton title="SAV 拆柜单柜盈亏" scope={`${p.confirmed?"已登记":"预览 · 未入账"} · 核算周期：${p.start} 至 ${p.end} · ${scopes[scope]}：${exportFrom} 至 ${exportTo}`}
+    <ProfitExportButton site="sav" title="SAV 拆柜单柜盈亏" scope={`${p.confirmed?"已登记":"预览 · 未入账"} · 核算周期：${p.start} 至 ${p.end} · ${scopes[scope]}：${exportFrom} 至 ${exportTo}`}
       filename={`SAV-拆柜单柜盈亏-${p.start}至${p.end}${p.confirmed?"":"-预览"}`}
       disabled={invalid?"日期范围无效":!rows.length?"没有符合条件的柜号":undefined}
       read={async()=>rows.map(r=>({id:r.id,container:r.container,customer:r.customer,nonAmazonPct:r.nonAmazonPct,

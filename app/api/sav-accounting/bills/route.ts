@@ -23,7 +23,7 @@ export async function GET(req:NextRequest){
       const offset=(page-1)*50;
       const candidates=(await c.query<{id:number;container:string;customer:string|null;pickup:string|null}>(`select o.order_id::int id,o.order_number container,cu.name customer,o.pickup_date::date::text pickup ${from}
         order by o.order_date desc nulls last,o.order_id desc ${fullSearch?"":"limit 50 offset $3"}`,fullSearch?[kind,q]:[kind,q,offset])).rows;
-      const percentages=profit?await readNonAmazonPcts(c,candidates.map(r=>r.id)):null;
+      const percentages=profit?await readNonAmazonPcts(c,candidates.map(r=>r.id),"sav"):null;
       const matches=fullSearch?applyProfitMetrics(candidates,metrics,row=>({netProfit:null,nonAmazonPct:percentages?.get(row.id)??null})):candidates;
       const visible=fullSearch?matches.slice(offset,offset+50):candidates;
       const total=fullSearch?matches.length:(await c.query("select count(*)::int total "+from,[kind,q])).rows[0].total;

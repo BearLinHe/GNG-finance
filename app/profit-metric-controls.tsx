@@ -3,11 +3,13 @@ import { useId } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from "lucide-react";
 import { comparisons, profitMetrics, type Comparison, type ProfitMetric, type ProfitMetricQuery } from "@/lib/profit-metrics";
 import styles from "./profit-metric-controls.module.css";
+import {nonAmazonShareLabel,type MixSite} from "@/lib/container-destination-mix";
 
-const labels = { nonAmazonPct: "非 Amazon 占比", netProfit: "净盈亏" };
-type Controls = {query: ProfitMetricQuery; onChange: (query: ProfitMetricQuery) => void};
+const metricLabels=(site:MixSite)=>({nonAmazonPct:nonAmazonShareLabel(site),netProfit:"净盈亏"});
+type Controls = {query: ProfitMetricQuery; onChange: (query: ProfitMetricQuery) => void;site?:MixSite};
 
-export function ProfitSortHeader({metric, query, onChange}: Controls & {metric: ProfitMetric}) {
+export function ProfitSortHeader({metric, query, onChange,site="oak"}: Controls & {metric: ProfitMetric}) {
+  const labels=metricLabels(site);
   const current = query.sort === metric ? query.dir : null;
   const Icon = current === "asc" ? ArrowUp : current === "desc" ? ArrowDown : ArrowUpDown;
   const next = current === "asc" ? "desc" : "asc";
@@ -18,7 +20,8 @@ export function ProfitSortHeader({metric, query, onChange}: Controls & {metric: 
   </button>;
 }
 
-export function ProfitMetricFilters({query, onChange}: Controls) {
+export function ProfitMetricFilters({query, onChange,site="oak"}: Controls) {
+  const labels=metricLabels(site);
   const id = useId();
   return <div className={styles.filters} role="group" aria-label="占比和盈亏筛选">
     {profitMetrics.map(metric => {

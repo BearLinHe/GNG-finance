@@ -32,7 +32,7 @@ export function savProfitOrderIds(l:SavLedger){
 export async function readSavProfitRows(l:SavLedger,ledgers:SavLedger[]):Promise<SavProfitRow[]>{
   const info=await readSavOrderInfo(savProfitOrderIds(l),l.start,l.end);
   const ids=info.map(o=>o.id);
-  const [bills,percentages]=await Promise.all([readSavBills(ids),withSavReadonly(c=>readNonAmazonPcts(c,ids))]);
+  const [bills,percentages]=await Promise.all([readSavBills(ids),withSavReadonly(c=>readNonAmazonPcts(c,ids,"sav"))]);
   const members=new Map(l.members.map(m=>[m.id,m])),common=new Set(ledgers.flatMap(other=>other.members.map(m=>m.id)));
   return info.map(({id,container,customer,pickup})=>{
     const inv=bills.filter(b=>b.id===id);

@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from "react";
 import {ChartLine,X} from "lucide-react";
 import {marginAxis, type analyzeProfitMargins} from "@/lib/profit-margin";
 import {money} from "@/lib/money";
+import {nonAmazonShareLabel,type MixSite} from "@/lib/container-destination-mix";
 import styles from "./profit-margin-curve.module.css";
 
 type Analysis = ReturnType<typeof analyzeProfitMargins>;
@@ -10,7 +11,8 @@ function interval(i: number) {
   return i === 9 ? "90% 至 100%" : `${i*10}% 至不足 ${(i+1)*10}%`;
 }
 
-export default function ProfitMarginCurve({data, scope, close}: {data: Analysis; scope: string;close:()=>void}) {
+export default function ProfitMarginCurve({data, scope, close,site}: {data: Analysis; scope: string;close:()=>void;site:MixSite}) {
+  const label=nonAmazonShareLabel(site),title=label+"与利润率";
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const d=dialog.current;d?.showModal();return ()=>d?.close();},[]);
   const [chosen, choose] = useState<number | null>(null);
@@ -23,13 +25,13 @@ export default function ProfitMarginCurve({data, scope, close}: {data: Analysis;
   const skip = [excluded.pending && `待核算 ${excluded.pending} 柜`,
     excluded.nonPositiveIncome && `收入非正 ${excluded.nonPositiveIncome} 柜`,
     excluded.unknownShare && `占比未知 ${excluded.unknownShare} 柜`].filter(Boolean).join("、");
-  return <dialog ref={dialog} className={styles.panel} aria-label="非 Amazon 占比与利润率" onCancel={close}
+  return <dialog ref={dialog} className={styles.panel} aria-label={title} onCancel={close}
     onClick={e=>{if(e.target===dialog.current){const r=dialog.current.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();}}}>
-    <header className={styles.head}><ChartLine size={16} aria-hidden="true"/><h2>非 Amazon 占比与利润率</h2>
+    <header className={styles.head}><ChartLine size={16} aria-hidden="true"/><h2>{title}</h2>
       <span>{scope} · {data.plotted} 柜入图</span><button className="icon-button" type="button" aria-label="关闭曲线" title="关闭曲线" onClick={close}><X size={16}/></button></header>
     <div className={styles.body}>
       {selected ? <>
-        <div className={styles.axes}><span>利润率</span><span>非 Amazon 板数占比 · 每 10 个百分点一组</span></div>
+        <div className={styles.axes}><span>利润率</span><span>{label}（按板数） · 每 10 个百分点一组</span></div>
         <div className={styles.chart}>
           <div className={styles.scale} aria-hidden="true">{ticks.map(t=><span key={t} style={{top:y(t)}}>{Number(t.toPrecision(4))}%</span>)}</div>
           <div className={styles.plot}>

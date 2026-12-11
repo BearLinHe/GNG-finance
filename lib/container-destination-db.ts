@@ -1,5 +1,5 @@
 import type {PoolClient} from "pg";
-import {nonAmazonPalletPercent,summarizeDestinations,type DestinationRow} from "./container-destination-mix";
+import {nonAmazonPalletPercent,summarizeDestinations,type DestinationRow,type MixSite} from "./container-destination-mix";
 
 // One row per cargo detail: reservations and repeated deliveries must not multiply the cargo.
 async function readMixRows(client:PoolClient,ids:number[]){
@@ -26,12 +26,12 @@ async function readMixRows(client:PoolClient,ids:number[]){
   return rows;
 }
 
-export async function readDestinationMix(client:PoolClient,id:number){
+export async function readDestinationMix(client:PoolClient,id:number,site:MixSite){
   const rows = await readMixRows(client,[id]);
-  return rows.length ? summarizeDestinations(rows) : null;
+  return rows.length ? summarizeDestinations(rows,site) : null;
 }
 
-export async function readNonAmazonPcts(client:PoolClient,ids:number[]):Promise<Map<number,number|null>>{
+export async function readNonAmazonPcts(client:PoolClient,ids:number[],site:MixSite):Promise<Map<number,number|null>>{
   const rows = await readMixRows(client,ids);
   const grouped = new Map<number,DestinationRow[]>();
   for (const row of rows) {
@@ -39,5 +39,5 @@ export async function readNonAmazonPcts(client:PoolClient,ids:number[]):Promise<
     if (group) group.push(row);
     else grouped.set(row.orderId,[row]);
   }
-  return new Map(Array.from(grouped, ([id, details]) => [id, nonAmazonPalletPercent(summarizeDestinations(details))]));
+  return new Map(Array.from(grouped, ([id, details]) => [id, nonAmazonPalletPercent(summarizeDestinations(details,site))]));
 }

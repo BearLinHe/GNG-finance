@@ -241,11 +241,11 @@ async function withReadonlySource<T>(fn: (client: PoolClient) => Promise<T>) {
 }
 
 export function readOakDestinationMix(id:number){
-  return withReadonlySource(client=>readDestinationMix(client,id));
+  return withReadonlySource(client=>readDestinationMix(client,id,"oak"));
 }
 
 export function readOakNonAmazonPcts(ids:number[]) {
-  return withReadonlySource(client => readNonAmazonPcts(client,ids));
+  return withReadonlySource(client => readNonAmazonPcts(client,ids,"oak"));
 }
 
 export async function freightSourceFacts(numbers:string[], refs:string[]) {

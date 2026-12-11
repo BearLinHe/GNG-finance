@@ -21,9 +21,11 @@ test("all pages are included exactly once or no file is produced",async()=>{
 });
 test("one-sheet workbook round-trips numeric percentages, negative results, per-pallet prices and pending blanks",async()=>{
   const book=buildProfitWorkbook("SAV 拆柜单柜盈亏","预览 · 未入账",[row,{...row,id:2,nonAmazonPct:null,profit:null,
-    freight:exportFreight([line("107.2.1.2","人工指定柜号",98000)])}]);
+    freight:exportFreight([line("107.2.1.2","人工指定柜号",98000)])}],"sav");
   const reopened=new Workbook();await reopened.xlsx.load(await book.xlsx.writeBuffer());
   assert.equal(reopened.worksheets.length,1);const s=reopened.worksheets[0];
+  assert.equal(s.getCell("C3").text,"非 Amazon/Walmart 占比（按板数）");
+  assert.equal(buildProfitWorkbook("OAK","",[row]).worksheets[0].getCell("C3").text,"非 Amazon 占比（按板数）");
   assert.equal(s.rowCount,5);assert.equal(s.getCell("C4").value,0.251);assert.equal(s.getCell("C4").numFmt,"0.0%");
   assert.equal(s.getCell("G4").value,-50);assert.equal(s.getCell("H4").value,7);assert.equal(s.getCell("I4").value,495);
   assert.equal(s.getCell("J4").formula,"I4/H4");assert.equal(s.getCell("J4").result,495/7);

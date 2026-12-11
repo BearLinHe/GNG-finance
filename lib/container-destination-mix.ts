@@ -1,4 +1,5 @@
 export type MixSite="sav"|"oak";
+export const nonAmazonShareLabel=(site:MixSite)=>site==="sav"?"非 Amazon/Walmart 占比":"非 Amazon 占比";
 export type MixMetric="pallets"|"volume"|"points";
 export type MixKind="amazon"|"other"|"unknown";
 export type DestinationRow={
@@ -7,14 +8,15 @@ export type DestinationRow={
 };
 const totals=()=>({pallets:0,volume:0,points:0});
 type Point=ReturnType<typeof totals>&{kind:MixKind;label:string;key:string;missing:ReturnType<typeof totals>};
-function classify(type:string|null):MixKind{
+function classify(type:string|null,site:MixSite):MixKind{
   switch(type?.trim().toLowerCase()){
     case "amazon":return "amazon";
-    case "warehouse":case "composite":case "walmart":case "port":return "other";
+    case "walmart":return site==="sav"?"amazon":"other";
+    case "warehouse":case "composite":case "port":return "other";
     default:return "unknown";
   }
 }
-export function summarizeDestinations(rows:DestinationRow[]){
+export function summarizeDestinations(rows:DestinationRow[],site:MixSite){
   const groups={amazon:totals(),other:totals(),unknown:totals()},all=totals(),missing=totals(),points=new Map<string,Point>();
   let estimatedLines=0,details=0,header=false;
   for(const r of rows){
@@ -23,7 +25,7 @@ export function summarizeDestinations(rows:DestinationRow[]){
     header||=r.header;
     const label=r.label?.trim()||"",knownPoint=Boolean(r.locationId||label);
     const key=r.locationId?"id:"+r.locationId:label?"text:"+label.toUpperCase():"unknown";
-    const kind=classify(r.locationType),existing=points.get(key);
+    const kind=classify(r.locationType,site),existing=points.get(key);
     const point=existing??{key,label:label||(r.locationId?"仓点 #"+r.locationId:"未填写仓点"),kind,...totals(),missing:totals()};
     if(!existing&&knownPoint){point.points=1;groups[kind].points++;all.points++;}
     if(!knownPoint){missing.points++;point.missing.points++;}

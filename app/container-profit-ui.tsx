@@ -4,6 +4,7 @@ import { ChartLine, Search, SlidersHorizontal, XCircle } from "lucide-react";
 import type { analyzeProfitMargins } from "@/lib/profit-margin";
 import {money} from "@/lib/money";
 import ProfitMarginCurve from "./profit-margin-curve";
+import {nonAmazonShareLabel,type MixSite} from "@/lib/container-destination-mix";
 
 type Filters<T extends string> = {
   query: string; onQuery: (v:string)=>void; queryLabel: string; placeholder: string;
@@ -28,7 +29,8 @@ export function ProfitFilters<T extends string>(p:Filters<T>){
     </div>
   </div>;
 }
-export function ProfitOverview({items,data,scope}:{items:{label:string;value:string;note:string;tone?:string}[]; data:ReturnType<typeof analyzeProfitMargins>; scope:"筛选"|"本页"}){
+export function ProfitOverview({items,data,scope,site="oak"}:{items:{label:string;value:string;note:string;tone?:string}[]; data:ReturnType<typeof analyzeProfitMargins>; scope:"筛选"|"本页";site?:MixSite}){
+  const curveTitle=nonAmazonShareLabel(site)+"与利润率";
   const [showCurve,setShowCurve]=useState(false),rate=data.margin;
   const counted=`已核算 ${data.settledCount} 柜${data.excluded.pending?` · 排除 ${data.excluded.pending} 柜待核算`:""}`;
   const marginItem={label:scope+"利润率",value:rate!==null?rate.toFixed(2)+"%":!data.settledCount&&data.excluded.pending?"待核算":"—",
@@ -36,9 +38,9 @@ export function ProfitOverview({items,data,scope}:{items:{label:string;value:str
     tone:rate===null||rate===0?"":rate>0?"positive":"negative"};
   return <><div className="profit-overview profit-margin-overview">{[...items,marginItem].map(({label,value,note,tone})=><div className={`profit-overview-item ${tone||""}`} key={label}>
     <span>{label}</span><strong title={label===marginItem.label&&rate!==null?`已核算净盈亏 ${money(data.settledProfit!/100)} ÷ 已核算收入 ${money(data.settledIncome/100)}`:undefined}>{value}</strong><small>{note}</small>
-    {label===marginItem.label&&<button type="button" className="profit-curve-trigger" aria-haspopup="dialog" aria-label="非 Amazon 占比与利润率曲线" title="查看非 Amazon 占比与利润率曲线" onClick={()=>setShowCurve(true)}><ChartLine size={15}/>曲线</button>}
+    {label===marginItem.label&&<button type="button" className="profit-curve-trigger" aria-haspopup="dialog" aria-label={curveTitle+"曲线"} title={"查看"+curveTitle+"曲线"} onClick={()=>setShowCurve(true)}><ChartLine size={15}/>曲线</button>}
   </div>)}</div>
-    {showCurve&&<ProfitMarginCurve data={data} scope={scope==="本页"?"本页":"全部筛选结果"} close={()=>setShowCurve(false)}/>}</>;
+    {showCurve&&<ProfitMarginCurve data={data} site={site} scope={scope==="本页"?"本页":"全部筛选结果"} close={()=>setShowCurve(false)}/>}</>;
 }
 export function ProfitPagination(p:{total:number;page:number;size:number;disabled?:boolean;onPage:(v:number)=>void;onSize:(v:number)=>void}){
   const pages=Math.max(1,Math.ceil(p.total/p.size));

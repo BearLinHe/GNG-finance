@@ -2,16 +2,17 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 import type { ProfitExportRow } from "@/lib/container-profit-export";
+import type { MixSite } from "@/lib/container-destination-mix";
 
-export default function ProfitExportButton({disabled, title, scope, filename, read}:{
-  disabled?:string; title:string; scope:string; filename:string; read:()=>Promise<ProfitExportRow[]>;
+export default function ProfitExportButton({disabled, title, scope, filename, read, site="oak"}:{
+  disabled?:string; title:string; scope:string; filename:string; read:()=>Promise<ProfitExportRow[]>;site?:MixSite;
 }){
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   async function download(){
     setBusy(true);setError("");
     try{
       const [{buildProfitWorkbook},rows]=await Promise.all([import("@/lib/profit-export-workbook"),read()]);
-      const bytes=await buildProfitWorkbook(title,scope,rows).xlsx.writeBuffer();
+      const bytes=await buildProfitWorkbook(title,scope,rows,site).xlsx.writeBuffer();
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
       const a=document.createElement("a");a.href=url;a.download=filename+".xlsx";document.body.appendChild(a);a.click();a.remove();
       window.setTimeout(()=>URL.revokeObjectURL(url),30000);
