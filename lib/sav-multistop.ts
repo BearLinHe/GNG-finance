@@ -41,7 +41,7 @@ export function buildSavFreightPlan(charges:SavCharge[],totals:Record<string,num
   for(const c of charges.filter(c=>c.code===truck)){
     counts.set(c.ref,(counts.get(c.ref)??0)+1);
     if(!c.trip)continue;
-    const key=JSON.stringify([c.trip.day,normal(c.trip.trailer),normal(c.trip.driver)]);
+    const key=JSON.stringify([c.trip.day,normal(c.trip.trailer),normal(c.trip.driver),c.trip.block]);
     const stops=trips.get(key)??[];stops.push(c);trips.set(key,stops);
   }
   const grouped=new Set<SavCharge>(),pool:Allocation={totalCents:0,byOrder:{},pending:[]};

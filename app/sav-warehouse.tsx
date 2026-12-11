@@ -9,7 +9,7 @@ import ContainerExpenseBreakdown from "./container-expense-breakdown";
 type Period={start:string;end:string;confirmed:boolean};
 type Account={code:string;label:string;cents:number};
 type Pending={label:string;ref:string;point?:string;container?:string;row:number;cents:number;reason:string};
-type Data={periods:Period[];start:string;source:string;confirmed:boolean;digest:string;count:number;cost:number;expense:number;shared:number;accounts:Account[];pending:Pending[];rows?:Row[]};
+type Data={periods:Period[];start:string;source:string;confirmed:boolean;digest:string;count:number;cost:number;expense:number;shared:number;accounts:Account[];pending:Pending[];notes?:string[];rows?:Row[]};
 type Detail={bills:SavBill[];lines:{accountCode:string;label:string;basis:string;cents:number}[]};
 const usd=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const money=(v:number|null)=>v===null?"待核算":usd.format(v/100);
@@ -42,11 +42,11 @@ export default function SavWarehouse({expenses,revision=0}:{expenses:boolean;rev
     fetch(url+"?period="+period+"&view="+(expenses?"expenses":"profit"),{signal:ac.signal,cache:"no-store"}).then(read<Data>).then(setData).catch(e=>{if(!ac.signal.aborted)setError(e.message);});
     return ()=>ac.abort();},[period,expenses,rev,revision]);
   async function post(f?:File){
-    const form=new FormData();if(f)form.set("file",f);else if(!data||!window.confirm("确认登记本期已匹配支出？待核对金额不会计入任何柜。"))return;
+    const form=new FormData();if(f)form.set("file",f);else if(!data||error||!window.confirm(`确认登记 ${data.start} 至 ${p?.end} 的已匹配支出？待核对金额不会计入任何柜。`))return;
     setBusy(true);setError("");
     try{const res=await read<{start?:string}>(await fetch(url,f?{method:"POST",body:form}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({start:data!.start,digest:data!.digest})}));
       if(res.start)setPeriod(res.start);refresh(n=>n+1);
-    }catch(e){setError((e as Error).message);}finally{setBusy(false);if(file.current)file.current.value="";}
+    }catch(e){setError((f?f.name+" 导入失败：":"")+(e as Error).message);}finally{setBusy(false);if(file.current)file.current.value="";}
   }
   const p=data?.periods.find(x=>x.start===data.start);
   if(!expenses)return <><SavProfitList data={data} period={period} changePeriod={setPeriod} onSelect={select} error={error}/>{selected&&data&&<Drawer key={selected.id} row={selected} start={data.start} close={()=>select(null)}/>}</>;
@@ -56,10 +56,11 @@ export default function SavWarehouse({expenses,revision=0}:{expenses:boolean;rev
     <div className="toolbar initial-toolbar sav-warehouse-toolbar"><div className="field"><label htmlFor="sav-warehouse-period">核算周期</label><select id="sav-warehouse-period" value={data?.start||period} onChange={e=>setPeriod(e.target.value)}>{data?.periods.map(p=><option key={p.start} value={p.start}>{p.start} 至 {p.end}{p.confirmed?"":" · 预览"}</option>)}</select></div>
     <input ref={file} type="file" hidden accept=".xlsx" onChange={e=>{if(e.target.files?.[0])void post(e.target.files[0]);}}/>
     <button className="button primary" disabled={busy} onClick={()=>file.current?.click()}><Upload size={15}/>导入 Excel</button>
-    {p&&!p.confirmed?<button className="button ghost" disabled={busy} onClick={()=>void post()}><Check size={15}/>确认登记</button>:null}
+    {p&&!p.confirmed?<button className="button ghost" disabled={busy||Boolean(error)} onClick={()=>void post()}><Check size={15}/>确认登记</button>:null}
     <button className="button ghost" aria-label="刷新" onClick={()=>refresh(n=>n+1)} disabled={busy}><RefreshCw size={15}/></button></div>
     {error?<p className="error" role="alert">{error}</p>:null}{busy?<p role="status">处理中…</p>:null}
     {!data?(!error&&<p className="muted" role="status">正在读取 SAV 核算…</p>):!p?<p className="muted">尚无已上传的仓库支出周期</p>:<>
+    {data.notes?.map(note=><p className="muted" key={note}>{note}</p>)}
     <Summary items={[["成本合计",money(data.cost),data.source],["费用合计",money(data.expense),"仅取支出科目"],["周期支出合计",money(data.cost+data.expense),p.confirmed?"已登记":"待确认"],["未分柜运费",money(data.pending.reduce((s,x)=>s+x.cents,0)),data.pending.length+" 条待核明细"]]}/>
     <div className="grid container-profit-grid"><section className="panel"><div className="panel-head"><h2 className="panel-title">{pending?"待核运费":"仓库支出明细"}</h2>
       <button className="button ghost" onClick={()=>{showPending(!pending);setPage(1);}}>{pending?"返回支出明细":"待核对 · "+data.pending.length}</button></div>

@@ -1,10 +1,10 @@
 // Read expense sheets only. Without --stage this never writes to a database.
-const fs=require("node:fs"),path=require("node:path"),ts=require("typescript"),ExcelJS=require("exceljs");
+const fs=require("node:fs"),path=require("node:path"),ts=require("typescript");
 require.extensions[".ts"]=(m,p)=>m._compile(ts.transpileModule(fs.readFileSync(p,"utf8"),{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}
 }).outputText,p);
 require("@next/env").loadEnvConfig(process.cwd());
-const {readSavWarehouseBook}=require("../lib/sav-warehouse-book");
+const {parseSavWarehouseWorkbook}=require("../lib/sav-warehouse-book");
 const {matchSavBook,stageSavLedgers,readSavBills,readSavLedgers}=require("../lib/sav-warehouse-db");
 const {savExpenseLines}=require("../lib/sav-warehouse-ledger");
 async function run(){
@@ -14,8 +14,7 @@ async function run(){
     new Map((await readSavLedgers()).filter(r=>!r.confirmed).map(r=>[r.ledger.start,r.digest])):undefined;
   const ledgers=[];
   for(const file of files){
-    const book=new ExcelJS.Workbook();await book.xlsx.readFile(file);
-    const b=readSavWarehouseBook(book);
+    const b=await parseSavWarehouseWorkbook(fs.readFileSync(file));
     console.log(b.start,b.end,"支出", (b.cost+b.expense)/100,"运费清单",b.charges.length);
     if(!args.includes("--parse-only"))ledgers.push(await matchSavBook(b,path.basename(file)));
   }

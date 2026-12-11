@@ -1,6 +1,5 @@
-import ExcelJS from "exceljs";
 import { NextRequest, NextResponse } from "next/server";
-import { readSavWarehouseBook, savFreight } from "@/lib/sav-warehouse-book";
+import { parseSavWarehouseWorkbook, savFreight } from "@/lib/sav-warehouse-book";
 import { confirmSavLedger, matchSavBook, readSavBills, readSavOrderInfo, readSavLedgers, stageSavLedgers } from "@/lib/sav-warehouse-db";
 import { savExpenseLines } from "@/lib/sav-warehouse-ledger";
 import { SavRuntimeError } from "@/lib/sav-runtime-error";
@@ -25,7 +24,7 @@ export async function GET(req:NextRequest){
     const groups=Object.entries(l.freight);
     const pending=groups.flatMap(([k,g])=>g.pending.map(v=>({...v,label:names[k]})));
     const accounts=[...groups.map(([k,g])=>({code:savFreight[k],label:names[k],cents:g.totalCents})),...l.shared];
-    const header={periods,start,confirmed:rec.confirmed,digest:rec.digest,source:l.source,cost:l.cost,expense:l.expense,accounts,pending,
+    const header={periods,start,confirmed:rec.confirmed,digest:rec.digest,source:l.source,cost:l.cost,expense:l.expense,accounts,pending,notes:l.notes,
       shared:l.shared.reduce((s,x)=>s+x.cents,0),count:l.members.length};
     if(p.get("view")==="expenses")return NextResponse.json(header);
     const rows=await readSavProfitRows(l,ledgers);
@@ -45,8 +44,7 @@ export async function POST(req:NextRequest){
   try{
     const file=(await req.formData()).get("file");
     if(!file||typeof file==="string"||!file.name.endsWith(".xlsx")||file.size>4*1024*1024)return error("请选择 4 MB 以内的 SAV 损益表 .xlsx");
-    const book=new ExcelJS.Workbook();await book.xlsx.load(await file.arrayBuffer());
-    counts={parsed:readSavWarehouseBook(book),source:file.name};
+    counts={parsed:await parseSavWarehouseWorkbook(Buffer.from(await file.arrayBuffer())),source:file.name};
   }catch(e){return error(e instanceof Error?e.message:"无法读取 Excel");}
   try{
     const ledger=await matchSavBook(counts.parsed,counts.source);await stageSavLedgers([ledger]);
