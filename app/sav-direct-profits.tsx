@@ -1,6 +1,5 @@
 "use client";
-import {useEffect,useMemo,useRef,useState} from "react";
-import {X} from "lucide-react";
+import {useEffect,useMemo,useState} from "react";
 import type {ColumnDef} from "@tanstack/react-table";
 import {filterDirectProfit,type SavDirectRow as Row} from "@/lib/sav-direct-profit";
 import {savDrayCents,savMarkupPercent} from "@/lib/sav-direct-price";
@@ -10,7 +9,8 @@ import type {ProfitExportRow} from "@/lib/container-profit-export";
 import {money} from "@/lib/money";
 import {ProfitFilters,ProfitOverview,ProfitPagination} from "./container-profit-ui";
 import {DestinationMixCell,DestinationMixDialog} from "./container-destination-mix";
-import ContainerDestinationMix from "./container-destination-mix";
+import ProfitDetailDrawer from "./profit-detail-drawer";
+import {sourceInvoiceStatusLabels as statusLabels} from "@/lib/profit-detail-display";
 import {ProfitMetricFilters,ProfitSortHeader} from "./profit-metric-controls";
 import DataTable from "./workspace-data-table";
 import ProfitExportButton from "./profit-export-button";
@@ -20,7 +20,6 @@ type Period={start:string;end:string};
 const endpoint="/api/sav-accounting/direct-profits";
 const fields={pickup:"提柜日期",order:"订单日期"};
 const usd=(n:number|null)=>n===null?"待核算":money(n/100);
-const statusLabels:Record<string,string>={draft:"草稿",audited:"已审核",issued:"已开票",approved:"已审核",paid:"已支付"};
 const domesticNote="国内分成未登记";
 const quoteText=(r:Row)=>"reason" in r.quote?r.quote.reason:`报价生效 ${r.quote.start}`;
 async function read<T>(params:URLSearchParams,signal:AbortSignal):Promise<T>{
@@ -36,24 +35,19 @@ function exportRow(r:Row):ProfitExportRow{
       note:[domesticNote,quoteText(r)].join("；")}};
 }
 function DirectDetail({row:r,close}:{row:Row;close:()=>void}){
-  const el=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{const d=el.current;d?.showModal();return ()=>d?.close();},[]);
   const q="totalCents" in r.quote?r.quote:null;
-  return <dialog ref={el} className="initial-inspector profit-inspector sav-warehouse-drawer" aria-label="单柜盈亏详情" onCancel={close}>
-    <div className="inspector-titlebar"><h2>单柜盈亏详情</h2><button type="button" className="drawer-close" aria-label="关闭详情" onClick={close}><X size={18}/></button></div>
-    <div className="inspector-body"><div className="profit-detail-hero"><div><span className="mode-tag">直送</span><h3>{r.container}</h3><p>{r.customer||"未关联客户"} · {r.points.join(" / ")||"目的仓待确认"}</p></div>
-      <div className="profit-detail-result pending"><span>净盈亏</span><strong>待核算</strong></div></div>
-    <div className="profit-equation"><div className="income"><span>账单收入</span><strong>{usd(r.income)}</strong></div><i aria-hidden="true">−</i><div className="expense"><span>基础成本（试算）</span><strong>{q?usd(q.totalCents):"待核价"}</strong></div><i aria-hidden="true">−</i><div><span>国内分成</span><strong>未登记</strong></div></div>
-    <p className="panel-context">订单日期 {r.orderDay||"—"} · 提柜日期 {r.pickup||"—"}</p>
-    <ContainerDestinationMix site="sav" id={r.id}/>
-    <div className="inspector-section-head"><h4>收入明细</h4><strong>{r.bills.length} 张有效源账单</strong></div>
-    {r.bills.map((b,i)=><div key={i} className="matched-expense-row"><strong>{b.invoice||"未填账单号"}</strong><span>{statusLabels[b.status||""]||b.status||"状态未填"}</span>
-      <strong>{b.cents===null||!b.currency?"金额或币种待核对":b.currency==="USD"?usd(b.cents):b.currency+" "+(b.cents/100).toFixed(2)}</strong></div>)}
-    {!r.bills.length&&<p className="inspector-empty">暂无有效源账单</p>}
-    <div className="inspector-section-head"><h4>支出明细</h4><strong>未入账</strong></div>
-    <div className="matched-expense-row"><strong>直送基础成本</strong><span>{q?`${q.point} · 送货 ${usd(q.deliveryCents)} + 提还柜 ${usd(savDrayCents)}，合计 × ${1+savMarkupPercent/100} · ${quoteText(r)}`:quoteText(r)}</span><strong>{q?usd(q.totalCents):"待核价"}</strong></div>
-    <div className="matched-expense-row"><strong>国内利润分成</strong><span>按柜号登记</span><strong>未登记</strong></div></div>
-  </dialog>;
+  return <ProfitDetailDrawer site="sav" id={r.id} container={r.container} customer={r.customer} mode="直送"
+    income={usd(r.income)} expense="未登记" profit={usd(r.balance)} tone="pending"
+    dates={[r.orderDay,r.eta,r.pickup,r.returnDeadline]}
+    invoices={r.bills.map(b=>({id:b.id,number:b.invoice||"未填账单号",type:b.type||"",status:b.status||"",settlement:b.settlement,
+      amount:b.cents===null||!b.currency?"金额或币种待核对":b.currency==="USD"?usd(b.cents):b.currency+" "+(b.cents/100).toFixed(2)}))}
+    expenseDescription="国内利润分成（按柜登记）＋ 直送基础成本（SAV 仓点报价）"
+    expenseStatus={"0 条已登记 · "+(q?"1 条报价试算":"基础成本待核价")}
+    lines={[
+      {key:"direct-container-base",label:"直送基础成本",category:"transport",cents:null,pendingLabel:q?"试算 "+usd(q.totalCents):"待核价",
+        basis:q?`${q.point} · (送货 ${usd(q.deliveryCents)} + 提还柜 ${usd(savDrayCents)}) × ${1+savMarkupPercent/100} · ${quoteText(r)} · 未入账`:quoteText(r)},
+      {key:"domestic-share-pending",label:"国内利润分成",category:"domestic",cents:null,pendingLabel:"未登记",basis:"按柜号登记"}
+    ]} close={close}/>;
 }
 export default function SavDirectProfits({revision}:{revision:number}){
   const [periods,setPeriods]=useState<Period[]|null>(null),[periodError,setPeriodError]=useState("");

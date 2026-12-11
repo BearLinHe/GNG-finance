@@ -1,9 +1,9 @@
 import { estimateSavDirect, type SavDirectEstimate, type SavDirectRate } from "./sav-direct-price";
 import { applyProfitMetrics, type ProfitMetricQuery } from "./profit-metrics";
 
-export type SavDirectBill = {invoice:string; currency:string|null; cents:number|null; status:string|null};
+export type SavDirectBill = {id:number;invoice:string; type:string|null;currency:string|null; cents:number|null; status:string|null;settlement:"open"|"partial"|"closed"|null};
 export type SavDirectSource = {
-  id:number; container:string; customer:string|null; pickup:string|null; orderDay:string|null; bills:SavDirectBill[];
+  id:number; container:string; customer:string|null; pickup:string|null; orderDay:string|null;eta:string|null;returnDeadline:string|null; bills:SavDirectBill[];
 };
 export type SavDirectRow = SavDirectSource & {
   points:string[]; nonAmazonPct:number|null; quote:SavDirectEstimate; income:number|null; balance:null;

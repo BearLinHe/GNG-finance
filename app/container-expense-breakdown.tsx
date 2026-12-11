@@ -33,7 +33,7 @@ function ExpenseRows({ rows }: { rows: ExpenseDisplayLine[] }) {
         <td className={styles.numeric}>
           {line.cents !== null && line.unitAmount !== undefined && line.quantity !== undefined &&
             <small>{money(line.unitAmount)} × {line.quantity}</small>}
-          <strong className={styles.amount}>{line.cents === null ? "待核对" : money(line.cents / 100)}</strong>
+          <strong className={styles.amount}>{line.cents === null ? line.pendingLabel||"待核对" : money(line.cents / 100)}</strong>
         </td>
       </tr>)}</tbody>
     </table>
@@ -49,7 +49,8 @@ export default function ContainerExpenseBreakdown({ lines }: { lines: ExpenseDis
         <summary>
           <ChevronRight size={15} aria-hidden="true"/>
           <span className={styles.label}>{item.label}<small>{item.count} 笔</small></span>
-          <Total {...item}/>
+          {item.rows.length===1&&item.cents===null&&item.rows[0].pendingLabel
+            ? <span className={styles.total}>{item.rows[0].pendingLabel}</span> : <Total {...item}/>}
         </summary>
         <ExpenseRows rows={item.rows}/>
       </details>)}

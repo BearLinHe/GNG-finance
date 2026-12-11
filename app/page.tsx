@@ -39,8 +39,9 @@ import SavWarehouse from "./sav-warehouse";
 import SavSourceBills from "./sav-source-bills";
 import SavDirectProfits from "./sav-direct-profits";
 import SavDirectRateStandards from "./sav-direct-rate-standards";
-import ContainerDestinationMix, { DestinationMixCell, DestinationMixDialog } from "./container-destination-mix";
-import ContainerExpenseBreakdown from "./container-expense-breakdown";
+import { DestinationMixCell, DestinationMixDialog } from "./container-destination-mix";
+import ProfitDetailDrawer from "./profit-detail-drawer";
+import {formatDate,sourceInvoiceTypeLabels,sourceInvoiceStatusLabels,receivableStatusLabels} from "@/lib/profit-detail-display";
 import { oakExpenseDisplayLine } from "@/lib/container-expense-groups";
 import type { MatchedExpenseLine } from "@/lib/profit-calculation";
 import FinanceAssistantDock from './finance-assistant-dock';
@@ -360,25 +361,6 @@ const emptyAmountForm = (): AmountForm => ({
   notes: ""
 });
 
-const sourceInvoiceStatusLabels: Record<string, string> = {
-  draft: "草稿",
-  issued: "已开票",
-  audited: "已审核",
-  void: "作废"
-};
-
-const sourceInvoiceTypeLabels: Record<string, string> = {
-  unload: "拆柜",
-  direct_delivery: "直送",
-  storage: "仓储",
-  penalty: "负数账单"
-};
-
-const receivableStatusLabels: Record<string, string> = {
-  open: "未结清",
-  partial: "部分核销",
-  closed: "已结清"
-};
 
 const scopeLabels: Record<string, string> = {
   all: "所有客户",
@@ -420,16 +402,6 @@ const initialDateFieldLabels: Record<InitialDateField, string> = {
   returnDeadline: "还空日期"
 };
 
-function formatDate(value: string | null) {
-  if (!value) return "-";
-  const datePart = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (datePart) {
-    return `${datePart[2]}/${datePart[3]}`;
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value.slice(0, 10);
-  return date.toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", timeZone: "UTC" });
-}
 
 function activeSourceInvoices(invoices: SourceInvoiceSummary[]) {
   return invoices.filter((invoice) => invoice.invoiceStatus !== "void");
@@ -1036,21 +1008,6 @@ export default function Home() {
     };
   }, [selectedInitialRow]);
 
-  useEffect(() => {
-    if (!selectedContainerProfit) return;
-
-    const previousOverflow = document.body.style.overflow;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelectedContainerProfit(null);
-    };
-
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [selectedContainerProfit]);
 
   const initialTotals = useMemo(() => {
     return initialRows.reduce(
@@ -1963,88 +1920,18 @@ export default function Home() {
             ) : null
           ) : tab === "container" ? (
             selectedContainerProfit ? (
-              <div className="detail-drawer-backdrop" onMouseDown={() => setSelectedContainerProfit(null)}>
-                <aside
-                  className="initial-inspector profit-inspector"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label={`${selectedContainerProfit.containerNumber} 盈亏详情`}
-                  onMouseDown={(event) => event.stopPropagation()}
-                >
-                  <div className="inspector-titlebar">
-                    <div>
-                      <h2>单柜盈亏详情</h2>
-                      <span>收入取全部有效账单，支出按标准自动匹配</span>
-                    </div>
-                    <button className="drawer-close" aria-label="关闭盈亏详情" title="关闭" onClick={() => setSelectedContainerProfit(null)}>
-                      <X size={18} />
-                    </button>
-                  </div>
-                  <div className="inspector-body">
-                    <div className="profit-detail-hero">
-                      <div>
-                        <span className={`mode-tag ${selectedContainerProfit.directRejectionUnload ? "rejection-unload" : ""}`}>
-                          {selectedContainerProfit.directRejectionUnload
-                            ? "直送拒收改拆"
-                            : operationModeLabels[selectedContainerProfit.operationMode || ""] || "海柜"}
-                        </span>
-                        <h3>{selectedContainerProfit.containerNumber}</h3>
-                        <p>{selectedContainerProfit.customerName || "未关联客户"}</p>
-                      </div>
-                      <div className={`profit-detail-result ${profitTone(selectedContainerProfit.netProfit)}`}>
-                        <span>净盈亏</span>
-                        <strong>{profitText(selectedContainerProfit.netProfit)}</strong>
-                      </div>
-                    </div>
-
-                    <div className="profit-equation">
-                      <div className="income"><span>账单收入</span><strong>{money(selectedContainerProfit.incomeAmount)}</strong></div>
-                      <i>−</i>
-                      <div className="expense"><span>匹配支出</span><strong>{selectedContainerProfit.expenseLines.some(l=>l.matched) ? money(selectedContainerProfit.expenseAmount) : "未登记"}</strong></div>
-                      <i>=</i>
-                      <div className={profitTone(selectedContainerProfit.netProfit)}><span>净盈亏</span><strong>{profitText(selectedContainerProfit.netProfit)}</strong></div>
-                    </div>
-
-                    <div className="inspector-dates">
-                      <div><span>订单日期</span><strong>{formatDate(selectedContainerProfit.orderDate)}</strong></div>
-                      <div><span>ETA</span><strong>{formatDate(selectedContainerProfit.etaDate)}</strong></div>
-                      <div><span>提柜日期</span><strong>{formatDate(selectedContainerProfit.pickupDate)}</strong></div>
-                      <div><span>还柜日期</span><strong>{formatDate(selectedContainerProfit.returnDeadline)}</strong></div>
-                    </div>
-
-                    <ContainerDestinationMix key={selectedContainerProfit.sourceOrderId} site="oak" id={selectedContainerProfit.sourceOrderId}/>
-                    <div className="inspector-section-head">
-                      <div><h4>收入明细</h4><p>同一柜号下全部非作废源系统账单</p></div>
-                      <strong>{activeSourceInvoices(selectedContainerProfit.sourceInvoices).length} 张</strong>
-                    </div>
-                    <div className="source-invoice-list compact">
-                      {activeSourceInvoices(selectedContainerProfit.sourceInvoices).map((invoice) => (
-                        <div className={`source-invoice-row ${invoice.invoiceStatus}`} key={invoice.invoiceId}>
-                          <div className="source-invoice-main">
-                            <div className="source-invoice-heading">
-                              <span className={`invoice-type-tag ${invoice.invoiceType}`}>{sourceInvoiceTypeLabels[invoice.invoiceType] || invoice.invoiceType || "其他"}</span>
-                              <strong>{invoice.invoiceNumber}</strong>
-                            </div>
-                            <div className="source-invoice-statuses">
-                              <span className={`invoice-status-badge ${invoice.invoiceStatus}`}>{sourceInvoiceStatusLabels[invoice.invoiceStatus] || invoice.invoiceStatus}</span>
-                              <span className={`settlement-label ${invoice.receivableStatus || "none"}`}>{invoice.receivableStatus ? receivableStatusLabels[invoice.receivableStatus] : "未进入应收"}</span>
-                            </div>
-                          </div>
-                          <div className="source-invoice-amount"><strong>{money(invoice.totalAmount)}</strong></div>
-                        </div>
-                      ))}
-                      {!activeSourceInvoices(selectedContainerProfit.sourceInvoices).length ? <div className="inspector-empty">源系统尚无有效账单</div> : null}
-                    </div>
-
-                    <div className="inspector-section-head">
-                      <div><h4>支出明细</h4><p>{selectedContainerProfit.operationMode==="direct_delivery"?"国内利润分成（销售表）＋ 直送基础成本（仓点报价）":"本柜实际运费及周期分摊支出"}</p></div>
-                      <strong>{selectedContainerProfit.expenseLines.filter((line) => line.matched).length} 条已匹配{selectedContainerProfit.unmatchedExpenseCount>0?` · ${selectedContainerProfit.unmatchedExpenseCount} 条待核对`:""}</strong>
-                    </div>
-                    <ContainerExpenseBreakdown key={selectedContainerProfit.sourceOrderId} lines={selectedContainerProfit.expenseLines.map(oakExpenseDisplayLine)}/>
-                    <div className="inspector-footer"><span className="readonly-note">源数据库只读；支出由本系统标准自动计算</span></div>
-                  </div>
-                </aside>
-              </div>
+              <ProfitDetailDrawer site="oak" id={selectedContainerProfit.sourceOrderId} container={selectedContainerProfit.containerNumber}
+                customer={selectedContainerProfit.customerName} rejection={selectedContainerProfit.directRejectionUnload}
+                mode={selectedContainerProfit.directRejectionUnload?"直送拒收改拆":operationModeLabels[selectedContainerProfit.operationMode||""]||"海柜"}
+                income={money(selectedContainerProfit.incomeAmount)} expense={selectedContainerProfit.expenseLines.some(l=>l.matched)?money(selectedContainerProfit.expenseAmount):"未登记"}
+                profit={profitText(selectedContainerProfit.netProfit)} tone={profitTone(selectedContainerProfit.netProfit)}
+                dates={[selectedContainerProfit.orderDate,selectedContainerProfit.etaDate,selectedContainerProfit.pickupDate,selectedContainerProfit.returnDeadline]}
+                invoices={activeSourceInvoices(selectedContainerProfit.sourceInvoices).map(b=>({id:b.invoiceId,number:b.invoiceNumber,type:b.invoiceType,
+                  status:b.invoiceStatus,settlement:b.receivableStatus,amount:money(b.totalAmount)}))}
+                lines={selectedContainerProfit.expenseLines.map(oakExpenseDisplayLine)}
+                expenseDescription={selectedContainerProfit.operationMode==="direct_delivery"?"国内利润分成（销售表）＋ 直送基础成本（仓点报价）":"本柜实际运费及周期分摊支出"}
+                expenseStatus={selectedContainerProfit.expenseLines.filter(l=>l.matched).length+" 条已匹配"+(selectedContainerProfit.unmatchedExpenseCount?" · "+selectedContainerProfit.unmatchedExpenseCount+" 条待核对":"")}
+                close={()=>setSelectedContainerProfit(null)}/>
             ) : null
           ) : tab === "fees" ? (
             <aside className="panel">

@@ -27,10 +27,16 @@ export async function GET(req:NextRequest){
     const rates=await readSavDirectRates();
     const rows=await withSavReadonly(async c=>{
       const {rows:orders}=await c.query<SavDirectSource>(`select o.order_id::int id,o.order_number as container,cu.name as customer,
-        o.pickup_date::date::text pickup,o.order_date::date::text as "orderDay",coalesce(b.bills,'[]'::json) as bills
+        o.pickup_date::date::text pickup,o.order_date::date::text as "orderDay",o.eta_date::date::text eta,
+        o.return_deadline::date::text as "returnDeadline",coalesce(b.bills,'[]'::json) as bills
         from public.orders o left join public.customers cu on cu.id=o.customer_id
-        left join lateral (select json_agg(json_build_object('invoice',i.invoice_number,'currency',upper(trim(i.currency)),
-          'cents',round(i.total_amount::numeric*100),'status',i.status) order by i.invoice_id) bills from public.invoices i
+        left join lateral (select json_agg(json_build_object('id',i.invoice_id::int,'invoice',i.invoice_number,'type',lower(i.invoice_type),
+          'currency',upper(trim(i.currency)),'cents',round(i.total_amount::numeric*100),'status',lower(i.status),
+          'settlement',ar.settlement) order by i.invoice_id) bills from public.invoices i
+          left join lateral (select case when count(*)=0 then null
+            when bool_and(lower(coalesce(r.status,''))='closed' or coalesce(r.balance<=0,false)) then 'closed'
+            when bool_or(lower(coalesce(r.status,'')) in ('partial','closed') or r.balance<=0 or r.allocated_amount>0) then 'partial'
+            else 'open' end as settlement from public.receivables r where r.invoice_id=i.invoice_id) ar on true
           where i.order_id=o.order_id and lower(trim(coalesce(i.status,''))) not in ('void','voided','cancelled','canceled','作废','已取消')) b on true
         where ${savBillingScope} and o.operation_mode='direct_delivery'
         and ($1::date is null or ${col} >= $1::date) and ($2::date is null or ${col} < $2::date + 1)

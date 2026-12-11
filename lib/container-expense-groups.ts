@@ -8,7 +8,7 @@ const sections=[
 ] as const;
 type Item=typeof sections[number]["items"][number];
 export type ExpenseDisplayLine={key:string;label:string;basis:string;cents:number|null;accountCode?:string|null;
-  category:MatchedExpenseLine["category"];unitAmount?:number;quantity?:number};
+  category:MatchedExpenseLine["category"];unitAmount?:number;quantity?:number;pendingLabel?:string};
 
 // Imported freight snapshots keep the pallet split in one labeled segment of the basis.
 export function expensePalletBreakdown(line: Pick<ExpenseDisplayLine, "basis" | "cents">) {

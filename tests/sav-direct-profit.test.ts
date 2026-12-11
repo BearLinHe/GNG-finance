@@ -6,7 +6,7 @@ import {buildProfitWorkbook} from "../lib/profit-export-workbook";
 import {exportFreight} from "../lib/container-profit-export";
 
 const sample:SavDirectSource={id:1,container:"EXAMPLE",customer:"Alpha",pickup:"2026-11-17",orderDay:null,
-  bills:[{invoice:"A",currency:"USD",status:"draft",cents:196000}]};
+  eta:null,returnDeadline:null,bills:[{id:1,invoice:"A",type:"direct_delivery",currency:"USD",status:"draft",cents:196000,settlement:null}]};
 const rates=[{point:"CLT2",deliveryCents:110000,start:"2026-10-26"}];
 test("an effective SAV quote is not a posted cost or finalized net profit",()=>{
   const row=directProfitRow(sample,["CLT2"],rates,0);
