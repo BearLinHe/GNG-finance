@@ -3,6 +3,7 @@ import { freightAccounts, type FreightLine } from "./warehouse-freight";
 export const dray = "107.2.1.1", truck = "107.2.1.2", pickup = "107.2.2.1";
 export type FreightTrip={day:string;trailer:string;driver:string;sequence:string;block?:number};
 export type Charge = { code:string; row:number; ref:string; cents:number; point?:string; container?:string;
+  orderMode?:"unload"|"direct_delivery";
   alternate?:string; trip?:FreightTrip; legacyTruck?:boolean; reportedPallets?:number; emptyStop?:boolean;
   mbl?:string; orderDay?:string; leg?:string; day?:string; issue?:string; invoiceId?:string; paidAt?:string; rejected?:boolean; method?:string };
 export type Order = {id:number; container:string; mbl:string|null; day:string|null; mode?:string};
@@ -88,8 +89,13 @@ export function buildFreightPlan(charges:Charge[], totals:Record<string,number>,
     }
     if(c.code===dray){
       let matches=orders.filter(o=>o.container===c.container);
-      if(matches.length>1)matches=matches.filter(o=>c.mbl&&o.mbl===c.mbl&&(!c.orderDay||o.day===c.orderDay));
+      if(matches.length>1){
+        // A missing MBL is not a wildcard: require both the operation and order date.
+        matches=matches.filter(o=>c.mbl?o.mbl===c.mbl&&(!c.orderDay||o.day===c.orderDay):
+          c.orderMode&&c.orderDay&&o.mode===c.orderMode&&o.day===c.orderDay);
+      }
       if(matches.length!==1){hold("柜号未匹配到唯一有效源订单");continue;}
+      if(c.orderMode&&matches[0].mode&&c.orderMode!==matches[0].mode){hold("操作方式与源订单不一致");continue;}
       if(matches[0].mode==="direct_delivery"){hold("直送柜的提还柜费已包含在直送公式中，需核对原收费");continue;}
       (group.byOrder[matches[0].id]??=[]).push({...base,container:matches[0].container,cents:c.cents,basis:`财务${c.leg}清单第 ${c.row} 行`});
       continue;

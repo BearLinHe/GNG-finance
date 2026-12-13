@@ -4,7 +4,52 @@ import ExcelJS from "exceljs";
 import {parseSavWarehouseWorkbook,readSavWarehouseBook} from "../lib/sav-warehouse-book";
 import {planSavLedger} from "../lib/sav-warehouse-ledger";
 import {parseWarehouseWorkbook} from "../lib/warehouse-expense-import";
-import {dray,truck} from "../lib/warehouse-freight-plan";
+import {buildFreightPlan,dray,truck} from "../lib/warehouse-freight-plan";
+
+test("September SAV uses the fleet expense tabs and keeps MBL and order dates local to each leg",async()=>{
+  const b=new ExcelJS.Workbook();
+  const summary=b.addWorksheet("9月");
+  summary.addRows([
+    ["2026 09月 SAV仓库损益表","核算期间：08.26-09.25"],
+    ["类型","科目明细","科目编码","9月"],
+    ["支出","成本",108.2,490],["支出","提还柜","108.2.1.1",270],
+    ["支出","送仓","108.2.1.2",200],["支出","自提","108.2.2.1",20],
+    ["支出","费用",108.3,1],["支出","仓库租金","108.3.3",1]
+  ]);
+  b.addWorksheet("SAV码头运输费-提还柜").addRow(["客户","Container#","Invc金额"]);
+  const fleet=b.addWorksheet("SAV车队运输费-提还柜");
+  fleet.addRows([
+    ["柜号","订单日期","操作方式","柜号","MBL","订单日期","操作方式","提柜数量",1,"还柜数量",1],
+    ["A","2026-09-15","拆柜","B","B-MBL","2026-09-10","拆柜","提柜单价",135,"还柜单价",135]
+  ]);
+  b.addWorksheet("SAV车队运输费-送目标仓").addRows([
+    ["预约号码","Trailer/柜号","送货日期","目的地","派送方式","卸货顺序","板数","送仓司机","价格"],
+    ["ISA1","925","2026-09-12","P","卡派","1/2",0,"D",200]
+  ]);
+  b.addWorksheet("亚马逊自提 ").addRows([
+    ["Invoice ID","Shipment ID","Date paid","Amount paid","Amount paid unit","Shipment delivery location"],
+    ["I","S","2026-09-18",20,"USD","ABC1"]
+  ]);
+  const parsed=await parseSavWarehouseWorkbook(Buffer.from(await b.xlsx.writeBuffer()));
+  const rows=parsed.charges.filter(c=>c.code===dray);
+  assert.deepEqual(rows.map(c=>[c.container,c.orderDay,c.orderMode,c.mbl]),[
+    ["A","2026-09-15","unload",undefined],["B","2026-09-10","unload","B-MBL"]]);
+  assert.equal(parsed.charges.find(c=>c.code===truck)?.reportedPallets,0);
+  const orders=[
+    {id:1,container:"A",mode:"unload",day:"2026-09-15",mbl:null},
+    {id:2,container:"A",mode:"direct_delivery",day:"2026-09-01",mbl:"X"}
+  ];
+  const plan=(row:typeof rows[number])=>buildFreightPlan([row],{[dray]:13500},orders,[])[dray];
+  assert.equal(plan(rows[0]).byOrder[1][0].cents,13500);
+  assert.equal(plan({...rows[0],orderDay:undefined}).pending.length,1);
+  assert.equal(plan({...rows[0],orderMode:undefined}).pending.length,1);
+  assert.equal(plan({...rows[0],orderDay:"2026-09-01"}).pending.length,1);
+  b.addWorksheet("SAV车队运输服务费-提还柜");
+  assert.throws(()=>readSavWarehouseBook(b),/多张运费明细表/);
+  b.removeWorksheet(fleet.id);
+  b.removeWorksheet(b.getWorksheet("SAV车队运输服务费-提还柜")!.id);
+  assert.throws(()=>readSavWarehouseBook(b),/缺少 SAV车队运输服务费-提还柜/);
+});
 
 function legacyBook(){
   const book=new ExcelJS.Workbook(),s=book.addWorksheet("8月");

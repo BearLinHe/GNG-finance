@@ -107,8 +107,17 @@ function allocateTrip(stops:Charge[],appointments:Appointment[],counts:Map<strin
   let rejected=false;
   for(const [c,a] of charged){
     if(c.issue||(counts.get(c.ref)??0)!==(stops.includes(c)?1:0))return hold("财务第 "+c.row+" 行："+(c.issue||"预约重复，无法区分收费趟次"));
-    // A completed charge with two explicit zero counts contributes cost, not weight.
-    if(!a.lines.length&&a.headerPallets===0&&(c.emptyStop||source&&a.completed&&c.reportedPallets===0))continue;
+    // An explicit zero stop on the verified truck adds its fee, not weight.
+    // Never infer zero from blank cells. An all-zero trip is still held below.
+    const matchedStop=source&&a.enabled&&a.trailer&&a.trailer===c.trip?.trailer&&
+      a.day===c.trip.day&&a.stop&&c.trip.sequence===a.stop+"/"+source.length;
+    if(a.headerPallets===0&&!a.conflict&&(
+      !a.lines.length&&c.emptyStop ||
+      source&&c.reportedPallets===0&&(
+        a.completed&&!a.lines.length ||
+        matchedStop&&a.lines.every(l=>l.id&&l.container&&l.pallets===0)
+      )
+    ))continue;
     const stop=appointmentWeights(a);
     if("reason" in stop)return hold("财务第 "+c.row+" 行 "+c.ref+"："+stop.reason);
     rejected ||= a.rejected||!!c.rejected;

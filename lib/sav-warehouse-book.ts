@@ -115,21 +115,32 @@ export function readSavWarehouseBook(book: ExcelJS.Workbook): SavWarehouseBook {
     totals[key]=account.cents;
     if(key===dray&&legacy)charges.push(...legacyDray(sheet(legacyDraySheet),account.cents,start,end,notes));
     else if(key===dray){
-      const s=sheet("SAV车队运输服务费-提还柜");
+      const s=sheet("SAV车队运输服务费-提还柜","SAV车队运输费-提还柜");
+      const blocks=freightColumns(s,"柜号");
+      if(blocks.length!==2)throw new Error(s.name+" 应有提柜、还柜两个柜号区块");
       for(const [i,leg] of ["提柜","还柜"].entries()){
-        const id=col(s,"柜号",i), mbl=col(s,"MBL",i), od=col(s,"订单日期",i), count=col(s,leg+"数量");
+        // September only has MBL on the return side. Never borrow a column from the other leg.
+        const id=blocks[i],end=blocks[i+1]??Infinity,count=col(s,leg+"数量");
+        const within=(name:string)=>freightColumns(s,name).filter(k=>k>=id&&k<end);
+        const mbl=within("MBL"),od=within("订单日期"),mode=within("操作方式");
+        if(mbl.length>1||od.length!==1)throw new Error(s.name+" "+leg+"区"+(mbl.length>1?" MBL 列重复":"订单日期列缺失或重复"));
         if(text(s.getCell(2,count))!==leg+"单价")throw new Error("未找到"+leg+"单价");
         const rate=cents(s.getCell(2,count+1));let seen=0;
         s.eachRow((r,row)=>{
           const container=text(r.getCell(id)).toUpperCase();if(row===1||!container)return;
-          charges.push({code:key,leg,container,ref:leg,row,cents:rate,mbl:text(r.getCell(mbl)),orderDay:freightDate(r.getCell(od))||undefined});seen++;
+          const operation=mode.length===1?text(r.getCell(mode[0])):"";
+          charges.push({code:key,leg,container,ref:leg,row,cents:rate,mbl:mbl.length?text(r.getCell(mbl[0])):undefined,
+            orderMode:operation==="拆柜"?"unload":operation==="直送"?"direct_delivery":undefined,
+            orderDay:freightDate(r.getCell(od[0]))||undefined});seen++;
         });
         if(seen!==Number(value(s.getCell(1,count+1))))throw new Error(leg+"清单数量不一致");
       }
     }else{
-      const self=key===pickup,s=self?sheet("亚马逊自提","Amazon自提"):legacy?sheet(legacyTruckSheet):sheet("SAV车队运输服务费-送目标仓点","SAV车队运输服务费-送目标仓");
+      const self=key===pickup,s=self?sheet("亚马逊自提","Amazon自提"):legacy?sheet(legacyTruckSheet):
+        sheet("SAV车队运输服务费-送目标仓点","SAV车队运输服务费-送目标仓","SAV车队运输费-送目标仓点","SAV车队运输费-送目标仓");
       const id=self?col(s,"Shipment ID"):col(s,"预约号码",0,["ISA","ISA/预约号","预约号"]), dest=col(s,self?"Shipment delivery location":"目的地"), amount=col(s,self?"Amount paid":"价格");
       const method=self?0:col(s,"派送方式"), alt=self?freightColumns(s,"Shipment Ref ID")[0]:0, invoice=self?col(s,"Invoice ID"):0, currency=self?col(s,"Amount paid unit"):0, paid=self?col(s,"Date paid"):0;
+      const palletCol=self?0:freightColumns(s,"板数")[0];
       const tripCols=self?null:{day:col(s,"送货日期",0,["预约日期","送仓时间"]),trailer:col(s,"Trailer/柜号",0,["Trailer"]),driver:col(s,"送仓司机"),sequence:legacy?col(s,"备注"):freightColumns(s,"卸货顺序","趟次/卸序")[0]};
       s.eachRow((r,row)=>{
         if(row===1)return;
@@ -137,7 +148,9 @@ export function readSavWarehouseBook(book: ExcelJS.Workbook): SavWarehouseBook {
         const ref=text(r.getCell(id))||alternate||"",point=text(r.getCell(dest)).toUpperCase();
         if(!ref&&!point)return;
         if(self&&text(r.getCell(currency)).toUpperCase()!=="USD")throw new Error("自提清单币种不是 USD");
+        const pallets=palletCol?text(r.getCell(palletCol)):"";
         charges.push({code:key,ref,point,row,cents:cents(r.getCell(amount)),method:self?"自提":text(r.getCell(method)),
+          reportedPallets:/^\d+$/.test(pallets)?Number(pallets):undefined,
           issue:!ref||!point?"缺少预约号或目的地":undefined,alternate,
           invoiceId:self?text(r.getCell(invoice)):undefined,paidAt:self?text(r.getCell(paid)):undefined,
           trip:tripCols?(legacy?legacyTrip(r,tripCols,start,end):tripStop(r,tripCols)):undefined,

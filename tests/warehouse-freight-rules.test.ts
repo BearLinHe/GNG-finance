@@ -41,6 +41,23 @@ test("one source trip pools finance charges and splits on detail lines even if r
   assert.equal(allocate([a,b],[first,{...second,lines:[]}])[truck].pending.length,2);
 });
 
+test("an explicit zero stop on a verified source trip adds money but no weight; blanks and all-zero runs stay pending",()=>{
+  const first=charge("a",20000),last={...charge("b",115000,3),reportedPallets:0,trip:{trailer:"553",day,driver:"D",sequence:"2/2"}};
+  const a={...appt(first,1,4),tripId:"t",stop:1},b={...appt(last,2,0),tripId:"t",stop:2,trailer:"553",day,completed:false,headerPallets:0};
+  for(const lines of [[],b.lines]){
+    const g=allocate([first,last],[a,{...b,lines}])[truck];
+    assert.equal(g.byOrder[1][0].cents,135000);
+    assert.equal(g.byOrder[2],undefined);
+  }
+  for(const changed of [{trailer:"554"},{headerPallets:2},{lines:[{id:null,container:null,pallets:0}]}]){
+    assert.equal(allocate([first,last],[a,{...b,...changed}])[truck].pending.length,2);
+  }
+  assert.equal(allocate([first,{...last,reportedPallets:undefined}],[a,b])[truck].pending.length,2);
+  const zero=allocate([{...first,reportedPallets:0},last],[{...a,lines:[],headerPallets:0},b])[truck];
+  assert.equal(zero.pending.length,2);
+  assert.deepEqual(zero.byOrder,{});
+});
+
 test("a verified unbilled sibling adds pallets but no price, and never uses another trip",()=>{
   const a=charge("a",66000);
   const first={...appt(a,1,6),tripId:"t",stop:1};
