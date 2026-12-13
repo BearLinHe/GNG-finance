@@ -564,13 +564,15 @@ export default function Home() {
   const [containerSearch, setContainerSearch] = useState("");
   const [containerCustomerFilter, setContainerCustomerFilter] = useState("");
   const [containerDateField, setContainerDateField] = useState<InitialDateField>("pickupDate");
-  const [containerDateFrom, setContainerDateFrom] = useState("");
-  const [containerDateTo, setContainerDateTo] = useState("");
-  const [pickupPeriods, setPickupPeriods] = useState<WarehousePeriod[]>([]);
+  // null follows the latest registered period; two empty dates explicitly mean all dates.
+  const [containerRange, setContainerRange] = useState<WarehousePeriod | null>(null);
+  const [pickupPeriods, setPickupPeriods] = useState<WarehousePeriod[] | null>(null);
   const [pickupPeriodsError, setPickupPeriodsError] = useState(false);
   const [periodReload, setPeriodReload] = useState(0);
+  const containerDatesReady = containerRange !== null || pickupPeriods !== null;
+  const {start:containerDateFrom, end:containerDateTo} = containerRange ?? pickupPeriods?.[0] ?? {start:"",end:""};
   const pickupPeriod = containerDateField === "pickupDate"
-    ? pickupPeriods.find(p => p.start === containerDateFrom && p.end === containerDateTo) : undefined;
+    ? pickupPeriods?.find(p => p.start === containerDateFrom && p.end === containerDateTo) : undefined;
   const [initialKind, setInitialKind] = useState<InitialBillKind>("unload");
   const [containerKind, setContainerKind] = useState<InitialBillKind>("unload");
   const [standardCategory, setStandardCategory] = useState<StandardCategory>("warehouse");
@@ -635,9 +637,12 @@ export default function Home() {
       if(f?.kind===restored.containerKind){
         if(typeof f.search==='string')setContainerSearch(f.search);
         if(typeof f.customer==='string')setContainerCustomerFilter(f.customer);
-        if(['orderDate','etaDate','pickupDate','unloadDate','returnDeadline'].includes(f.field))setContainerDateField(f.field);
-        if(typeof f.from==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(f.from))setContainerDateFrom(f.from);
-        if(typeof f.to==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(f.to))setContainerDateTo(f.to);
+        const validDate=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:'';
+        const start=validDate(f.from),end=validDate(f.to);
+        if(start||end){
+          if(['orderDate','etaDate','pickupDate','unloadDate','returnDeadline'].includes(f.field))setContainerDateField(f.field);
+          setContainerRange({start,end});
+        }
       }
     }catch{/* Use the default filters if this tab has no usable snapshot. */}
     setActiveModule(restored.module); setTab(restored.tab); setOakView(restored.oakView === 'assistant' ? 'vehicles' : restored.oakView);
@@ -657,8 +662,8 @@ export default function Home() {
   useEffect(()=>{
     if(!navigationReady||activeModule!=='external'||tab!=='container')return;
     try{window.sessionStorage.setItem('gng-profit-filters-v1',JSON.stringify({kind:containerKind,field:containerDateField,
-      from:containerDateFrom,to:containerDateTo,customer:containerCustomerFilter,search:containerSearch}));}catch{/* Filters are still usable in memory. */}
-  },[navigationReady,activeModule,tab,containerKind,containerDateField,containerDateFrom,containerDateTo,containerCustomerFilter,containerSearch]);
+      from:containerRange?.start,to:containerRange?.end,customer:containerCustomerFilter,search:containerSearch}));}catch{/* Filters are still usable in memory. */}
+  },[navigationReady,activeModule,tab,containerKind,containerDateField,containerRange,containerCustomerFilter,containerSearch]);
 
   function resumeConversationPage(meta:ConversationMeta) {
     const nav=readWorkspaceNavigation('',JSON.stringify(meta.navigation));
@@ -669,7 +674,7 @@ export default function Home() {
       let f;
       try{f=JSON.parse(meta.selection??'null')?.[2];}catch{/* Older conversations may lack filters. */}
       setContainerSearch(typeof f?.search==='string'?f.search:'');setContainerCustomerFilter(typeof f?.customerName==='string'?f.customerName:'');
-      setContainerDateFrom(typeof f?.dateFrom==='string'?f.dateFrom:'');setContainerDateTo(typeof f?.dateTo==='string'?f.dateTo:'');
+      setContainerRange(f?{start:typeof f.dateFrom==='string'?f.dateFrom:'',end:typeof f.dateTo==='string'?f.dateTo:''}:null);
       setContainerDateField(['orderDate','etaDate','pickupDate','unloadDate','returnDeadline'].includes(f?.dateField)?f.dateField:'pickupDate');
       setContainerPage(1);
     }
@@ -935,9 +940,15 @@ export default function Home() {
   }
 
   useEffect(() => {
-    if (!navigationReady || activeModule !== "external" || tab !== "container") return;
+    if (!navigationReady) return;
+    if (activeModule !== "external" || tab !== "container") {
+      setPickupPeriods(null);
+      setContainerRange(null);
+      setContainerDateField("pickupDate");
+      setContainerPage(1);
+      return;
+    }
     const controller = new AbortController();
-    setPickupPeriods([]);
     setPickupPeriodsError(false);
     fetch("/api/warehouse-expense-periods", { cache: "no-store", signal: controller.signal })
       .then(readJson<{ rows: WarehousePeriod[] }>)
@@ -947,7 +958,7 @@ export default function Home() {
   }, [navigationReady, activeModule, tab, periodReload]);
 
   useEffect(() => {
-    if (!navigationReady || activeModule !== "external" || tab !== "container") return;
+    if (!navigationReady || activeModule !== "external" || tab !== "container" || !containerDatesReady) return;
     const timeout = window.setTimeout(() => {
       void loadContainerProfits(containerPage, containerPageSize);
     }, 300);
@@ -960,6 +971,7 @@ export default function Home() {
     containerSearch,
     containerCustomerFilter,
     profitMetrics,
+    containerDatesReady,
     containerDateField,
     containerDateFrom,
     containerDateTo,
@@ -1478,7 +1490,11 @@ export default function Home() {
                   onClick={() => {
                     setTab("container");
                     setExpandedNav("profit");
-                    setContainerKind(kind);
+                    if (kind !== containerKind) {
+                      setContainerRange(null);
+                      setContainerDateField("pickupDate");
+                      setContainerKind(kind);
+                    }
                     setContainerPage(1);
                     setSelectedContainerProfit(null);
                   }}
@@ -1538,7 +1554,7 @@ export default function Home() {
           <div className="top-actions">
             {activeModule==="sav"&&(savLegacy||(tab==="fees"&&standardCategory==="transport"))&&<button className="button ghost" onClick={()=>setSavLegacy(v=>!v)}>{savLegacy?"返回支出标准":"运输测算"}</button>}
             {activeModule==="sav"&&!savLegacy&&tab==="container"&&<button className="button ghost" onClick={()=>setSavProfitRevision(n=>n+1)}><RefreshCw size={16}/>刷新</button>}
-            {navigationReady && activeModule === "external" && tab !== "fees" ? <button className="button ghost" onClick={() => void loadCurrentTab(true)} disabled={loading}>
+            {navigationReady && activeModule === "external" && tab !== "fees" ? <button className="button ghost" onClick={() => void loadCurrentTab(true)} disabled={loading || (tab==="container"&&!containerDatesReady)}>
               <RefreshCw size={16} />
               刷新
             </button> : null}
@@ -1648,26 +1664,26 @@ export default function Home() {
         ) : (
           <ProfitFilters query={containerSearch} onQuery={v=>{setContainerSearch(v);setContainerPage(1);}} queryLabel="柜号 / 产品" placeholder="柜号或仓点"
             customer={containerCustomerFilter} onCustomer={v=>{setContainerCustomerFilter(v);setContainerPage(1);}}
-            dateField={containerDateField} dateFields={initialDateFieldLabels} onDateField={v=>{setContainerDateField(v);setContainerPage(1);}}
-            from={containerDateFrom} to={containerDateTo} onFrom={v=>{setContainerDateFrom(v);setContainerPage(1);}} onTo={v=>{setContainerDateTo(v);setContainerPage(1);}}
+            dateField={containerDateField} dateFields={initialDateFieldLabels} onDateField={v=>{setContainerDateField(v);setContainerRange({start:containerDateFrom,end:containerDateTo});setContainerPage(1);}}
+            from={containerDateFrom} to={containerDateTo} onFrom={v=>{setContainerRange({start:v,end:containerDateTo});setContainerPage(1);}} onTo={v=>{setContainerRange({start:containerDateFrom,end:v});setContainerPage(1);}}
             canClear={Boolean(hasProfitMetricQuery(profitMetrics)||containerSearch||containerCustomerFilter||containerDateFrom||containerDateTo||containerDateField!=="pickupDate")}
             advancedActive={Boolean(containerDateField!=="pickupDate"||(!pickupPeriod&&(containerDateFrom||containerDateTo))||profitMetrics.nonAmazonPct.value||profitMetrics.netProfit.value)}
-            onClear={()=>{setContainerSearch("");setContainerCustomerFilter("");setContainerDateField("pickupDate");setContainerDateFrom("");setContainerDateTo("");changeProfitMetrics(defaultProfitMetricQuery);}}
+            onClear={()=>{setContainerSearch("");setContainerCustomerFilter("");setContainerDateField("pickupDate");setContainerRange({start:"",end:""});changeProfitMetrics(defaultProfitMetricQuery);}}
             period={<>
               <label htmlFor="profit-pickup-period">提柜核算周期</label>
-              <select id="profit-pickup-period"
-                value={pickupPeriod ? warehousePeriodKey(pickupPeriod) : containerDateFrom || containerDateTo ? "custom" : ""}
+              <select id="profit-pickup-period" disabled={!pickupPeriods&&!pickupPeriodsError}
+                value={!containerDatesReady ? "loading" : pickupPeriod ? warehousePeriodKey(pickupPeriod) : containerDateFrom || containerDateTo ? "custom" : ""}
                 onChange={event => {
-                  const period = pickupPeriods.find(p => warehousePeriodKey(p) === event.target.value);
+                  const period = pickupPeriods?.find(p => warehousePeriodKey(p) === event.target.value);
                   containerLoadSeq.current++;
                   setContainerDateField("pickupDate");
-                  setContainerDateFrom(period?.start ?? "");
-                  setContainerDateTo(period?.end ?? "");
+                  setContainerRange(period ?? {start:"",end:""});
                   setContainerPage(1);
                 }}>
+                {!containerDatesReady && <option value="loading" disabled>{pickupPeriodsError?"周期读取失败":"正在读取周期…"}</option>}
                 <option value="">全部日期</option>
                 {!pickupPeriod && (containerDateFrom || containerDateTo) && <option value="custom" disabled>自定义日期</option>}
-                {warehousePeriodOptions(pickupPeriods).map(p => <option key={warehousePeriodKey(p)} value={warehousePeriodKey(p)}>
+                {warehousePeriodOptions(pickupPeriods??[]).map(p => <option key={warehousePeriodKey(p)} value={warehousePeriodKey(p)}>
                   {p.start.replaceAll("-", "/")} 至 {p.start.slice(0, 4) === p.end.slice(0, 4) ? p.end.slice(5).replace("-", "/") : p.end.replaceAll("-", "/")}
                 </option>)}
               </select>
@@ -1741,7 +1757,7 @@ export default function Home() {
                 <DataTable
                   data={containerProfitRows}
                   columns={containerProfitColumns}
-                  emptyText={loading ? "正在计算单柜盈亏..." : "没有符合条件的柜号"}
+                  emptyText={!containerDatesReady ? (pickupPeriodsError?"核算周期读取失败":"正在读取核算周期…") : loading ? "正在计算单柜盈亏..." : "没有符合条件的柜号"}
                   onRowClick={setSelectedContainerProfit}
                   rowClassName={(row) => selectedContainerProfit?.sourceOrderId === row.sourceOrderId ? "selected" : ""}
                   tableClassName="container-profit-table"
