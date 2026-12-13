@@ -31,7 +31,7 @@ import {
   XCircle
 } from "lucide-react";
 import { money } from "@/lib/money";
-import { registeredWarehousePeriods, warehousePeriodKey, type WarehousePeriod } from "@/lib/warehouse-accounts";
+import { registeredWarehousePeriods, warehousePeriodKey, warehousePeriodOptions, type WarehousePeriod } from "@/lib/warehouse-accounts";
 import OperatingStandards, { type StandardCategory } from "./operating-standards";
 import OakTransportAccounting from "./oak-transport-accounting";
 import SavContainerAccounting from "./sav-container-accounting";
@@ -1667,7 +1667,7 @@ export default function Home() {
                 }}>
                 <option value="">全部日期</option>
                 {!pickupPeriod && (containerDateFrom || containerDateTo) && <option value="custom" disabled>自定义日期</option>}
-                {pickupPeriods.map(p => <option key={warehousePeriodKey(p)} value={warehousePeriodKey(p)}>
+                {warehousePeriodOptions(pickupPeriods).map(p => <option key={warehousePeriodKey(p)} value={warehousePeriodKey(p)}>
                   {p.start.replaceAll("-", "/")} 至 {p.start.slice(0, 4) === p.end.slice(0, 4) ? p.end.slice(5).replace("-", "/") : p.end.replaceAll("-", "/")}
                 </option>)}
               </select>

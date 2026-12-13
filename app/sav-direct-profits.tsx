@@ -7,6 +7,7 @@ import {defaultProfitMetricQuery,hasProfitMetricQuery,type ProfitMetricQuery} fr
 import {analyzeProfitMargins} from "@/lib/profit-margin";
 import type {ProfitExportRow} from "@/lib/container-profit-export";
 import {money} from "@/lib/money";
+import {warehousePeriodOptions} from "@/lib/warehouse-accounts";
 import {ProfitFilters,ProfitOverview,ProfitPagination} from "./container-profit-ui";
 import {DestinationMixCell,DestinationMixDialog} from "./container-destination-mix";
 import ProfitDetailDrawer from "./profit-detail-drawer";
@@ -97,7 +98,7 @@ export default function SavDirectProfits({revision}:{revision:number}){
     period={<><label htmlFor="sav-direct-period">提柜核算周期</label><select id="sav-direct-period" disabled={!periods} value={period?.start||(from||to?"custom":"")}
       onChange={e=>{const p=periods?.find(x=>x.start===e.target.value);setField("pickup");resetPage(()=>setRange({from:p?.start||"",to:p?.end||""}));}}>
       <option value="">全部日期</option>{!period&&(from||to)&&<option value="custom" disabled>自定义日期</option>}
-      {periods?.map(p=><option key={p.start} value={p.start}>{p.start} 至 {p.end}</option>)}</select></>}
+      {warehousePeriodOptions(periods??[]).map(p=><option key={p.start} value={p.start}>{p.start} 至 {p.end}</option>)}</select></>}
     from={from} to={to} onFrom={v=>resetPage(()=>setRange({from:v,to}))} onTo={v=>resetPage(()=>setRange({from,to:v}))}
     advancedActive={Boolean(quoteScope||field!=="pickup"||(!period&&(from||to))||metrics.nonAmazonPct.value)}
     canClear={Boolean(quoteScope||from||to||query||customer||field!=="pickup"||hasProfitMetricQuery(metrics))}

@@ -62,6 +62,11 @@ export function currentAccountingPeriod(date = new Date()) {
 
 export const warehousePeriodKey = (p: WarehousePeriod) => p.start + "/" + p.end;
 
+// Menus read oldest first; the original order still determines the default period.
+export function warehousePeriodOptions<T extends WarehousePeriod>(periods: readonly T[]): T[] {
+  return [...periods].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+}
+
 export function registeredWarehousePeriods(rows: WarehousePeriod[]): WarehousePeriod[] {
   const periods = new Map<string, WarehousePeriod>();
   for (const { start, end } of rows) {

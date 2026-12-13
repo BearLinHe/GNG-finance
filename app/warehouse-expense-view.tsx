@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, RefreshCw, Upload } from "lucide-react";
 import { money } from "@/lib/money";
-import type { WarehousePeriod } from "@/lib/warehouse-accounts";
+import { warehousePeriodOptions, type WarehousePeriod } from "@/lib/warehouse-accounts";
 import "./warehouse-expense-periods.css";
 
 type Option = WarehousePeriod & { value: string; confirmed?: boolean };
@@ -13,7 +13,7 @@ export function WarehouseToolbar({ id, periods, value, busy, locked, onChange, o
   custom?: ReactNode; children?: ReactNode;
 }) {
   const file = useRef<HTMLInputElement>(null);
-  const sorted = [...periods].sort((a,b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+  const sorted = warehousePeriodOptions(periods);
   return <div className="toolbar warehouse-toolbar">
     <div className="field">
       <label htmlFor={id}>核算周期</label>

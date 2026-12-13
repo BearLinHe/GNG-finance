@@ -4,7 +4,7 @@ import ExcelJS from "exceljs";
 import { parseWarehouseWorkbook } from "../lib/warehouse-expense-import";
 import { readFreightCharges } from "../lib/warehouse-freight-workbook";
 import { dray, truck, pickup, buildFreightPlan } from "../lib/warehouse-freight-plan";
-import { accountingPeriod, currentAccountingPeriod, registeredWarehousePeriods, accountTotal, checkWarehouseChanges, validatePeriod, validateAccountRows } from "../lib/warehouse-accounts";
+import { accountingPeriod, currentAccountingPeriod, registeredWarehousePeriods, warehousePeriodOptions, accountTotal, checkWarehouseChanges, validatePeriod, validateAccountRows } from "../lib/warehouse-accounts";
 import { periodExpenseInput } from "../lib/period-expense-input";
 
 async function workbook(data: unknown[][], period?: string, storage?:unknown[][]) {
@@ -101,6 +101,15 @@ test("pickup shortcuts include only distinct registered date ranges, without fil
   assert.deepEqual(registeredWarehousePeriods([]), []);
   assert.deepEqual(registeredWarehousePeriods([october, october]), [october]);
   assert.deepEqual(registeredWarehousePeriods([october, january, custom, october]), [january, custom, october]);
+});
+
+test("period menus list earliest first without changing the latest default or preview metadata", () => {
+  const august = { start: "2026-08-01", end: "2026-08-25", confirmed: true };
+  const september = { ...accountingPeriod(2026, 9), confirmed: true };
+  const january = { ...accountingPeriod(2027, 1), confirmed: false };
+  const periods = [january, september, august];
+  assert.deepEqual(warehousePeriodOptions(periods), [august, september, january]);
+  assert.deepEqual(periods, [january, september, august]);
 });
 
 test("saves are repeatable without double posting; overlapping periods and stale edits are rejected", () => {
