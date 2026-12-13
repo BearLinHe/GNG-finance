@@ -249,13 +249,13 @@ export function readOakNonAmazonPcts(ids:number[]) {
   return withReadonlySource(client => readNonAmazonPcts(client,ids,"oak"));
 }
 
-export async function freightSourceFacts(numbers:string[], refs:string[]) {
+export async function freightSourceFacts(numbers:string[], refs:string[],legacyDays:string[]=[]) {
   return withReadonlySource(async client=>{
     const orders=await client.query<import("./warehouse-freight-plan").Order>(`select order_id::int id,
-      upper(trim(order_number)) container, trim(mbl_number) mbl, order_date::date::text as day
+      upper(trim(order_number)) container, trim(mbl_number) mbl, order_date::date::text as day,operation_mode as mode
       from public.orders where upper(trim(order_number))=any($1::text[])
         and lower(trim(coalesce(status,''))) not in ('archived','cancelled','canceled')`,[numbers]);
-    return {orders:orders.rows,appointments:await readFreightAppointments(client,refs)};
+    return {orders:orders.rows,appointments:await readFreightAppointments(client,refs,legacyDays)};
   });
 }
 

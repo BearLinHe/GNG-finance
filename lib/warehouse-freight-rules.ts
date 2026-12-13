@@ -1,11 +1,17 @@
 import {dray,truck,pickup,matchesPoint,resolveFreightStop,type Charge,type Appointment,type Order,type FreightPlan} from "./warehouse-freight-plan";
 import type {SavDirectTransfer} from "./sav-direct-price";
 
-const baseNumber=(v:string)=>v.replace(/^([A-Z]{4}\d{7})-2$/,"$1");
-export const drayLookupNumbers=(charges:Charge[])=>[...new Set(charges.flatMap(c=>c.container?[c.container,baseNumber(c.container)]:[]))];
+function baseNumber(c:Charge){
+  const raw=c.container??"";
+  // Old OAK unload registers also use "-1" and insert spaces in loose-pallet order names.
+  if(c.leg==="提还柜"&&c.orderMode==="unload")
+    return raw.replace(/\s+/g,"").replace(/^([A-Z]{4}\d{7})-[12]$/,"$1");
+  return raw.replace(/^([A-Z]{4}\d{7})-2$/,"$1");
+}
+export const drayLookupNumbers=(charges:Charge[])=>[...new Set(charges.flatMap(c=>c.container?[c.container,baseNumber(c)]:[]))];
 export const freightReferences=(charges:Charge[])=>[...new Set(charges.flatMap(c=>c.code===dray?[]:[c.ref,c.alternate??""]).filter(Boolean))];
 
-// Only a verified empty single stop can be set aside. A missing pallet value
+// Only an absent legacy single or a verified empty stop can be set aside. A missing pallet value
 // or a stop belonging to a multi-stop trip is not evidence of an empty run.
 export function classifyEmptyOakStops(plan:FreightPlan,charges:Charge[],appointments:Appointment[]){
   const group=plan[truck];
@@ -13,6 +19,14 @@ export function classifyEmptyOakStops(plan:FreightPlan,charges:Charge[],appointm
   group.pending=group.pending.filter(p=>{
     const rows=charges.filter(c=>c.code===truck&&c.ref===p.ref);
     const matches=appointments.filter(a=>a.ref===p.ref);
+    if(rows.length===1&&!matches.length){
+      const c=rows[0];
+      if(c.legacyTruck&&c.method==="卡派"&&c.day&&!c.issue&&!c.rejected&&c.cents>0&&
+        /^\d{7,15}$/.test(c.ref)&&c.point&&!c.trip?.block&&!c.trip?.sequence){
+        (group.periodOnly??=[]).push({...p,reason:"原表单卸预约在源系统无记录，仅计周期支出，不分柜"});
+        return false;
+      }
+    }
     if(rows.length!==1||matches.length!==1)return true;
     const c=rows[0],a=matches[0];
     if(c.issue||c.rejected||c.reportedPallets!==0||c.cents<=0||!["","-","1/1"].includes(c.trip?.sequence??"")||
@@ -76,7 +90,7 @@ export function prepareFreight(charges:Charge[],totals:Record<string,number>,ord
     if(c.issue)return c;
     if(c.code!==dray)return identify(c,appointments,notes);
     if(!c.container||orders.some(o=>o.container===c.container))return c;
-    const base=baseNumber(c.container);
+    const base=baseNumber(c);
     if(base===c.container||!orders.some(o=>o.container===base))return c;
     notes.push(c.ref+"第 "+c.row+" 行 "+c.container+" 对应源柜号 "+base);
     return {...c,container:base};

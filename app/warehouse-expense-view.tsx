@@ -39,15 +39,16 @@ export function WarehouseToolbar({ id, periods, value, busy, locked, onChange, o
 export type PendingFreight = {
   label: string; ref: string; point?: string; container?: string; row?: number; cents: number; reason?: string;
 };
-export function WarehouseSummary({ cost, expense, total, source, status, pending }: {
+export function WarehouseSummary({ cost, expense, total, source, status, pending, periodOnlyCents }: {
   cost:string; expense:string; total:string; source:string; status:string; pending:PendingFreight[] | null;
+  periodOnlyCents?:number;
 }) {
   const items = [
     ["成本合计",cost,source],
     ["费用合计",expense,"仅取支出科目"],
     ["周期支出合计",total,status],
-    ["未分柜运费",pending ? money(pending.reduce((sum,p)=>sum+p.cents,0)/100) : "—",
-      pending ? pending.length+" 条待核明细" : "暂无分柜明细"],
+    ["待核运费",pending ? money(pending.reduce((sum,p)=>sum+p.cents,0)/100) : "—",
+      pending ? pending.length+" 条待核明细"+(periodOnlyCents?" · 仅计周期 "+money(periodOnlyCents/100):"") : "暂无分柜明细"],
   ];
   return <div className="profit-overview warehouse-overview">
     {items.map(([label,value,sub])=><div className="profit-overview-item" key={label}>

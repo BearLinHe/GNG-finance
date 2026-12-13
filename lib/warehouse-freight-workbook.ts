@@ -29,7 +29,7 @@ function combinedDray(s: ExcelJS.Worksheet, total: number) {
     const container=text(cell).toUpperCase(), invoiceId=text(r.getCell(invoice));
     if(!container&&!invoiceId)return;
     if(!container||excelKey(text(r.getCell(dept)))!=="OAK")throw new Error("提还柜第 "+row+" 行缺少柜号或部门不符");
-    charges.push({code:dray,ref:"提还柜",leg:"提还柜",container,row,cents:rate,invoiceId});
+    charges.push({code:dray,ref:"提还柜",leg:"提还柜",container,row,cents:rate,invoiceId,orderMode:"unload"});
   });
   if(charges.length!==count)throw new Error("提还柜读取 "+charges.length+" 笔，与财务数量 "+count+" 不符");
   return charges;
@@ -67,11 +67,15 @@ function legacyDeliveries(s:ExcelJS.Worksheet,period:WarehousePeriod,total:numbe
       stop||note.includes("卸")?"卸序待核":"";
     const block=trailer?.isMerged?Number(trailer.master.row):po?.isMerged&&sequence?Number(po.master.row):undefined;
     const pallets=get("板数");
-    lines.push({code:truck,row,ref,point,cents:cents(price),legacyTruck:true,
-      method:get("约仓账号")==="私仓"||get("派送方式")==="私仓"?"私仓":"卡派",
+    const method=get("约仓账号")==="私仓"||get("派送方式")==="私仓"?"私仓":"卡派";
+    const loads=[...combined.toUpperCase().matchAll(/\b([A-Z]{4}\d{7})\s*[-:：]\s*(\d+)\s*板/g)];
+    const zip=point.match(/\b([A-Z]{2})\s+(\d{5})(?:-\d{4})?\s*$/);
+    const privateLoad=method==="私仓"&&!isa&&!refs&&zip&&loads.length===1
+      ? {container:loads[0][1],pallets:Number(loads[0][2]),zip:zip[1]+" "+zip[2]}:undefined;
+    lines.push({code:truck,row,ref,point,cents:cents(price),legacyTruck:true,day,method,privateLoad,
       reportedPallets:/^\d+$/.test(pallets)?Number(pallets):undefined,
       rejected:get("拒收情况")==="拒收",issue:!ref||!point?"缺少唯一预约号或目的仓":undefined,
-      trip:sequence||block?{day:day??"",trailer:trailer?text(trailer):"",driver:get("送仓司机"),sequence,block}:undefined});
+      trip:sequence||block||trailer?{day:day??"",trailer:trailer?text(trailer):"",driver:get("送仓司机"),sequence,block}:undefined});
     if(r.hidden)hidden.add(row);
   });
   if(!cols)throw new Error(s.name+" 未找到送仓明细表头");

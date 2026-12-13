@@ -135,6 +135,8 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
         return [{label,ref:r.code,cents,reason:r.freightTotalCents==null?"缺少运费明细，暂未计入单柜":"分柜明细与科目金额不符，暂不计入单柜"}];
       return (r.pending??[]).map(p=>({...p,label}));
     });
+  const periodOnlyCents=(freight?Object.values(freight.draft.groups):freightRows)
+    .flatMap(g=>g.periodOnly??[]).reduce((sum,p)=>sum+p.cents,0);
   const reloadPeriod=()=>{savedPeriod.current=period;setReload(n=>n+1);};
   const visibleAccounts=editing&&!freight ? warehouseAccounts : warehouseAccounts.filter(({code,leaf})=>
     leaf ? rawValue(code)!=="" : rows.some(r=>r.code.startsWith(code+".")));
@@ -166,7 +168,7 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
     <WarehouseSummary cost={total("107.2")} expense={total("107.3")}
       total={!ready?"—":rows.length?money(accountTotal("107",rows)):"未登记"}
       source={source||(!ready?"读取中":rows.length+" / "+leafAccounts.length+" 项已"+(editing?"填写":"登记"))}
-      status={!ready?"读取中":editing?"待确认":rows.length?"已登记":"未登记"} pending={pending}/>
+      status={!ready?"读取中":editing?"待确认":rows.length?"已登记":"未登记"} pending={pending} periodOnlyCents={periodOnlyCents}/>
     {notes.map((note,i)=><p className="ledger-notice" key={i}>{note}</p>)}
     {rentGross!==""&&<div className="ledger-notice">
       <strong>拆柜租金分摊</strong>{" · "}{offsets

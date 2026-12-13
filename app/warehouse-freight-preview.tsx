@@ -17,7 +17,11 @@ export function WarehouseFreightPreview({review}:{review:FreightReview}){
     a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return <section className="freight-preview">
-    {review.draft.notes?.map((note,i)=><p key={i} className="ledger-notice">{note}</p>)}
+    {review.draft.notes && review.draft.notes.length>2 ?
+      <details className="ledger-notice">
+        <summary>分摊说明 · {review.draft.notes.length} 条</summary>
+        {review.draft.notes.map((note,i)=><p key={i}>{note}</p>)}
+      </details> : review.draft.notes?.map((note,i)=><p key={i} className="ledger-notice">{note}</p>)}
     <details className="freight-disclosure">
     <summary>运费分柜预览 · {report.containers.length} 柜 <span>运费总额 {usd(report.assigned+report.held+report.periodOnlyCents)} · 可分柜 {usd(report.assigned)} · 待核 {usd(report.held)}
       {!!report.periodOnly.length&&" · 仅计周期 "+usd(report.periodOnlyCents)}</span></summary>

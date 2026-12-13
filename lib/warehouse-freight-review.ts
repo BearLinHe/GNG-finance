@@ -4,6 +4,7 @@ import {buildTripFreightPlan} from "./warehouse-freight-trips";
 import {classifyEmptyOakStops,drayLookupNumbers,freightReferences,prepareFreight} from "./warehouse-freight-rules";
 import type { FreightDraft, FreightReview } from "./warehouse-freight-preview";
 import { freightSourceFacts } from "./source-db";
+import { oakLookupDays, reconcileOakDispatch } from "./oak-legacy-freight";
 import { withSystemClient } from "./system-db";
 import {oakRentCode,sameRentOffsets} from "./warehouse-accounts";
 
@@ -21,8 +22,10 @@ export async function previewWarehouseUpload(buffer:Buffer, source:string){
   const {freightInput, ...summary}=await parseWarehouseWorkbook(buffer,source);
   if(!freightInput||!summary.period)return {...summary,freight:null};
   const {charges,totals}=freightInput;
-  const facts=await freightSourceFacts(drayLookupNumbers(charges),freightReferences(charges));
-  const adjusted=prepareFreight(charges,totals,facts.orders,facts.appointments);
+  const facts=await freightSourceFacts(drayLookupNumbers(charges),freightReferences(charges),oakLookupDays(charges));
+  const notes:string[]=[];
+  const dispatch=reconcileOakDispatch(charges,facts.appointments,notes);
+  const adjusted=prepareFreight(dispatch,totals,facts.orders,facts.appointments);
   const plan=buildTripFreightPlan(adjusted.charges,adjusted.totals,facts.orders,facts.appointments);
   classifyEmptyOakStops(plan,adjusted.charges,facts.appointments);
   for(const row of summary.rows)if(plan[row.code])row.amount=plan[row.code].totalCents/100;
@@ -35,7 +38,7 @@ export async function previewWarehouseUpload(buffer:Buffer, source:string){
     [period.start,period.end])).rows);
   const previous=Object.fromEntries(state.map(r=>[r.account_code,Number(r.amount)]));
   const previousRentOffsets=state.find(r=>r.account_code===oakRentCode)?.rent_offsets??undefined;
-  const draft:FreightDraft={source,period,expires:Date.now()+60*60*1000,rows:summary.rows,previous,previousRentOffsets,groups,notes:adjusted.notes};
+  const draft:FreightDraft={source,period,expires:Date.now()+60*60*1000,rows:summary.rows,previous,previousRentOffsets,groups,notes:[...notes,...adjusted.notes]};
   const conflict=state.filter(r=>groups[r.account_code]&&r.revision&&r.revision!==groups[r.account_code].revision).map(r=>String(r.account_code));
   const booked=Object.entries(groups).every(([code,g])=>state.some(r=>r.account_code===code&&r.revision===g.revision))&&
     summary.rows.every(r=>previous[r.code]===r.amount && (!r.rentOffsets||sameRentOffsets(previousRentOffsets,r.rentOffsets)));

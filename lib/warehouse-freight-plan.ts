@@ -4,12 +4,13 @@ export const dray = "107.2.1.1", truck = "107.2.1.2", pickup = "107.2.2.1";
 export type FreightTrip={day:string;trailer:string;driver:string;sequence:string;block?:number};
 export type Charge = { code:string; row:number; ref:string; cents:number; point?:string; container?:string;
   orderMode?:"unload"|"direct_delivery";
+  privateLoad?:{container:string;pallets:number;zip:string}; chargeRows?:number[];
   alternate?:string; trip?:FreightTrip; legacyTruck?:boolean; reportedPallets?:number; emptyStop?:boolean;
   mbl?:string; orderDay?:string; leg?:string; day?:string; issue?:string; invoiceId?:string; paidAt?:string; rejected?:boolean; method?:string };
 export type Order = {id:number; container:string; mbl:string|null; day:string|null; mode?:string};
 export type Appointment = {id:string; ref:string; method:string; point:string|null; enabled:boolean; completed:boolean; rejected:boolean;
   tripId?:string|null; stop?:number|null; zip?:string; noLoad?:boolean; shipped?:boolean; conflict?:boolean; headerPallets?:number|null;
-  day?:string|null; trailer?:string|null; cancelled?:boolean;
+  day?:string|null; trailer?:string|null; driver?:string|null; cancelled?:boolean;
   lines:{id:number|null; container:string|null; pallets:number|null; mode?:string; pickup?:string|null}[]};
 type Payment = {row:number; invoiceId:string; paidAt:string; cents:number};
 type Detail = FreightLine & {row:number; invoiceId?:string; paidAt?:string; payments?:Payment[]};
@@ -106,7 +107,7 @@ export function buildFreightPlan(charges:Charge[], totals:Record<string,number>,
     if(payments&&c!==rows[0])continue;
     const {appointment:a,weights}=stop,total=weights.reduce((s,w)=>s+w.pallets,0);
     const cents=payments?payments.reduce((s,p)=>s+p.cents,0):c.cents;
-    const evidence=payments?payments.map(p=>`财务第 ${p.row} 行 发票 ${p.invoiceId} $${(p.cents/100).toFixed(2)}`).join(" + "):`财务第 ${c.row} 行`;
+    const evidence=payments?payments.map(p=>`财务第 ${p.row} 行 发票 ${p.invoiceId} $${(p.cents/100).toFixed(2)}`).join(" + "):`财务第 ${c.chargeRows?.join("、")??c.row} 行`;
     const source=payments?{...base,invoiceId:payments.map(p=>p.invoiceId).join(" / "),paidAt:payments.map(p=>p.paidAt).join(" / "),payments}:base;
     const rejected=a.rejected||rows.some(r=>r.rejected);
     for(const w of allocateFreightCents(cents,weights))

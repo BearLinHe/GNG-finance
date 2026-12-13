@@ -11,7 +11,7 @@ export function cancelledBeforeLoad(notes:string[],shipped:boolean,completed:boo
 
 type SourceRow=Appointment & {remarks:string[]; loaded:boolean; cancelled:boolean};
 export async function readFreightAppointments(c:PoolClient, refs:string[],legacyDays:string[]=[]) {
-  if(!refs.length)return [];
+  if(!refs.length&&!legacyDays.length)return [];
   // Fetch siblings even when finance only charged one stop. Aggregate one-to-many
   // shipment/status tables separately so they cannot multiply the pallet lines.
   const {rows}=await c.query<SourceRow>(`with requested as (
@@ -27,7 +27,7 @@ export async function readFreightAppointments(c:PoolClient, refs:string[],legacy
     select a.appointment_id::text id,trim(a.reference_number) ref,a.delivery_method method,
       upper(trim(coalesce(l.location_code,l.name))) point,upper(concat_ws(' ',trim(l.state),left(trim(l.postal_code),5))) zip,
       a.enabled,a.rejected,a.total_pallets::int "headerPallets",coalesce(dm.completed,false) completed,
-      a.confirmed_start::date::text as day,dm.trailer,
+      a.confirmed_start::date::text as day,dm.trailer,dm.driver,
       dm.grp "tripId",dm.seq stop,dm.cancelled,
       dm.conflict,coalesce(ob.shipped,false) shipped,coalesce(ob.loaded,false) loaded,
       array[a.notes,to_jsonb(a)->>'warehouse_notes',a.rejection_reason,dm.note,ob.note] remarks,
@@ -37,9 +37,11 @@ export async function readFreightAppointments(c:PoolClient, refs:string[],legacy
     left join lateral (
       select min(trip_group_id) grp,min(trip_stop_order)::int seq,bool_or(status='completed') completed,
         min(trim(container_number)) trailer,
+        case when count(distinct trim(container_number))=1 and count(distinct trim(to_jsonb(d)->>'driver_name'))=1
+          then min(trim(to_jsonb(d)->>'driver_name')) end as driver,
         count(distinct (trip_group_id,trip_stop_order))>1 conflict,string_agg(notes,'；') note,
         bool_and(status in ('cancelled','canceled')) cancelled
-      from tms.delivery_management where appointment_id=a.appointment_id
+      from tms.delivery_management d where appointment_id=a.appointment_id
     ) dm on true
     left join lateral (
       select bool_or(status='completed') shipped,bool_or(actual_load_time is not null) loaded,string_agg(notes,'；') note
