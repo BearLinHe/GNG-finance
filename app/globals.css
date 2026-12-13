@@ -4300,8 +4300,6 @@ tr.selected td {
     border-right: 0;
   }
 }
-.sav-warehouse-toolbar {display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
-.sav-warehouse-toolbar .field {flex:1 1 170px;max-width:320px;min-width:0}
 .sav-warehouse-table {width:100%;border-collapse:collapse;table-layout:auto;min-width:640px}
 .sav-warehouse-table th:nth-child(n) {width:auto}
 .sav-warehouse-table :is(td,th) {padding:10px 14px;text-align:left;border-bottom:1px solid var(--border,#dde5ec)}

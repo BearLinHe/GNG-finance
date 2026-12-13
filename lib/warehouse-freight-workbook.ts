@@ -1,8 +1,9 @@
 import ExcelJS from "exceljs";
 import type { WarehousePeriod, AccountAmount } from "./warehouse-accounts";
 import { dray, truck, pickup, type Charge } from "./warehouse-freight-plan";
+import { money } from "./money";
 
-import {cellText as text,cellValue as value,expenseSheet,freightColumns as columns,freightDate as date,freightSequence,moneyValue} from "./warehouse-excel";
+import {cellText as text,cellValue as value,expenseSheet,excelKey,freightColumns as columns,freightDate as date,freightSequence,moneyValue} from "./warehouse-excel";
 function cents(c:ExcelJS.Cell){
   const n=moneyValue(c);
   if(!Number.isSafeInteger(Math.round(n*100))||n<0||Math.abs(n*100-Math.round(n*100))>0.00001)
@@ -15,8 +16,76 @@ function column(s:ExcelJS.Worksheet,name:string,start=1,end=Infinity,aliases:str
   if(found.length>1)throw new Error(`${s.name} 列重复：${name}`);
   return found[0];
 }
-export function readFreightCharges(book:ExcelJS.Workbook, period:WarehousePeriod|null, rows:AccountAmount[]) {
-  const names={[dray]:["OAK车队运输服务费-提还柜","OAK码头车队运输费-提还柜"],[truck]:["OAK车队运输服务费-送目标仓","OAK车队运输服务费-送目标仓点","OAK车队运输费-送目标仓点"],[pickup]:["亚马逊自提","Amazon自提"]};
+function combinedDray(s: ExcelJS.Worksheet, total: number) {
+  const id=column(s,"Container#"), dept=column(s,"部门"), invoice=column(s,"Invoice #");
+  const qty=column(s,"拆柜-提还柜数量"), count=Number(value(s.getCell(1,qty+1)));
+  if(excelKey(text(s.getCell(2,qty)))!=="拆柜-提还柜单价")throw new Error("未找到拆柜提还柜单价");
+  const rate=cents(s.getCell(2,qty+1));
+  if(!Number.isSafeInteger(count)||count<0||count*rate!==total)throw new Error("提还柜数量 × 单价与科目金额不符");
+  const charges:Charge[]=[];
+  s.eachRow((r,row)=>{
+    const cell=r.getCell(id);
+    if(row===1||cell.master!==cell)return;
+    const container=text(cell).toUpperCase(), invoiceId=text(r.getCell(invoice));
+    if(!container&&!invoiceId)return;
+    if(!container||excelKey(text(r.getCell(dept)))!=="OAK")throw new Error("提还柜第 "+row+" 行缺少柜号或部门不符");
+    charges.push({code:dray,ref:"提还柜",leg:"提还柜",container,row,cents:rate,invoiceId});
+  });
+  if(charges.length!==count)throw new Error("提还柜读取 "+charges.length+" 笔，与财务数量 "+count+" 不符");
+  return charges;
+}
+
+// The old dispatch sheet can switch from a combined ISA/time column to a
+// second, structured ISA register in the middle of the same worksheet.
+function legacyDeliveries(s:ExcelJS.Worksheet,period:WarehousePeriod,total:number,notes:string[]) {
+  let cols:Map<string,number>|undefined;
+  const lines:Charge[]=[],hidden=new Set<number>();
+  s.eachRow((r,row)=>{
+    const headers=new Map<string,number>();
+    r.eachCell((c,i)=>{if(c.master===c)headers.set(excelKey(text(c)),i);});
+    if(headers.has("目的地")&&(headers.has("ISA和预约时间")||headers.has("ISA/预约号"))){
+      if(!headers.has("贺麟提供价格")&&!headers.has("价格"))throw new Error(s.name+" 第 "+row+" 行缺少价格列");
+      cols=headers;return;
+    }
+    if(!cols)return;
+    const cell=(key:string)=>{const i=cols!.get(key);return i?r.getCell(i):undefined;};
+    const get=(key:string)=>{const c=cell(key);return c?text(c):"";};
+    const point=get("目的地").toUpperCase(), combined=get("ISA和预约时间");
+    const isa=get("ISA/预约号");
+    if(!point&&!combined&&!isa)return;
+    const price=cell("贺麟提供价格")??cell("价格")!;
+    const refs=combined.match(/\b\d{7,15}\b/g);
+    const ref=isa||(refs?.length===1?refs[0]:"");
+    const when=cell("送货日期")??cell("送仓时间");
+    const md=when&&text(when).match(/^(\d{1,2})月(\d{1,2})日$/);
+    const day=md?[period.start,period.end].map(d=>d.slice(0,4)+"-"+md[1].padStart(2,"0")+"-"+md[2].padStart(2,"0"))
+      .find(d=>d>=period.start&&d<=period.end):when&&date(when);
+    const trailer=cell("TRAILER号码")??cell("TRAILER/柜号");
+    const po=cell("PO"), note=get("PO"), seq=cell("趟次/卸序");
+    const stop=(get("重量")+get("LOADTYPE")).match(/第([一二12])卸/);
+    const sequence=seq?freightSequence(seq):stop&&/一车[两二2]卸/.test(note)?(/[一1]/.test(stop[1])?"1/2":"2/2"):
+      stop||note.includes("卸")?"卸序待核":"";
+    const block=trailer?.isMerged?Number(trailer.master.row):po?.isMerged&&sequence?Number(po.master.row):undefined;
+    const pallets=get("板数");
+    lines.push({code:truck,row,ref,point,cents:cents(price),legacyTruck:true,
+      method:get("约仓账号")==="私仓"||get("派送方式")==="私仓"?"私仓":"卡派",
+      reportedPallets:/^\d+$/.test(pallets)?Number(pallets):undefined,
+      rejected:get("拒收情况")==="拒收",issue:!ref||!point?"缺少唯一预约号或目的仓":undefined,
+      trip:sequence||block?{day:day??"",trailer:trailer?text(trailer):"",driver:get("送仓司机"),sequence,block}:undefined});
+    if(r.hidden)hidden.add(row);
+  });
+  if(!cols)throw new Error(s.name+" 未找到送仓明细表头");
+  const sum=(a:Charge[])=>a.reduce((t,x)=>t+x.cents,0);
+  if(sum(lines)===total)return lines;
+  const visible=lines.filter(x=>!hidden.has(x.row));
+  if(!hidden.size||sum(visible)!==total)throw new Error("送仓明细与科目金额不符，含隐藏行和仅可见行均未对平");
+  notes.push("送仓可见行与科目合计一致，未计隐藏行 "+[...hidden].join("、")+"，合计 "+money((sum(lines)-total)/100)+"。");
+  return visible;
+}
+
+const legacyTruckSheet="OAK码头车队运输费-送目标仓点";
+export function readFreightCharges(book:ExcelJS.Workbook, period:WarehousePeriod|null, rows:AccountAmount[],notes:string[]=[]) {
+  const names={[dray]:["OAK车队运输服务费-提还柜","OAK码头车队运输费-提还柜"],[truck]:["OAK车队运输服务费-送目标仓","OAK车队运输服务费-送目标仓点","OAK车队运输费-送目标仓点",legacyTruckSheet],[pickup]:["亚马逊自提","Amazon自提"]};
   if(!Object.values(names).some(aliases=>expenseSheet(book,aliases)))return null;
   if(!period)throw new Error("运费分柜需要损益表标明核算期间");
   const charges:Charge[]=[], totals:Record<string,number>={};
@@ -26,7 +95,11 @@ export function readFreightCharges(book:ExcelJS.Workbook, period:WarehousePeriod
     if(!s)throw new Error(`科目 ${code} 缺少运费明细表：${aliases.join(" 或 ")}`);
     if(!row)throw new Error(`损益汇总表缺少「${s.name}」对应的科目 ${code}`);
     totals[code]=Math.round(row.amount*100);
-    if(code===dray){
+    if(code===dray&&columns(s,"拆柜-提还柜数量").length){
+      charges.push(...combinedDray(s,totals[code]));
+    }else if(code===truck&&excelKey(s.name)===legacyTruckSheet&&!columns(s,"价格").length){
+      charges.push(...legacyDeliveries(s,period,totals[code],notes));
+    }else if(code===dray){
       const blocks=columns(s,"柜号");
       if(blocks.length!==2)throw new Error(`${s.name} 应有提柜、还柜两个柜号区块`);
       for(const [i,leg] of ["提柜","还柜"].entries()){

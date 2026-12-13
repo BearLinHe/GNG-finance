@@ -18,8 +18,9 @@ export function WarehouseFreightPreview({review}:{review:FreightReview}){
   }
   return <section className="freight-preview">
     {review.draft.notes?.map((note,i)=><p key={i} className="ledger-notice">{note}</p>)}
-    <div className="ledger-caption"><h2>运费分柜预览</h2><span>运费总额 {usd(report.assigned+report.held+report.periodOnlyCents)} · 可分柜 {usd(report.assigned)} · 待核 {usd(report.held)}
-      {!!report.periodOnly.length&&" · 仅计周期 "+usd(report.periodOnlyCents)}</span></div>
+    <details className="freight-disclosure">
+    <summary>运费分柜预览 · {report.containers.length} 柜 <span>运费总额 {usd(report.assigned+report.held+report.periodOnlyCents)} · 可分柜 {usd(report.assigned)} · 待核 {usd(report.held)}
+      {!!report.periodOnly.length&&" · 仅计周期 "+usd(report.periodOnlyCents)}</span></summary>
     {report.periodOnly.map(p=><p key={p.code+":"+p.row} className="ledger-notice">{p.ref} · {p.point} · {usd(p.cents)} · {p.reason}</p>)}
     <div className="ledger-toolbar"><label><select aria-label="分柜视图" value={view} onChange={e=>{setView(e.target.value as typeof view);setSearch("");}}>
       <option value="containers">逐柜金额（{report.containers.length}）</option><option value="pending">待核记录（{report.pending.length}）</option></select></label>
@@ -34,6 +35,7 @@ export function WarehouseFreightPreview({review}:{review:FreightReview}){
         <tbody>{report.pending.filter(p=>[p.ref,p.container,p.point].some(x=>x?.includes(term))).map(p=><tr key={p.code+":"+p.row+":"+p.ref}>
           <td>{freightAccounts[p.code]} · {p.row}</td><td>{p.ref||"无预约号"}</td><td>{p.container||p.point||"—"}</td><td>{p.reason}</td><td>{usd(p.cents)}</td></tr>)}</tbody></>}
     </table></div>
+    </details>
     {review.conflict.length>0&&<p role="alert">本期已有不同的已核定分柜明细（{review.conflict.map(c=>freightAccounts[c]).join("、")}），不能覆盖。</p>}
     {review.booked&&<p role="status">相同金额和分柜明细已登记，无需重复入账。</p>}
   </section>;

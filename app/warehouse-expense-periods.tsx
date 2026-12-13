@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Pencil, RotateCcw, Save, Upload, X } from "lucide-react";
+import { Check, Pencil, RotateCcw, Save, X } from "lucide-react";
 import { money } from "@/lib/money";
 import { freightAccounts } from "@/lib/warehouse-freight";
 import type { FreightReview } from "@/lib/warehouse-freight-preview";
@@ -10,7 +10,7 @@ import {oakRentCode,netRentCents,sameRentOffsets,type RentOffsets} from "@/lib/w
 import { accountTotal, currentAccountingPeriod, leafAccounts, registeredWarehousePeriods, validateAccountRows, validatePeriod, warehouseAccounts, warehousePeriodKey as key,
   type AccountAmount, type WarehouseChange, type WarehousePeriod, type WarehousePreview } from "@/lib/warehouse-accounts";
 import { useFinancePageFacts } from "./finance-page-context";
-import "./warehouse-expense-periods.css";
+import { WarehouseToolbar, WarehouseSummary, WarehouseDetails, expenseBasis, type PendingFreight } from "./warehouse-expense-view";
 
 type Posted = WarehousePeriod & AccountAmount & {freightTotalCents?:number|null; pending?:{ref:string; cents:number;reason?:string;point?:string;container?:string;row?:number}[];
   periodOnly?:{ref:string;cents:number;reason:string;point?:string}[]};
@@ -28,16 +28,18 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [rentDraft,setRentDraft]=useState<{rentIncome:string;gotionStorageIncome:string}|null>(null);
   const [importPeriodLocked,setImportPeriodLocked]=useState(false);
+  const [custom,setCustom]=useState(false);
+  const [notes,setNotes]=useState<string[]>([]);
   const [editing, setEditing] = useState(false);
   const [source, setSource] = useState("");
   const [freight,setFreight]=useState<FreightReview|null>(null);
   const savedPeriod=useRef<WarehousePeriod|null>(null);
+  const priorPeriod=useRef<WarehousePeriod|null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -52,10 +54,15 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
     return () => { active = false; };
   }, [reload]);
 
-  const periods = registeredWarehousePeriods(posted).map(key);
+  const periods = registeredWarehousePeriods(posted).map(p=>({...p,value:key(p),confirmed:true}));
+  if (importPeriodLocked) {
+    const match=periods.find(p=>p.value===key(period));
+    if(match)match.confirmed=false;
+    else periods.push({...period,value:key(period),confirmed:false});
+  }
+  const periodValue=!custom&&periods.some(p=>p.value===key(period))?key(period):"";
   const periodRows = posted.filter(r => key(r) === key(period));
   const freightRows = periodRows.filter(r => freightAccounts[r.code]);
-  const missingFreight = freightRows.filter(r => r.amount > 0 && r.freightTotalCents == null);
   const existing = new Map(periodRows.map(r => [r.code, r.amount]));
   const oldOffsets=periodRows.find(r=>r.code===oakRentCode)?.rentOffsets;
   const offsets:RentOffsets|undefined=rentDraft
@@ -73,18 +80,20 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
   useFinancePageFacts("fees", () => ready && !editing ? { 类别: "仓库支出", 周期: period, 已登记明细数: rows.length,
     成本合计: total("107.2"), 费用合计: total("107.3") } : null);
 
-  function cancel() { setDraft({});setRentDraft(null);setImportPeriodLocked(false); setEditing(false); setSource(""); setNotice(""); setError(""); setFreight(null); }
-  function switchPeriod(next: WarehousePeriod) {
+  function cancel() { setDraft({});setRentDraft(null);setImportPeriodLocked(false); setEditing(false); setSource(""); setNotice(""); setError(""); setFreight(null); setNotes([]);setCustom(false); }
+  function switchPeriod(next: WarehousePeriod, isCustom=true) {
     if (editing && !source && changes.length && !window.confirm("放弃尚未保存的修改，切换周期？")) return;
     if (!source) { setDraft({});setRentDraft(null); setNotice(""); setError(""); }
-    setPeriod(next);
+    setCustom(isCustom);setPeriod(next);
   }
   async function preview(input: File) {
     setBusy(true); setError(""); setNotice("");
     try {
       const data = new FormData(); data.set("file", input);
       const preview = await responseJson<WarehousePreview & {freight:FreightReview|null}>(await fetch(url, { method: "POST", body: data }));
+      priorPeriod.current=period;
       setFreight(preview.freight);
+      setCustom(false);setNotes(preview.notes??[]);
       setDraft(Object.fromEntries(preview.rows.map(r => [r.code, String(r.amount)])));
       const parsed=preview.rows.find(r=>r.code===oakRentCode)?.rentOffsets;
       setRentDraft(parsed?{rentIncome:String(parsed.rentIncome),gotionStorageIncome:String(parsed.gotionStorageIncome)}:null);
@@ -93,7 +102,7 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
       setSource(input.name); setEditing(true);
       setNotice(preview.freight?`已读取 ${preview.rows.length} 项周期科目。下方为分柜预览，待核金额不计入任何柜。`:
         `已识别 ${preview.rows.length} 项周期科目。未识别到运费明细页，本次仅登记科目总额。`);
-    } catch (err) { setError(err instanceof Error ? err.message : "无法读取文件"); }
+    } catch (err) { setError(input.name+" 导入失败："+(err instanceof Error ? err.message : "无法读取文件")); }
     finally { setBusy(false); }
   }
   async function save(onlyRent=false) {
@@ -118,32 +127,47 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
     } catch (err) { setError(err instanceof Error ? err.message : "保存失败"); }
     finally { setBusy(false); }
   }
-  return <section className="period-ledger">
-    <div className="ledger-toolbar">
-      <div className="field"><label htmlFor="wh-period">已登记周期</label>
-        <select id="wh-period" disabled={busy||importPeriodLocked} value={periods.includes(key(period)) ? key(period) : ""}
-          onChange={e => { const [start,end] = e.target.value.split("/"); switchPeriod(start ? {start,end} : currentAccountingPeriod()); }}>
-          <option value="">自定义周期</option>{periods.map(p => <option key={p} value={p}>{p.replace("/", " 至 ")}</option>)}
-        </select></div>
-      <div className="field"><label htmlFor="wh-start">开始日期</label><input type="date" id="wh-start" disabled={busy||importPeriodLocked}
-        value={period.start} onChange={e => switchPeriod({ ...period, start: e.target.value })}/></div>
-      <div className="field"><label htmlFor="wh-end">结束日期</label><input type="date" id="wh-end" disabled={busy||importPeriodLocked}
-        value={period.end} onChange={e => switchPeriod({ ...period, end: e.target.value })}/></div>
-      <div className="ledger-actions">
-        <input hidden type="file" accept=".xlsx" ref={file} onChange={e => { const selected = e.target.files?.[0]; e.target.value = ""; if (selected) void preview(selected); }}/>
-        {editing ? <>
-          <button className="button ghost" disabled={busy} onClick={cancel}><X size={16}/>取消</button>
-          <button className="button primary" disabled={!ready || busy || (freight?freight.booked||!!freight.conflict.length:!changes.length) || !period.start || !period.end || period.start > period.end} onClick={() => void save()}><Save size={16}/>{busy ? "保存中" : freight?"确认分柜并入账":`确认保存（${changes.length}）`}</button>
-        </> : <>
-          <button className="button ghost" disabled={!ready || busy} onClick={() => { setEditing(true); setNotice(""); }}><Pencil size={16}/>手工录入</button>
-          <button className="button primary" disabled={!ready || busy} onClick={() => file.current?.click()}><Upload size={16}/>{busy ? "读取中" : "导入 Excel"}</button>
-        </>}
-      </div>
-    </div>
+  const pending:PendingFreight[]|null=freight
+    ? Object.entries(freight.draft.groups).flatMap(([code,g])=>g.pending.map(p=>({...p,label:freightAccounts[code]})))
+    : !ready || editing || !periodRows.length ? null : freightRows.flatMap<PendingFreight>(r=>{
+      const label=freightAccounts[r.code],cents=Math.round(r.amount*100);
+      if(r.freightTotalCents!==cents && (cents || r.freightTotalCents!=null))
+        return [{label,ref:r.code,cents,reason:r.freightTotalCents==null?"缺少运费明细，暂未计入单柜":"分柜明细与科目金额不符，暂不计入单柜"}];
+      return (r.pending??[]).map(p=>({...p,label}));
+    });
+  const reloadPeriod=()=>{savedPeriod.current=period;setReload(n=>n+1);};
+  const visibleAccounts=editing&&!freight ? warehouseAccounts : warehouseAccounts.filter(({code,leaf})=>
+    leaf ? rawValue(code)!=="" : rows.some(r=>r.code.startsWith(code+".")));
+  return <section className="warehouse-workspace">
+    <WarehouseToolbar id="wh-period" periods={periods} value={periodValue} busy={busy||!ready} locked={importPeriodLocked}
+      onChange={v=>{const [start,end]=v.split("/");switchPeriod(start?{start,end}:currentAccountingPeriod(),!v);}}
+      custom={<>
+        <div className="field"><label htmlFor="wh-start">开始日期</label><input type="date" id="wh-start" disabled={busy}
+          value={period.start} onChange={e=>switchPeriod({...period,start:e.target.value})}/></div>
+        <div className="field"><label htmlFor="wh-end">结束日期</label><input type="date" id="wh-end" disabled={busy}
+          value={period.end} onChange={e=>switchPeriod({...period,end:e.target.value})}/></div>
+      </>}
+      onImport={editing?undefined:f=>void preview(f)} onRefresh={editing?undefined:reloadPeriod}>
+      {editing ? <>
+        <button className="button primary" disabled={!ready || busy || (freight?freight.booked||!!freight.conflict.length:!changes.length) || !period.start || !period.end || period.start > period.end} onClick={() => void save()}>
+          {source?<Check size={15}/>:<Save size={15}/>}{busy?"保存中":source?"确认登记":`确认保存（${changes.length}）`}
+        </button>
+        <button className="button ghost" disabled={busy} onClick={()=>{
+          if(source&&priorPeriod.current)setPeriod(priorPeriod.current);
+          cancel();
+        }}><X size={15}/>取消</button>
+      </> : <button className="button ghost" disabled={!ready||busy} onClick={()=>{setEditing(true);setNotice("");}}><Pencil size={15}/>手工录入</button>}
+    </WarehouseToolbar>
     {error && <div role="alert" className="error">{error} <button className="icon-button" title="重新读取" disabled={busy} onClick={() => {
       if (!changes.length || window.confirm("放弃未保存的修改并重新读取？")) { cancel(); setReload(n => n + 1); }
     }}><RotateCcw size={15}/></button></div>}
-    {notice && <p className="ledger-notice" role="status">{source && <strong>{source} · </strong>}{notice}</p>}
+    {busy&&!editing&&<p className="ledger-notice" role="status">正在读取 Excel…</p>}
+    {notice && <p className="ledger-notice" role="status">{notice}</p>}
+    <WarehouseSummary cost={total("107.2")} expense={total("107.3")}
+      total={!ready?"—":rows.length?money(accountTotal("107",rows)):"未登记"}
+      source={source||(!ready?"读取中":rows.length+" / "+leafAccounts.length+" 项已"+(editing?"填写":"登记"))}
+      status={!ready?"读取中":editing?"待确认":rows.length?"已登记":"未登记"} pending={pending}/>
+    {notes.map((note,i)=><p className="ledger-notice" key={i}>{note}</p>)}
     {rentGross!==""&&<div className="ledger-notice">
       <strong>拆柜租金分摊</strong>{" · "}{offsets
         ? `仓库租金 ${money(Number(rentGross))} − 仓租收入 ${money(offsets.rentIncome)} − 仓储收入-其他（仅 Gotion） ${money(offsets.gotionStorageIncome)} = ${money(netRentCents(Number(rentGross),offsets)/100)}`
@@ -158,35 +182,17 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
     {ready && !editing && freightRows.map(r=>!!r.periodOnly?.length&&<details key={r.code} className="ledger-notice">
       <summary>{freightAccounts[r.code]}仅计周期 {r.periodOnly.length} 笔 · {money(r.periodOnly.reduce((s,p)=>s+p.cents,0)/100)}</summary>
       {r.periodOnly.map((p,i)=><p key={i}>{p.ref} · {p.point} · {money(p.cents/100)} · {p.reason}</p>)}</details>)}
-    {ready && !editing && missingFreight.length > 0 && <p className="ledger-notice">
-      运费已含在周期支出中，尚未计入单柜：{missingFreight.map(r => freightAccounts[r.code] + " " + money(r.amount)).join("、")}。
-      上传含运费明细的损益表可预览分柜金额。
-    </p>}
-    {ready && !editing && freightRows.filter(r => r.freightTotalCents != null).map(r=>
-      r.freightTotalCents !== Math.round(r.amount*100)
-        ? <p className="ledger-notice" key={r.code}>{freightAccounts[r.code]}：分柜明细与科目金额不符，暂不计入单柜。</p>
-        : !!r.pending?.length && <details key={r.code} className="ledger-notice"><summary>{freightAccounts[r.code]}待核 {r.pending.length} 笔 · {money(r.pending.reduce((s,p)=>s+p.cents,0)/100)}</summary>
-          {r.pending.map((p,i)=><p key={i}>{p.ref||"无预约号"} · {p.container||p.point} · {money(p.cents/100)} · {p.reason||"待确定归属"}{p.row?` · 财务第 ${p.row} 行`:""}</p>)}</details>)}
     {ready && !editing && !busy && !error && !notice && existing.size === 0 && period.start && period.end &&
       <p className="ledger-notice" role="status">{period.start > period.end ? "结束日期不能早于开始日期。" :
         `${period.start} 至 ${period.end} 暂无已保存的仓库支出，可导入 Excel 或手工录入。`}</p>}
     {editing && changes.some(c => c.amount === null) && <p className="ledger-notice">确认后将移除已清空的科目：{changes.filter(c => c.amount === null).map(c => c.code).join("、")}</p>}
-    <div className="ledger-summary">
-      <div><span>成本合计</span><strong>{total("107.2")}</strong></div>
-      <div><span>费用合计</span><strong>{total("107.3")}</strong></div>
-      <div><span>{editing ? "预览支出合计" : "周期支出合计"}</span><strong>{!ready ? "—" : rows.length ? money(accountTotal("107", rows)) : "未登记"}</strong></div>
-    </div>
-    <div className="ledger-caption"><h2>仓库支出明细</h2><span>{!ready && !error ? "读取中" : `${rows.length} / ${leafAccounts.length} 项已${editing ? "填写" : "登记"}`} · 运费按柜计入，其他支出按周期拆柜数均摊</span></div>
-    <table className="ledger-table"><thead><tr><th>科目 / 编码</th><th>周期金额（USD）</th></tr></thead>
-      <tbody>{warehouseAccounts.map(({code, name, leaf}) => {
-        const depth = code.split(".").length - 2;
-        return <tr key={code} className={depth === 0 ? "ledger-section" : leaf ? "" : "ledger-group"}>
-          <th scope="row" style={{ paddingInlineStart: 12 + depth * 14 }}><span>{name}</span> <small>{code}{freightAccounts[code] ? " · 按柜实账" : ""}</small></th>
-          <td>{leaf && editing && freight ? (rawValue(code)===""?"—":money(Number(rawValue(code)))) : leaf && editing ? <input type="number" step="0.01" min="0" aria-label={name + " 金额"} placeholder="未登记"
-            disabled={busy} value={rawValue(code)} onChange={e => setDraft(old => ({...old, [code]: e.target.value}))}/> :
-            leaf ? existing.has(code) ? money(existing.get(code)!) : "—" : total(code)}</td>
-        </tr>;
-      })}</tbody>
-    </table>
+    {ready&&<WarehouseDetails key={key(period)+":"+editing} pending={pending} accounts={visibleAccounts.map(({code,name,leaf})=>({
+      code,label:name,group:leaf?undefined:code.split(".").length===2?"section":"group",
+      basis:leaf?expenseBasis(code,code===oakRentCode&&offsets?"扣除仓租及 Gotion 仓储收入后按拆柜数均摊":"按周期拆柜数均摊"):undefined,
+      amount:!leaf?total(code):editing&&!freight?
+        <input type="number" step="0.01" min="0" aria-label={name+" 金额"} placeholder="未登记" disabled={busy}
+          value={rawValue(code)} onChange={e=>setDraft(old=>({...old,[code]:e.target.value}))}/>:
+        rawValue(code)===""?"—":money(Number(rawValue(code))),
+    }))}/>}
   </section>;
 }

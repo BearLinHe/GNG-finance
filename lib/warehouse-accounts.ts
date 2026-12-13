@@ -49,7 +49,7 @@ export function sameRentOffsets(a?:RentOffsets|null,b?:RentOffsets|null) {
 export type AccountAmount = { code: string; amount: number; rentOffsets?:RentOffsets };
 export type WarehouseChange = { code: string; amount: number | null; previous: number | null; rentOffsets?:RentOffsets; previousRentOffsets?:RentOffsets|null };
 export type WarehousePeriod = { start: string; end: string };
-export type WarehousePreview = { rows: AccountAmount[]; sheet: string; period: WarehousePeriod | null };
+export type WarehousePreview = { rows: AccountAmount[]; sheet: string; period: WarehousePeriod | null; notes?: string[] };
 
 export function accountingPeriod(year: number, closingMonth: number): WarehousePeriod {
   const day = (m: number, d: number) => new Date(Date.UTC(year, m - 1, d)).toISOString().slice(0, 10);

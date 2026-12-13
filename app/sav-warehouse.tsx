@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, RefreshCw, Upload, X } from "lucide-react";
+import { Check, X } from "lucide-react";
+import { WarehouseToolbar, WarehouseSummary, WarehouseDetails, expenseBasis, type PendingFreight } from "./warehouse-expense-view";
 import type { SavBill } from "@/lib/sav-warehouse-ledger";
 import SavProfitList, { balanceTone, type SavProfitRow as Row } from "./sav-profit-list";
 import ContainerDestinationMix from "./container-destination-mix";
@@ -8,16 +9,12 @@ import ContainerExpenseBreakdown from "./container-expense-breakdown";
 
 type Period={start:string;end:string;confirmed:boolean};
 type Account={code:string;label:string;cents:number};
-type Pending={label:string;ref:string;point?:string;container?:string;row:number;cents:number;reason:string};
-type Data={periods:Period[];start:string;source:string;confirmed:boolean;digest:string;count:number;cost:number;expense:number;shared:number;accounts:Account[];pending:Pending[];notes?:string[];rows?:Row[]};
+type Data={periods:Period[];start:string;source:string;confirmed:boolean;digest:string;count:number;cost:number;expense:number;shared:number;accounts:Account[];pending:PendingFreight[];notes?:string[];rows?:Row[]};
 type Detail={bills:SavBill[];lines:{accountCode:string;label:string;basis:string;cents:number}[]};
 const usd=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const money=(v:number|null)=>v===null?"待核算":usd.format(v/100);
 const url="/api/sav-accounting/warehouse";
 async function read<T>(res:Response):Promise<T>{const j=await res.json();if(!res.ok)throw new Error(j.error||"读取失败");return j;}
-function Summary({items}:{items:[string,string,string][]}){
-  return <div className="profit-overview">{items.map(([label,value,sub])=><div className="profit-overview-item" key={label}><span>{label}</span><strong>{value}</strong><small>{sub}</small></div>)}</div>;
-}
 function Drawer({row,start,close}:{row:Row;start:string;close:()=>void}){
   const el=useRef<HTMLDialogElement>(null),[data,setData]=useState<Detail|null>(null),[error,setError]=useState("");
   useEffect(()=>{const modal=el.current;modal?.showModal();return ()=>modal?.close();},[]);
@@ -36,9 +33,8 @@ function Drawer({row,start,close}:{row:Row;start:string;close:()=>void}){
 }
 export default function SavWarehouse({expenses,revision=0}:{expenses:boolean;revision?:number}){
   const [period,setPeriod]=useState(""),[rev,refresh]=useState(0),[data,setData]=useState<Data|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
-  const [page,setPage]=useState(1),[selected,select]=useState<Row|null>(null),[pending,showPending]=useState(false);
-  const file=useRef<HTMLInputElement>(null);
-  useEffect(()=>{const ac=new AbortController();setData(null);setError("");setPage(1);select(null);
+  const [selected,select]=useState<Row|null>(null);
+  useEffect(()=>{const ac=new AbortController();setData(null);setError("");select(null);
     fetch(url+"?period="+period+"&view="+(expenses?"expenses":"profit"),{signal:ac.signal,cache:"no-store"}).then(read<Data>).then(setData).catch(e=>{if(!ac.signal.aborted)setError(e.message);});
     return ()=>ac.abort();},[period,expenses,rev,revision]);
   async function post(f?:File){
@@ -46,28 +42,30 @@ export default function SavWarehouse({expenses,revision=0}:{expenses:boolean;rev
     setBusy(true);setError("");
     try{const res=await read<{start?:string}>(await fetch(url,f?{method:"POST",body:form}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({start:data!.start,digest:data!.digest})}));
       if(res.start)setPeriod(res.start);refresh(n=>n+1);
-    }catch(e){setError((f?f.name+" 导入失败：":"")+(e as Error).message);}finally{setBusy(false);if(file.current)file.current.value="";}
+    }catch(e){setError((f?f.name+" 导入失败：":"")+(e as Error).message);}finally{setBusy(false);}
   }
   const p=data?.periods.find(x=>x.start===data.start);
   if(!expenses)return <><SavProfitList data={data} period={period} changePeriod={setPeriod} onSelect={select} error={error}/>{selected&&data&&<Drawer key={selected.id} row={selected} start={data.start} close={()=>select(null)}/>}</>;
-  const count=(pending?data?.pending?.length:data?.accounts?.length)||0,totalPages=Math.max(1,Math.ceil(count/50));
-  const slice=<T,>(a:T[])=>a.slice((page-1)*50,page*50);
-  return <>
-    <div className="toolbar initial-toolbar sav-warehouse-toolbar"><div className="field"><label htmlFor="sav-warehouse-period">核算周期</label><select id="sav-warehouse-period" value={data?.start||period} onChange={e=>setPeriod(e.target.value)}>{data?.periods.map(p=><option key={p.start} value={p.start}>{p.start} 至 {p.end}{p.confirmed?"":" · 预览"}</option>)}</select></div>
-    <input ref={file} type="file" hidden accept=".xlsx" onChange={e=>{if(e.target.files?.[0])void post(e.target.files[0]);}}/>
-    <button className="button primary" disabled={busy} onClick={()=>file.current?.click()}><Upload size={15}/>导入 Excel</button>
-    {p&&!p.confirmed?<button className="button ghost" disabled={busy||Boolean(error)} onClick={()=>void post()}><Check size={15}/>确认登记</button>:null}
-    <button className="button ghost" aria-label="刷新" onClick={()=>refresh(n=>n+1)} disabled={busy}><RefreshCw size={15}/></button></div>
-    {error?<p className="error" role="alert">{error}</p>:null}{busy?<p role="status">处理中…</p>:null}
-    {!data?(!error&&<p className="muted" role="status">正在读取 SAV 核算…</p>):!p?<p className="muted">尚无已上传的仓库支出周期</p>:<>
-    {data.notes?.map(note=><p className="muted" key={note}>{note}</p>)}
-    <Summary items={[["成本合计",money(data.cost),data.source],["费用合计",money(data.expense),"仅取支出科目"],["周期支出合计",money(data.cost+data.expense),p.confirmed?"已登记":"待确认"],["未分柜运费",money(data.pending.reduce((s,x)=>s+x.cents,0)),data.pending.length+" 条待核明细"]]}/>
-    <div className="grid container-profit-grid"><section className="panel"><div className="panel-head"><h2 className="panel-title">{pending?"待核运费":"仓库支出明细"}</h2>
-      <button className="button ghost" onClick={()=>{showPending(!pending);setPage(1);}}>{pending?"返回支出明细":"待核对 · "+data.pending.length}</button></div>
-      <div className="table-wrap"><table className="initial-table sav-warehouse-table"><thead><tr>{(pending?["费用项目","原表行","预约 / 柜号","待核原因","金额"]:["费用项目","科目编码","计入方式","周期金额"]).map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>
-      {pending?slice(data.pending).map((v,i)=><tr key={i}><td>{v.label}</td><td>{v.row}</td><td>{[v.ref,v.container,v.point].filter(Boolean).join(" · ")}</td><td>{v.reason}</td><td>{money(v.cents)}</td></tr>):slice(data.accounts).map(a=><tr key={a.code}><td>{a.label}</td><td>{a.code}</td><td>{a.code==="108.2.1.1"?"按柜号":a.code==="108.2.1.2"?"多卸按整车排车板数；单卸按预约排车板数":a.code==="108.2.2.1"?"按预约排车板数":data.count+" 个拆柜均摊"}</td><td>{money(a.cents)}</td></tr>)}
-      {!count&&<tr><td colSpan={6}>没有符合条件的明细</td></tr>}</tbody></table></div>
-      <div className="pagination"><span>共 {count} 条</span><button className="button ghost" aria-label="上一页" disabled={page<=1} onClick={()=>setPage(page-1)}><ChevronLeft size={15}/></button><span>{page} / {totalPages}</span><button className="button ghost" aria-label="下一页" disabled={page>=totalPages} onClick={()=>setPage(page+1)}><ChevronRight size={15}/></button></div></section></div>
+  return <section className="warehouse-workspace">
+    <WarehouseToolbar id="sav-warehouse-period" periods={data?.periods.map(x=>({...x,value:x.start}))??[]}
+      value={data?.start||period} busy={busy} onChange={setPeriod} onImport={f=>void post(f)}
+      onRefresh={()=>refresh(n=>n+1)}>
+      {p&&!p.confirmed&&<button className="button ghost" disabled={busy||Boolean(error)} onClick={()=>void post()}><Check size={15}/>确认登记</button>}
+    </WarehouseToolbar>
+    {error&&<p className="error" role="alert">{error}</p>}
+    {busy&&<p role="status">处理中…</p>}
+    {!data ? (!error&&<p className="muted" role="status">正在读取 SAV 核算…</p>) :
+      !p ? <p className="muted">尚无已上传的仓库支出周期</p> : <>
+        <WarehouseSummary cost={money(data.cost)} expense={money(data.expense)} total={money(data.cost+data.expense)}
+          source={data.source} status={p.confirmed?"已登记":"待确认"} pending={data.pending}/>
+        {data.notes && data.notes.length>2 ?
+          <details className="ledger-notice" key={data.start}>
+            <summary>分摊说明 · {data.notes.length} 条</summary>
+            {data.notes.map((note,i)=><p key={i}>{note}</p>)}
+          </details> : data.notes?.map((note,i)=><p className="ledger-notice" key={i}>{note}</p>)}
+        <WarehouseDetails key={data.start} pending={data.pending} accounts={data.accounts.map(a=>({
+          label:a.label,code:a.code,basis:expenseBasis(a.code,data.count+" 个拆柜均摊"),amount:money(a.cents)
+        }))}/>
       </>}
-  </>;
+  </section>;
 }
