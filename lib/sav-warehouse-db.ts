@@ -4,13 +4,35 @@ import { withSavReadonly } from "./sav-source-db";
 import { savUnloadScope as eligible, savBillingScope } from "./sav-order-scope";
 import { planSavLedger, type SavBill, type SavLedger, type SavMember } from "./sav-warehouse-ledger";
 import type { SavWarehouseBook } from "./sav-warehouse-book";
-import type { Order } from "./warehouse-freight-plan";
+import {truck,type Order} from "./warehouse-freight-plan";
+import {emptySavStops,recoverSavLtl,type EmptyStop,type LtlEvidence} from "./sav-ltl-recovery";
+import type {PoolClient} from "pg";
 import {readFreightAppointments} from "./warehouse-freight-source";
 import {drayLookupNumbers,freightReferences} from "./warehouse-freight-rules";
 import {savDirectPoints} from "./sav-direct-price-db";
 
+async function readLtlEvidence(c:PoolClient,stops:EmptyStop[]){
+  // Fetch only relevant days. Keep shipment status separate from pallet lines.
+  const {rows}=await c.query<LtlEvidence>(`select a.appointment_id::text id,trim(a.reference_number) ref,
+    a.location_id::text location,a.confirmed_start::date::text as day,coalesce(a.warehouse_notes,'') "warehouseNote",
+    concat_ws(' ',a.notes,a.warehouse_notes) notes,
+    coalesce((select bool_and(s.status='completed') from wms.outbound_shipments s
+      where s.appointment_id=a.appointment_id),false) shipped,
+    coalesce((select jsonb_agg(jsonb_build_object('id',o.order_id::int,'container',upper(trim(o.order_number)),
+      'pallets',d.estimated_pallets,'notes',coalesce(od.notes,'')))
+      from oms.appointment_detail_lines d left join public.order_detail od on od.id=d.order_detail_id
+      left join public.orders o on o.order_id=od.order_id and ${eligible}
+      where d.appointment_id=a.appointment_id),'[]'::jsonb) as lines
+    from oms.delivery_appointments a
+    where a.appointment_id=any($1::bigint[]) or
+      (a.delivery_method='LTL' and a.enabled and not coalesce(a.rejected,false) and
+        exists(select 1 from unnest($2::date[]) as t(day) where a.confirmed_start::date between t.day+1 and t.day+7))
+    order by a.appointment_id`,[stops.map(s=>s.source.id),[...new Set(stops.map(s=>s.day))]]);
+  return rows;
+}
+
 export async function matchSavBook(book:SavWarehouseBook,source:string) {
-  const facts=await withSavReadonly(async c=>{
+  return withSavReadonly(async c=>{
     const members=await c.query<SavMember>(`select o.order_id::int id,upper(trim(o.order_number)) container,min(ir.planned_unload_at)::date::text unload
       from public.orders o join wms.inbound_receipt ir on ir.order_id=o.order_id
       where ${eligible} and exists(select 1 from public.order_detail od where od.order_id=o.order_id)
@@ -22,9 +44,12 @@ export async function matchSavBook(book:SavWarehouseBook,source:string) {
     const directIds=new Set<number>();
     for(const a of trips)for(const l of a.lines)if(l.id&&l.mode==="direct_delivery")directIds.add(l.id);
     const directPoints=await savDirectPoints(c,[...directIds]);
-    return {members:members.rows,orders:orders.rows,trips,directPoints};
+    const ledger=planSavLedger(book,source,members.rows,orders.rows,trips,directPoints);
+    const group=ledger.freight[truck];
+    const stops=emptySavStops(group,book.charges,trips);
+    if(stops.length)recoverSavLtl(group,book.charges,trips,stops,await readLtlEvidence(c,stops));
+    return ledger;
   });
-  return planSavLedger(book,source,facts.members,facts.orders,facts.trips,facts.directPoints);
 }
 
 const table=`create table if not exists sav_warehouse_periods(start_day date primary key,end_day date not null,
