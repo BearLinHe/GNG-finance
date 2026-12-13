@@ -21,7 +21,8 @@ const endpoint="/api/sav-accounting/direct-profits";
 const fields={pickup:"提柜日期",order:"订单日期"};
 const usd=(n:number|null)=>n===null?"待核算":money(n/100);
 const domesticNote="国内分成未登记";
-const quoteText=(r:Row)=>"reason" in r.quote?r.quote.reason:`报价生效 ${r.quote.start}`;
+const quoteText=(r:Row)=>"reason" in r.quote?r.quote.reason:r.quote.sourceRow
+  ?`单柜送货价 · 送仓表第 ${r.quote.sourceRow} 行`:`报价生效 ${r.quote.start}`;
 async function read<T>(params:URLSearchParams,signal:AbortSignal):Promise<T>{
   const res=await fetch(endpoint+"?"+params,{signal,cache:"no-store"}),j=await res.json();
   if(!res.ok)throw Error(j.error||"读取失败");return j;
@@ -41,7 +42,7 @@ function DirectDetail({row:r,close}:{row:Row;close:()=>void}){
     dates={[r.orderDay,r.eta,r.pickup,r.returnDeadline]}
     invoices={r.bills.map(b=>({id:b.id,number:b.invoice||"未填账单号",type:b.type||"",status:b.status||"",settlement:b.settlement,
       amount:b.cents===null||!b.currency?"金额或币种待核对":b.currency==="USD"?usd(b.cents):b.currency+" "+(b.cents/100).toFixed(2)}))}
-    expenseDescription="国内利润分成（按柜登记）＋ 直送基础成本（SAV 仓点报价）"
+    expenseDescription="国内利润分成（按柜登记）＋ 直送基础成本（SAV 送货价）"
     expenseStatus={"0 条已登记 · "+(q?"1 条报价试算":"基础成本待核价")}
     lines={[
       {key:"direct-container-base",label:"直送基础成本",category:"transport",cents:null,pendingLabel:q?"试算 "+usd(q.totalCents):"待核价",

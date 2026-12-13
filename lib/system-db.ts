@@ -127,6 +127,7 @@ export type ExpenseStandard = {
   freight_revision?: string | null;
   freight_total_cents?: number | null;
   freight_pending?: {ref:string; cents:number}[];
+  freight_period_only?: {ref:string; cents:number;reason:string;point?:string}[];
   account_code?: string | null;
   rentOffsets?: RentOffsets;
   is_period_ledger?: boolean;
@@ -1449,6 +1450,7 @@ function normalizeExpenseStandard(row: Record<string, unknown>): ExpenseStandard
     freight_revision: row.freight_revision ? String(row.freight_revision) : null,
     freight_total_cents: row.freight_total_cents == null ? null : Number(row.freight_total_cents),
     freight_pending: Array.isArray(row.freight_pending) ? row.freight_pending : [],
+    freight_period_only: Array.isArray(row.freight_period_only) ? row.freight_period_only : [],
     is_period_ledger: row.is_period_ledger === true,
     category: String(row.category) as ExpenseStandard["category"],
     standard_kind: String(row.standard_kind) as ExpenseStandard["standard_kind"],
@@ -1485,7 +1487,8 @@ export async function listExpenseStandards(params?: {
   return withSystemClient(async (client) => {
     const result = await client.query(
       `
-        select s.*, f.revision as freight_revision, f.total_cents as freight_total_cents, f.pending as freight_pending
+        select s.*, f.revision as freight_revision, f.total_cents as freight_total_cents, f.pending as freight_pending,
+          f.period_only as freight_period_only
         from expense_standards s
         left join warehouse_freight_actuals f using (account_code, period_start, period_end)
         where s.is_active = true and s.is_period_ledger
@@ -1643,9 +1646,9 @@ export async function postWarehouseTransaction(client:PoolClient,period:Warehous
           throw new Error("分柜金额与入账科目不一致");
         const key=[period.start,period.end,code];
         await client.query(`insert into warehouse_freight_actuals
-          (period_start,period_end,account_code,total_cents,by_order,pending,revision)
-          values($1,$2,$3,$4,$5,$6,$7) on conflict(period_start,period_end,account_code) do nothing`,
-          [...key,g.totalCents,JSON.stringify(g.byOrder),JSON.stringify(g.pending),g.revision]);
+          (period_start,period_end,account_code,total_cents,by_order,pending,revision,period_only)
+          values($1,$2,$3,$4,$5,$6,$7,$8) on conflict(period_start,period_end,account_code) do nothing`,
+          [...key,g.totalCents,JSON.stringify(g.byOrder),JSON.stringify(g.pending),g.revision,JSON.stringify(g.periodOnly??[])]);
         const existingFreight=await client.query(`select revision from warehouse_freight_actuals
           where period_start=$1 and period_end=$2 and account_code=$3 for update`,key);
         if(existingFreight.rows[0]?.revision!==g.revision)

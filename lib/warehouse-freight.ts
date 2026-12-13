@@ -12,4 +12,5 @@ export const freightTableSql = `create table if not exists warehouse_freight_act
   total_cents bigint not null check(total_cents >= 0),
   by_order jsonb not null, pending jsonb not null, revision text not null,
   primary key (period_start, period_end, account_code)
-)`;
+);
+alter table warehouse_freight_actuals add column if not exists period_only jsonb not null default '[]'::jsonb`;

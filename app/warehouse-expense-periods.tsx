@@ -12,7 +12,8 @@ import { accountTotal, currentAccountingPeriod, leafAccounts, registeredWarehous
 import { useFinancePageFacts } from "./finance-page-context";
 import "./warehouse-expense-periods.css";
 
-type Posted = WarehousePeriod & AccountAmount & {freightTotalCents?:number|null; pending?:{ref:string; cents:number;reason?:string;point?:string;container?:string;row?:number}[]};
+type Posted = WarehousePeriod & AccountAmount & {freightTotalCents?:number|null; pending?:{ref:string; cents:number;reason?:string;point?:string;container?:string;row?:number}[];
+  periodOnly?:{ref:string;cents:number;reason:string;point?:string}[]};
 const url = "/api/warehouse-expense-periods";
 
 async function responseJson<T>(res: Response): Promise<T> {
@@ -154,6 +155,9 @@ export default function WarehouseExpensePeriods({ onSaved }: { onSaved: () => vo
         <button type="button" className="button ghost" disabled={busy} onClick={()=>void save(true)}>仅确认本期仓租分摊</button>}
     </div>}
     {freight&&<WarehouseFreightPreview review={freight}/>}
+    {ready && !editing && freightRows.map(r=>!!r.periodOnly?.length&&<details key={r.code} className="ledger-notice">
+      <summary>{freightAccounts[r.code]}仅计周期 {r.periodOnly.length} 笔 · {money(r.periodOnly.reduce((s,p)=>s+p.cents,0)/100)}</summary>
+      {r.periodOnly.map((p,i)=><p key={i}>{p.ref} · {p.point} · {money(p.cents/100)} · {p.reason}</p>)}</details>)}
     {ready && !editing && missingFreight.length > 0 && <p className="ledger-notice">
       运费已含在周期支出中，尚未计入单柜：{missingFreight.map(r => freightAccounts[r.code] + " " + money(r.amount)).join("、")}。
       上传含运费明细的损益表可预览分柜金额。

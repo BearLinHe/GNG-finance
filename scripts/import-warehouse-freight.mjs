@@ -120,6 +120,11 @@ const db=pool("SYSTEM_DATABASE_URL");await db.connect();
 try{
   const apply=flags.includes("--apply");await db.query(apply?"begin":"begin read only");
   if(apply)await db.query(freightTableSql);
+  if(apply){
+    const protectedPeriod=await db.query(`select 1 from warehouse_freight_actuals
+      where period_start=$1 and period_end=$2 and period_only<>'[]'::jsonb for update`,[start,end]);
+    assert.equal(protectedPeriod.rowCount,0,"本期有已核定的仅计周期费用，不可用旧版核对表覆盖");
+  }
   for(const [code,group] of Object.entries(byCode)){
     const {rows}=await db.query(`select amount from expense_standards where is_active and is_period_ledger and category='warehouse'
       and account_code=$1 and period_start=$2 and period_end=$3`+(apply?" for update":""),[code,start,end]);

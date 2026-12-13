@@ -1,15 +1,19 @@
 import { freightAccounts, type FreightLine } from "./warehouse-freight";
 
 export const dray = "107.2.1.1", truck = "107.2.1.2", pickup = "107.2.2.1";
+export type FreightTrip={day:string;trailer:string;driver:string;sequence:string;block?:number};
 export type Charge = { code:string; row:number; ref:string; cents:number; point?:string; container?:string;
+  alternate?:string; trip?:FreightTrip; legacyTruck?:boolean; reportedPallets?:number; emptyStop?:boolean;
   mbl?:string; orderDay?:string; leg?:string; day?:string; issue?:string; invoiceId?:string; paidAt?:string; rejected?:boolean; method?:string };
-export type Order = {id:number; container:string; mbl:string|null; day:string|null};
-export type Appointment = {id:string; ref:string; method:string; point:string; enabled:boolean; completed:boolean; rejected:boolean;
-  lines:{id:number|null; container:string|null; pallets:number|null}[]};
+export type Order = {id:number; container:string; mbl:string|null; day:string|null; mode?:string};
+export type Appointment = {id:string; ref:string; method:string; point:string|null; enabled:boolean; completed:boolean; rejected:boolean;
+  tripId?:string|null; stop?:number|null; zip?:string; noLoad?:boolean; shipped?:boolean; conflict?:boolean; headerPallets?:number|null;
+  day?:string|null; trailer?:string|null; cancelled?:boolean;
+  lines:{id:number|null; container:string|null; pallets:number|null; mode?:string; pickup?:string|null}[]};
 type Payment = {row:number; invoiceId:string; paidAt:string; cents:number};
 type Detail = FreightLine & {row:number; invoiceId?:string; paidAt?:string; payments?:Payment[]};
 export type Held = {ref:string; cents:number; reason:string; row:number; point?:string; container?:string; invoiceId?:string; paidAt?:string};
-export type Allocation = {totalCents:number; byOrder:Record<string,Detail[]>; pending:Held[]};
+export type Allocation = {totalCents:number; byOrder:Record<string,Detail[]>; pending:Held[];periodOnly?:Held[]};
 export type FreightPlan = Record<string,Allocation>;
 
 // Largest remainder, with source order ID as a stable tie-breaker. Never lose a cent.
@@ -25,12 +29,21 @@ export function allocateFreightCents(cents:number, weights:Weight[]) {
   return shares;
 }
 
+export function matchesPoint(a:Appointment,point?:string) {
+  return Boolean(point && (a.point===point || (a.method==="私仓" && /^[A-Z]{2} \d{5}$/.test(point) && a.zip===point)));
+}
 export function resolveFreightStop(c:Charge,appointments:Appointment[]):{reason:string}|{appointment:Appointment;weights:Weight[]} {
-  const matches=appointments.filter(a=>a.ref===c.ref&&a.method===(c.method??freightAccounts[c.code])&&a.point===c.point);
+  const matches=appointments.filter(a=>a.ref===c.ref&&a.method===(c.method??freightAccounts[c.code])&&matchesPoint(a,c.point));
   const detailed=matches.filter(a=>a.lines.length>0),enabled=detailed.filter(a=>a.enabled);
   const candidates=enabled.length?enabled:detailed;
   if(candidates.length!==1)return {reason:!matches.length?"预约号、派送方式或目的仓未匹配":candidates.length?"多个预约有排车明细，无法唯一确定收费趟次":"预约没有分柜排车明细"};
-  const appointment=candidates[0], weights=new Map<number,Weight>();
+  return appointmentWeights(candidates[0]);
+}
+
+export function appointmentWeights(appointment:Appointment):{reason:string}|{appointment:Appointment;weights:Weight[]} {
+  const weights=new Map<number,Weight>();
+  if(appointment.conflict)return {reason:"同一预约对应多个源车次或出库状态冲突"};
+  if(!appointment.lines.length)return {reason:"预约没有分柜排车明细"};
   for(const l of appointment.lines){
     if(!l.id||!l.container||!Number.isSafeInteger(l.pallets)||l.pallets!<=0)return {reason:"预约分柜明细缺少有效订单或正数排车板数"};
     const w=weights.get(l.id)??{id:l.id,container:l.container,pallets:0};
@@ -77,6 +90,7 @@ export function buildFreightPlan(charges:Charge[], totals:Record<string,number>,
       let matches=orders.filter(o=>o.container===c.container);
       if(matches.length>1)matches=matches.filter(o=>c.mbl&&o.mbl===c.mbl&&(!c.orderDay||o.day===c.orderDay));
       if(matches.length!==1){hold("柜号未匹配到唯一有效源订单");continue;}
+      if(matches[0].mode==="direct_delivery"){hold("直送柜的提还柜费已包含在直送公式中，需核对原收费");continue;}
       (group.byOrder[matches[0].id]??=[]).push({...base,container:matches[0].container,cents:c.cents,basis:`财务${c.leg}清单第 ${c.row} 行`});
       continue;
     }

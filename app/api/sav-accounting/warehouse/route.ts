@@ -43,7 +43,7 @@ export async function POST(req:NextRequest){
   let counts;
   try{
     const file=(await req.formData()).get("file");
-    if(!file||typeof file==="string"||!file.name.endsWith(".xlsx")||file.size>4*1024*1024)return error("请选择 4 MB 以内的 SAV 损益表 .xlsx");
+    if(!file||typeof file==="string"||!/\.xlsx$/i.test(file.name)||file.size>4*1024*1024)return error("请选择 4 MB 以内的 SAV 损益表 .xlsx");
     counts={parsed:await parseSavWarehouseWorkbook(Buffer.from(await file.arrayBuffer())),source:file.name};
   }catch(e){return error(e instanceof Error?e.message:"无法读取 Excel");}
   try{

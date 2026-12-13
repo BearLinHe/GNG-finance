@@ -1,6 +1,6 @@
 import type {PoolClient} from "pg";
 import {withSystemClient} from "./system-db";
-import type {SavDirectRate} from "./sav-direct-price";
+import type {SavDirectRate,SavDirectTransfer} from "./sav-direct-price";
 
 export function readSavDirectRates() {
   return withSystemClient(async c => {
@@ -8,6 +8,17 @@ export function readSavDirectRates() {
     return (await c.query<SavDirectRate>(`select starts_on::text as start, point, delivery_cents as "deliveryCents"
       from sav_direct_rate_catalog order by starts_on desc, delivery_cents, point`)).rows;
   });
+}
+
+export async function readSavDirectPricing() {
+  const [rates,transfers]=await Promise.all([readSavDirectRates(),withSystemClient(async c=>{
+    if(!(await c.query("select to_regclass('sav_warehouse_periods') as tbl")).rows[0].tbl)return [];
+    // Delivery and pickup can fall in different periods.
+    const {rows}=await c.query<{items:SavDirectTransfer[]}>(`select ledger->'directTransfers' as items
+      from sav_warehouse_periods where ledger ? 'directTransfers'`);
+    return rows.flatMap(r=>r.items);
+  })]);
+  return {rates,transfers};
 }
 
 // The source header may be the only destination. Otherwise reconcile all detail rows.

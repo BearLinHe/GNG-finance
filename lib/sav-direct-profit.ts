@@ -1,4 +1,4 @@
-import { estimateSavDirect, type SavDirectEstimate, type SavDirectRate } from "./sav-direct-price";
+import { estimateSavDirect, type SavDirectEstimate, type SavDirectRate, type SavDirectTransfer } from "./sav-direct-price";
 import { applyProfitMetrics, type ProfitMetricQuery } from "./profit-metrics";
 
 export type SavDirectBill = {id:number;invoice:string; type:string|null;currency:string|null; cents:number|null; status:string|null;settlement:"open"|"partial"|"closed"|null};
@@ -8,13 +8,13 @@ export type SavDirectSource = {
 export type SavDirectRow = SavDirectSource & {
   points:string[]; nonAmazonPct:number|null; quote:SavDirectEstimate; income:number|null; balance:null;
 };
-export function directProfitRow(source:SavDirectSource, points:(string|null)[], rates:SavDirectRate[], nonAmazonPct:number|null):SavDirectRow {
+export function directProfitRow(source:SavDirectSource, points:(string|null)[], rates:SavDirectRate[], nonAmazonPct:number|null, transfers:SavDirectTransfer[]=[]):SavDirectRow {
   const {bills}=source;
   const income=bills.length && bills.every(b=>b.currency==="USD" && Number.isSafeInteger(b.cents))
     ? bills.reduce((sum,b)=>sum+b.cents!,0) : null;
   // A rate match alone does not establish the domestic share or a final margin.
   return {...source, points:[...new Set(points.filter((p):p is string=>!!p))], nonAmazonPct, income,
-    quote:estimateSavDirect(source.pickup,points,rates), balance:null};
+    quote:estimateSavDirect(source.pickup,points,rates,source,transfers), balance:null};
 }
 export function filterDirectProfit(rows:SavDirectRow[], query:string, customer:string, metrics:ProfitMetricQuery) {
   const q=query.trim().toLowerCase(), c=customer.trim().toLowerCase();

@@ -3,6 +3,7 @@ import test from "node:test";
 import ExcelJS from "exceljs";
 import {parseSavWarehouseWorkbook,readSavWarehouseBook} from "../lib/sav-warehouse-book";
 import {planSavLedger} from "../lib/sav-warehouse-ledger";
+import {parseWarehouseWorkbook} from "../lib/warehouse-expense-import";
 import {dray,truck} from "../lib/warehouse-freight-plan";
 
 function legacyBook(){
@@ -40,6 +41,23 @@ test("legacy SAV uses the printed short period, maps old accounts by meaning and
   assert.deepEqual(Object.values(plan.freight[truck].byOrder).flat().map(l=>l.cents),[5000,15000]);
   const mixed=planSavLedger(b,"8月.xlsx",members,orders,[...stops,{...stops[0],method:"卡派",id:"other"}]);
   assert.equal(mixed.freight[truck].pending.length,2);
+});
+test("a legacy SAV summary can move its account and month columns, but is never an OAK register",async()=>{
+  const b=legacyBook(),s=b.worksheets[0];
+  s.eachRow((r,n)=>{
+    if(n===1)return;
+    r.getCell(6).value=r.getCell(3).value;
+    r.getCell(3).value=null;
+    r.getCell(7).value=n===2?"０８ 月":r.getCell(4).formula?{formula:"G12",result:0}:r.getCell(4).value;
+    r.getCell(4).value=null;
+  });
+  const buf=Buffer.from(await b.xlsx.writeBuffer());
+  const parsed=await parseSavWarehouseWorkbook(buf);
+  assert.equal(parsed.cost,50200);
+  assert.equal(parsed.expense,3000);
+  await assert.rejects(parseWarehouseWorkbook(buf,"OAK.xlsx"),/在 SAV 仓库支出/);
+  s.getCell("G11").value={formula:"G12"};
+  await assert.rejects(parseSavWarehouseWorkbook(Buffer.from(await b.xlsx.writeBuffer())),/G11 金额无效/);
 });
 test("legacy counts reconcile independently: ambiguous lists are held, not trimmed or spread",()=>{
   const b=legacyBook(),d=b.getWorksheet("SAV码头车队运输费-提还柜")!;

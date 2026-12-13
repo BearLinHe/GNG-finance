@@ -12,7 +12,7 @@ export async function GET() {
     const standards = await listExpenseStandards({ category: "warehouse", standardKind: "monthly" });
     return NextResponse.json({ rows: standards.filter(s => s.account_code).map(s => ({
       code: s.account_code, amount: s.amount, rentOffsets:s.rentOffsets, start: s.period_start, end: s.period_end,
-      freightTotalCents:s.freight_total_cents, pending:s.freight_pending
+      freightTotalCents:s.freight_total_cents, pending:s.freight_pending, periodOnly:s.freight_period_only
     })) });
   } catch (err) { return errorResponse(err, 500); }
 }

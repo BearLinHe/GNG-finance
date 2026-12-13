@@ -1,42 +1,30 @@
 import ExcelJS from "exceljs";
 import { createHash } from "node:crypto";
 import { restoreWorkbookCachedZeros } from "./oak-workbook-cache";
-import { dray, pickup, truck, type Charge } from "./warehouse-freight-plan";
+import { dray, pickup, truck, type Charge, type FreightTrip } from "./warehouse-freight-plan";
+import {cellValue as value,cellText as text,freightColumns,expenseSheet,excelKey,freightDate,freightSequence,moneyValue,readReportPeriod,reportHeader} from "./warehouse-excel";
 
 export const savFreight:Record<string,string> = { [dray]: "108.2.1.1", [truck]: "108.2.1.2", [pickup]: "108.2.2.1" };
 export type SavAccount = { code: string; label: string; cents: number; sourceCode?:string };
-export type SavTripStop={day:string;trailer:string;driver:string;sequence:string;block?:number};
-export type SavCharge = Charge & { alternate?: string;trip?:SavTripStop;legacyTruck?:boolean };
+export type SavTripStop=FreightTrip;
+export type SavCharge=Charge;
 export type SavWarehouseBook = { start: string; end: string; cost: number; expense: number;
   shared: SavAccount[]; charges: SavCharge[]; totals: Record<string,number>; notes?:string[] };
 
-function value(c: ExcelJS.Cell) {
-  if(c.type===ExcelJS.ValueType.Formula)return c.result;
-  const v = c.value;
-  return v && typeof v === "object" && "result" in v ? v.result : v;
-}
-const text = (c: ExcelJS.Cell) => String(value(c) ?? "").trim();
 function tripStop(r:ExcelJS.Row,cols:{day:number;trailer:number;driver:number;sequence:number}):SavTripStop {
-  const day=value(r.getCell(cols.day)),seq=value(r.getCell(cols.sequence));
-  // Excel frequently stores "6/8" as June 8. The month is the stop index, not the service month.
-  const sequence=seq instanceof Date?(seq.getUTCMonth()+1)+"/"+seq.getUTCDate():String(seq??"").normalize("NFKC").replace(/\s+/g,"");
-  const dayText=day instanceof Date?day.toISOString().slice(0,10):String(day??"").trim().match(/^(\d{4}-\d{2}-\d{2})(?:$|[T ])/)?.[1]??"";
-  return {day:dayText,trailer:text(r.getCell(cols.trailer)),driver:text(r.getCell(cols.driver)),sequence};
+  return {day:freightDate(r.getCell(cols.day)),trailer:text(r.getCell(cols.trailer)),driver:text(r.getCell(cols.driver)),
+    sequence:cols.sequence?freightSequence(r.getCell(cols.sequence)):""};
 }
 function cents(c: ExcelJS.Cell) {
-  const v = value(c);
-  if (typeof v !== "number" || !Number.isSafeInteger(Math.round(v*100)) || Math.abs(v*100-Math.round(v*100))>0.0001)
-    throw new Error(c.worksheet.name+" "+c.address+" 金额无效");
+  const v=moneyValue(c);
+  if(!Number.isSafeInteger(Math.round(v*100))||Math.abs(v*100-Math.round(v*100))>0.0001)
+    throw new Error(c.worksheet.name+" "+c.address+" 金额无效；公式请在 Excel 中重新计算并保存");
   return Math.round(v*100);
 }
-function col(s: ExcelJS.Worksheet, name: string, occurrence=0) {
-  const cols:number[]=[];
-  s.getRow(1).eachCell((c,i)=>{
-    const raw=value(c),label=raw&&typeof raw==="object"&&"hyperlink" in raw?raw.text:raw;
-    const plain=label&&typeof label==="object"&&"richText" in label?(label as ExcelJS.CellRichTextValue).richText.map(run=>run.text).join(""):String(label??"");
-    if(plain.trim()===name) cols.push(i);
-  });
-  if(!cols[occurrence]) throw new Error(s.name+" 缺少列："+name);
+function col(s: ExcelJS.Worksheet, name: string, occurrence=0,aliases:string[]=[]) {
+  const cols=freightColumns(s,name,...aliases);
+  if(!cols[occurrence])throw new Error(s.name+" 缺少列："+name);
+  if(cols.length>1&&!["柜号","MBL","订单日期"].includes(name))throw new Error(s.name+" 列重复："+name);
   return cols[occurrence];
 }
 const legacyDraySheet="SAV码头车队运输费-提还柜",legacyTruckSheet="SAV码头车队运输费-送目标仓点";
@@ -83,34 +71,31 @@ function legacyTrip(r:ExcelJS.Row,cols:{day:number;trailer:number;driver:number;
   const date=text(r.getCell(cols.day)).match(/^(\d{1,2})月(\d{1,2})日$/);
   const day=date?[start,end].map(d=>d.slice(0,4)+"-"+date[1].padStart(2,"0")+"-"+date[2].padStart(2,"0")).find(d=>d>=start&&d<=end):undefined;
   // A vertically merged trailer is one trip, including rows without an explicit stop note.
-  return {day:day??"",trailer:text(trailer.master),driver:text(r.getCell(cols.driver)),
+  return {day:day??freightDate(r.getCell(cols.day)),trailer:text(trailer.master),driver:text(r.getCell(cols.driver)),
     sequence:m?num(m[2])+"/"+num(m[1]):note.includes("卸")||trailer.isMerged?"卸序待核":"",
     block:trailer.isMerged?Number(trailer.master.row):undefined};
 }
 export function readSavWarehouseBook(book: ExcelJS.Workbook): SavWarehouseBook {
-  const sheet=(name:string)=>{ const s=book.getWorksheet(name); if(!s) throw new Error("缺少 "+name); return s; };
-  const main=book.worksheets[0], title=text(main.getCell("A1"));
-  const year=Number(title.match(/(20\d\d).*SAV仓库损益表/i)?.[1]);
-  const period=main.getRow(1).values.toString().match(/核算期间[：:]\s*(\d{1,2})\.(\d{1,2})\s*[-至]\s*(\d{1,2})\.(\d{1,2})/);
-  if(!year||!period)throw new Error("未找到 SAV 损益表账期");
-  function date(y:number,m:string,d:string) {
-    const v=[y,m.padStart(2,"0"),d.padStart(2,"0")].join("-");
-    if(!Number.isFinite(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)throw new Error("损益表日期无效");
-    return v;
-  }
-  const start=date(year-(+period[1]>+period[3]?1:0),period[1],period[2]),end=date(year,period[3],period[4]);
-  if(start>end)throw new Error("账期日期错误");
+  const sheet=(name:string,...aliases:string[])=>{const s=expenseSheet(book,[name,...aliases]);if(!s)throw new Error("缺少 "+name);return s};
+  const reports=book.worksheets.filter(s=>/SAV仓库损益表/.test(excelKey(text(s.getCell("A1")))));
+  if(reports.length!==1)throw new Error("请上传一张 SAV 仓库损益汇总表");
+  const main=reports[0],title=excelKey(text(main.getCell("A1")));
+  const year=Number(title.match(/(20\d\d).*SAV仓库损益表/)?.[1]);
+  const header=reportHeader(main);
+  const period=readReportPeriod(main,Math.max(header?.header??0,Math.min(main.rowCount,5)),year);
+  if(!period)throw new Error("未找到 SAV 损益表账期");
+  const {start,end}=period;
   const accounts:SavAccount[]=[];
-  const legacy=Boolean(book.getWorksheet(legacyDraySheet)&&book.getWorksheet(legacyTruckSheet));
+  const legacy=Boolean(expenseSheet(book,[legacyDraySheet])&&expenseSheet(book,[legacyTruckSheet]));
   main.eachRow(r=>{
-    const original=text(r.getCell(3)),label=text(r.getCell(2));
+    const original=excelKey(text(r.getCell(header?.codeCol??3))),label=text(r.getCell(header?.labelCol??2));
     if(!/^10[78]\.[23](?:\.\d+)*$/.test(original))return;
     if(original.startsWith("107.")!==legacy)throw new Error("SAV 科目编码和运输明细页版本不一致："+original);
     const entry=legacy?oldAccounts[original]:undefined;
-    if(entry&&entry[0]!==label)throw new Error("旧版 SAV 科目名称不符："+original+" "+label);
+    if(entry&&excelKey(entry[0])!==excelKey(label))throw new Error("旧版 SAV 科目名称不符："+original+" "+label);
     const code=entry?.[1]??original.replace(/^107\./,"108.");
     if(accounts.some(a=>a.code===code))throw new Error("重复科目："+code);
-    accounts.push({code,label,cents:cents(r.getCell(4)),...(legacy?{sourceCode:original}:{})});
+    accounts.push({code,label,cents:cents(r.getCell(header?.amountCol??4)),...(legacy?{sourceCode:original}:{})});
   });
   const source=(a:SavAccount)=>a.sourceCode??a.code;
   const leaves=accounts.filter(a=>!accounts.some(b=>source(b).startsWith(source(a)+".")));
@@ -137,35 +122,36 @@ export function readSavWarehouseBook(book: ExcelJS.Workbook): SavWarehouseBook {
         const rate=cents(s.getCell(2,count+1));let seen=0;
         s.eachRow((r,row)=>{
           const container=text(r.getCell(id)).toUpperCase();if(row===1||!container)return;
-          const orderDate=value(r.getCell(od));
-          charges.push({code:key,leg,container,ref:leg,row,cents:rate,mbl:text(r.getCell(mbl)),orderDay:orderDate instanceof Date?orderDate.toISOString().slice(0,10):undefined});seen++;
+          charges.push({code:key,leg,container,ref:leg,row,cents:rate,mbl:text(r.getCell(mbl)),orderDay:freightDate(r.getCell(od))||undefined});seen++;
         });
         if(seen!==Number(value(s.getCell(1,count+1))))throw new Error(leg+"清单数量不一致");
       }
     }else{
-      const self=key===pickup,s=sheet(self?"亚马逊自提":legacy?legacyTruckSheet:"SAV车队运输服务费-送目标仓点");
-      const id=col(s,self?"Shipment ID":legacy?"ISA":"预约号码"), dest=col(s,self?"Shipment delivery location":"目的地"), amount=col(s,self?"Amount paid":"价格");
-      const method=self?0:col(s,"派送方式"), alt=self?col(s,"Shipment Ref ID"):0, invoice=self?col(s,"Invoice ID"):0, currency=self?col(s,"Amount paid unit"):0, paid=self?col(s,"Date paid"):0;
-      const tripCols=self?null:{day:col(s,legacy?"预约日期":"送货日期"),trailer:col(s,legacy?"Trailer":"Trailer/柜号"),driver:col(s,"送仓司机"),sequence:col(s,legacy?"备注":"卸货顺序")};
+      const self=key===pickup,s=self?sheet("亚马逊自提","Amazon自提"):legacy?sheet(legacyTruckSheet):sheet("SAV车队运输服务费-送目标仓点","SAV车队运输服务费-送目标仓");
+      const id=self?col(s,"Shipment ID"):col(s,"预约号码",0,["ISA","ISA/预约号","预约号"]), dest=col(s,self?"Shipment delivery location":"目的地"), amount=col(s,self?"Amount paid":"价格");
+      const method=self?0:col(s,"派送方式"), alt=self?freightColumns(s,"Shipment Ref ID")[0]:0, invoice=self?col(s,"Invoice ID"):0, currency=self?col(s,"Amount paid unit"):0, paid=self?col(s,"Date paid"):0;
+      const tripCols=self?null:{day:col(s,"送货日期",0,["预约日期","送仓时间"]),trailer:col(s,"Trailer/柜号",0,["Trailer"]),driver:col(s,"送仓司机"),sequence:legacy?col(s,"备注"):freightColumns(s,"卸货顺序","趟次/卸序")[0]};
       s.eachRow((r,row)=>{
         if(row===1)return;
-        const ref=text(r.getCell(id)),point=text(r.getCell(dest)).toUpperCase();
+        const alternate=alt?text(r.getCell(alt)):undefined;
+        const ref=text(r.getCell(id))||alternate||"",point=text(r.getCell(dest)).toUpperCase();
         if(!ref&&!point)return;
         if(self&&text(r.getCell(currency)).toUpperCase()!=="USD")throw new Error("自提清单币种不是 USD");
         charges.push({code:key,ref,point,row,cents:cents(r.getCell(amount)),method:self?"自提":text(r.getCell(method)),
-          issue:!ref||!point?"缺少预约号或目的地":undefined,alternate:self?text(r.getCell(alt)):undefined,
+          issue:!ref||!point?"缺少预约号或目的地":undefined,alternate,
           invoiceId:self?text(r.getCell(invoice)):undefined,paidAt:self?text(r.getCell(paid)):undefined,
           trip:tripCols?(legacy?legacyTrip(r,tripCols,start,end):tripStop(r,tripCols)):undefined,
-          ...(legacy&&!self?{legacyTruck:true}:{})});
+          ...(legacy&&!self?{legacyTruck:true,emptyStop:(r.values as ExcelJS.CellValue[]).some((_,i)=>i>0&&text(r.getCell(i)).includes("空约"))}:{})});
       });
     }
-    if(charges.filter(c=>c.code===key).reduce((s,c)=>s+c.cents,0)!==totals[key])throw new Error(code+" 运输清单与科目金额不符");
+    const detail=charges.filter(c=>c.code===key).reduce((s,c)=>s+c.cents,0);
+    if(detail!==totals[key])throw new Error(code+" 运输清单与科目金额不符：明细 $"+(detail/100).toFixed(2)+"，科目 $"+(totals[key]/100).toFixed(2));
   }
   return {start,end,cost,expense,shared,totals,charges,...(notes.length?{notes}:{})};
 }
 export async function parseSavWarehouseWorkbook(buffer:Buffer){
   const book=new ExcelJS.Workbook();
-  await book.xlsx.load(buffer as unknown as ExcelJS.Buffer);
+  await book.xlsx.load(buffer as unknown as ExcelJS.Buffer,{ignoreNodes:["drawing","picture","extLst"]});
   await restoreWorkbookCachedZeros(book,buffer);
   return readSavWarehouseBook(book);
 }

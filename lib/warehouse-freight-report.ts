@@ -3,16 +3,18 @@ import { dray,truck,pickup,type FreightPlan,type Held } from "./warehouse-freigh
 
 export function freightReport(plan:FreightPlan){
   type Row={orderId:number;container:string;amounts:Record<string,number>;total:number;lines:{code:string;ref:string;basis:string;cents:number}[]};
-  const byOrder=new Map<number,Row>(),pending:(Held & {code:string})[]=[];
+  const byOrder=new Map<number,Row>(),pending:(Held & {code:string})[]=[],periodOnly:(Held & {code:string})[]=[];
   for(const [code,g] of Object.entries(plan)){
     pending.push(...g.pending.map(p=>({...p,code})));
+    periodOnly.push(...(g.periodOnly??[]).map(p=>({...p,code})));
     for(const [id,lines] of Object.entries(g.byOrder))for(const line of lines){
       const r:Row=byOrder.get(+id)??{orderId:+id,container:line.container,amounts:{},total:0,lines:[]};
       r.total+=line.cents;r.amounts[code]=(r.amounts[code]??0)+line.cents;r.lines.push({...line,code});byOrder.set(+id,r);
     }
   }
   const containers=[...byOrder.values()].sort((a,b)=>a.container.localeCompare(b.container)||a.orderId-b.orderId);
-  return {containers,pending,assigned:containers.reduce((s,r)=>s+r.total,0),held:pending.reduce((s,r)=>s+r.cents,0)};
+  return {containers,pending,periodOnly,periodOnlyCents:periodOnly.reduce((s,r)=>s+r.cents,0),
+    assigned:containers.reduce((s,r)=>s+r.total,0),held:pending.reduce((s,r)=>s+r.cents,0)};
 }
 
 export function freightCsv(report:ReturnType<typeof freightReport>,view:"containers"|"pending"){

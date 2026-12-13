@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { withSystemClient } from "./system-db";
 import { withSavReadonly } from "./sav-source-db";
-import { savUnloadScope as eligible } from "./sav-order-scope";
+import { savUnloadScope as eligible, savBillingScope } from "./sav-order-scope";
 import { planSavLedger, type SavBill, type SavLedger, type SavMember } from "./sav-warehouse-ledger";
 import type { SavWarehouseBook } from "./sav-warehouse-book";
-import type { Appointment, Order } from "./warehouse-freight-plan";
+import type { Order } from "./warehouse-freight-plan";
+import {readFreightAppointments} from "./warehouse-freight-source";
+import {drayLookupNumbers,freightReferences} from "./warehouse-freight-rules";
+import {savDirectPoints} from "./sav-direct-price-db";
 
 export async function matchSavBook(book:SavWarehouseBook,source:string) {
   const facts=await withSavReadonly(async c=>{
@@ -12,32 +15,18 @@ export async function matchSavBook(book:SavWarehouseBook,source:string) {
       from public.orders o join wms.inbound_receipt ir on ir.order_id=o.order_id
       where ${eligible} and exists(select 1 from public.order_detail od where od.order_id=o.order_id)
       group by o.order_id having min(ir.planned_unload_at)::date between $1 and $2 order by o.order_id`,[book.start,book.end]);
-    const orders=await c.query<Order>(`select o.order_id::int id,upper(trim(o.order_number)) container,trim(o.mbl_number) mbl,o.order_date::date::text as day
-      from public.orders o where ${eligible} and upper(trim(o.order_number))=any($1::text[])`,[[...new Set(book.charges.map(x=>x.container).filter(Boolean))]]);
-    const trips=await c.query<Appointment & {zip:string;outside:number[]}>(`select a.appointment_id::text id,trim(a.reference_number) ref,a.delivery_method method,
-      upper(trim(coalesce(l.location_code,l.name))) point,upper(concat_ws(' ',trim(l.state),left(trim(l.postal_code),5))) zip,
-      array_agg(distinct o.order_id::int) filter(where o.order_id is not null and not coalesce((${eligible}),false)) outside,a.enabled,a.rejected,
-      exists(select 1 from tms.delivery_management dm where dm.appointment_id=a.appointment_id and dm.status='completed') completed,
-      coalesce(jsonb_agg(jsonb_build_object('id',o.order_id::int,'container',upper(trim(o.order_number)),'pallets',d.estimated_pallets)
-        order by d.id) filter(where d.id is not null),'[]') lines
-      from oms.delivery_appointments a left join public.locations l on l.location_id=a.location_id
-      left join oms.appointment_detail_lines d on d.appointment_id=a.appointment_id left join public.order_detail od on od.id=d.order_detail_id
-      left join public.orders o on o.order_id=od.order_id
-      where trim(a.reference_number)=any($1::text[]) group by a.appointment_id,l.location_code,l.name,l.state,l.postal_code`,
-      [[...new Set(book.charges.flatMap(x=>[x.ref,x.alternate]).filter(Boolean))]]);
-    return {members:members.rows,orders:orders.rows,trips:trips.rows.flatMap(a=>
-      a.method==="私仓"&&a.point!==a.zip&&/^[A-Z]{2} \d{5}$/.test(a.zip)?[a,{...a,point:a.zip}]:[a]),
-      outside:new Set(trips.rows.flatMap(a=>a.outside||[]))};
+    const orders=await c.query<Order>(`select o.order_id::int id,upper(trim(o.order_number)) container,trim(o.mbl_number) mbl,o.order_date::date::text as day,
+      o.operation_mode as mode from public.orders o where ${savBillingScope} and upper(trim(o.order_number))=any($1::text[])`,[drayLookupNumbers(book.charges)]);
+    const legacyDays=[...new Set(book.charges.flatMap(c=>c.legacyTruck&&c.trip?.day?[c.trip.day]:[]))];
+    const trips=await readFreightAppointments(c,freightReferences(book.charges),legacyDays);
+    const directIds=new Set<number>();
+    for(const a of trips)for(const l of a.lines)if(l.id&&l.mode==="direct_delivery")directIds.add(l.id);
+    const directPoints=await savDirectPoints(c,[...directIds]);
+    return {members:members.rows,orders:orders.rows,trips,directPoints};
   });
-  const ledger=planSavLedger(book,source,facts.members,facts.orders,facts.trips);
-  for(const group of Object.values(ledger.freight)){
-    for(const id of facts.outside){
-      for(const d of group.byOrder[id]||[])group.pending.push({...d,reason:"关联源订单不是有效拆柜 · "+d.basis});
-      delete group.byOrder[id];
-    }
-  }
-  return ledger;
+  return planSavLedger(book,source,facts.members,facts.orders,facts.trips,facts.directPoints);
 }
+
 const table=`create table if not exists sav_warehouse_periods(start_day date primary key,end_day date not null,
   digest text not null,ledger jsonb not null,confirmed boolean not null default false,created_at timestamptz not null default now())`;
 export async function stageSavLedgers(ledgers:SavLedger[],replaceDigests?:ReadonlyMap<string,string>) {
@@ -48,6 +37,11 @@ export async function stageSavLedgers(ledgers:SavLedger[],replaceDigests?:Readon
       await c.query("lock table sav_warehouse_periods in share row exclusive mode");
       for(const l of ledgers){
         const json=JSON.stringify(l),digest=createHash("sha256").update(json).digest("hex");
+        for(const t of l.directTransfers??[]){
+          const duplicate=await c.query(`select 1 from sav_warehouse_periods where start_day<>$1
+            and ledger->'directTransfers' @> $2::jsonb`,[l.start,JSON.stringify([{orderId:t.orderId}])]);
+          if(duplicate.rowCount)throw new Error("其他周期已转入直送送货价，不能重复登记："+t.container);
+        }
         const existing=await c.query("select digest,confirmed,start_day::text start,end_day::text as end from sav_warehouse_periods where start_day<=$2 and end_day>=$1",[l.start,l.end]);
         if(existing.rowCount){
           const old=existing.rows[0]; if(old.digest===digest)continue;

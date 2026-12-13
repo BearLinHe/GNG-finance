@@ -4,7 +4,7 @@ import { savBillingScope as where } from "@/lib/sav-order-scope";
 import { readNonAmazonPcts } from "@/lib/container-destination-db";
 import { applyProfitMetrics,readProfitMetricQuery } from "@/lib/profit-metrics";
 import { estimateSavDirect } from "@/lib/sav-direct-price";
-import { readSavDirectRates,savDirectPoints } from "@/lib/sav-direct-price-db";
+import { readSavDirectPricing,readSavDirectRates,savDirectPoints } from "@/lib/sav-direct-price-db";
 export const dynamic="force-dynamic";
 const bill="lower(trim(coalesce(i.status,''))) not in ('void','voided','cancelled','canceled','作废','已取消')";
 export async function GET(req:NextRequest){
@@ -20,7 +20,7 @@ export async function GET(req:NextRequest){
     // A quoted base is not a posted expense or proof of a domestic share.
     if(profit&&metrics.netProfit.value!=="")return NextResponse.json({total:0,rows:[]});
     const fullSearch=profit&&(metrics.nonAmazonPct.value!==""||metrics.sort==="nonAmazonPct");
-    const rates=profit?await readSavDirectRates():[];
+    const {rates,transfers}=profit?await readSavDirectPricing():{rates:[],transfers:[]};
     return NextResponse.json(await withSavReadonly(async c=>{
       const from=`from public.orders o left join public.customers cu on cu.id=o.customer_id where ${where} and o.operation_mode=$1 and
         ($2='' or o.order_number ilike '%'||$2||'%' or cu.name ilike '%'||$2||'%')`;
@@ -37,7 +37,7 @@ export async function GET(req:NextRequest){
         from public.invoices i where i.order_id=any($1::bigint[]) and ${bill} group by i.order_id`,[visible.map(r=>r.id)]);
       const bills=new Map(invoices.rows.map(r=>[r.id,r.bills]));
       return {total,rows:visible.map(r=>({...r,bills:bills.get(r.id)??[],...(profit?{nonAmazonPct:percentages?.get(r.id)??null,
-        directEstimate:estimateSavDirect(r.pickup,points?.get(r.id)??[],rates)}:{})}))};
+        directEstimate:estimateSavDirect(r.pickup,points?.get(r.id)??[],rates,r,transfers)}:{})}))};
     }));
   }catch{return NextResponse.json({error:"SAV 源库账单读取失败，请稍后重试"},{status:503});}
 }

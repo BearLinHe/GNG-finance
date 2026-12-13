@@ -17,7 +17,10 @@ export function WarehouseFreightPreview({review}:{review:FreightReview}){
     a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return <section className="freight-preview">
-    <div className="ledger-caption"><h2>运费分柜预览</h2><span>运费总额 {usd(report.assigned+report.held)} · 可分柜 {usd(report.assigned)} · 待核 {usd(report.held)}</span></div>
+    {review.draft.notes?.map((note,i)=><p key={i} className="ledger-notice">{note}</p>)}
+    <div className="ledger-caption"><h2>运费分柜预览</h2><span>运费总额 {usd(report.assigned+report.held+report.periodOnlyCents)} · 可分柜 {usd(report.assigned)} · 待核 {usd(report.held)}
+      {!!report.periodOnly.length&&" · 仅计周期 "+usd(report.periodOnlyCents)}</span></div>
+    {report.periodOnly.map(p=><p key={p.code+":"+p.row} className="ledger-notice">{p.ref} · {p.point} · {usd(p.cents)} · {p.reason}</p>)}
     <div className="ledger-toolbar"><label><select aria-label="分柜视图" value={view} onChange={e=>{setView(e.target.value as typeof view);setSearch("");}}>
       <option value="containers">逐柜金额（{report.containers.length}）</option><option value="pending">待核记录（{report.pending.length}）</option></select></label>
       <input aria-label="筛选柜号或预约号" placeholder="柜号或预约号" value={search} onChange={e=>setSearch(e.target.value)}/>
