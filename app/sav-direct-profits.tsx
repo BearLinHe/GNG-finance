@@ -22,8 +22,9 @@ const endpoint="/api/sav-accounting/direct-profits";
 const fields={pickup:"提柜日期",order:"订单日期"};
 const usd=(n:number|null)=>n===null?"待核算":money(n/100);
 const domesticNote="国内分成未登记";
-const quoteText=(r:Row)=>"reason" in r.quote?r.quote.reason:r.quote.sourceRow
-  ?`单柜送货价 · 送仓表第 ${r.quote.sourceRow} 行`:`报价生效 ${r.quote.start}`;
+const priceState=(r:Row)=>"reason" in r.quote?"missing":r.quote.bookedBasis?"booked":"trial";
+const quoteText=(r:Row)=>"reason" in r.quote?r.quote.reason:r.quote.bookedBasis?"已登记 · "+r.quote.bookedBasis:r.quote.sourceRow
+  ?`试算 · 送仓表第 ${r.quote.sourceRow} 行`:`试算 · 报价生效 ${r.quote.start}`;
 async function read<T>(params:URLSearchParams,signal:AbortSignal):Promise<T>{
   const res=await fetch(endpoint+"?"+params,{signal,cache:"no-store"}),j=await res.json();
   if(!res.ok)throw Error(j.error||"读取失败");return j;
@@ -32,22 +33,22 @@ function exportRow(r:Row):ProfitExportRow{
   const q="totalCents" in r.quote?r.quote:null;
   return {id:r.id,container:r.container,customer:r.customer,nonAmazonPct:r.nonAmazonPct,
     business:["直送",r.pickup&&"提柜 "+r.pickup].filter(Boolean).join(" · "),income:r.income===null?null:r.income/100,
-    expense:null,profit:null,freight:{truck:{cents:null,pallets:null},pickup:{cents:null,pallets:null}},
+    expense:q?.bookedBasis?q.totalCents/100:null,profit:null,freight:{truck:{cents:null,pallets:null},pickup:{cents:null,pallets:null}},
     directQuote:{point:r.points.join(" / "),cents:q?.totalCents??null,deliveryCents:q?.deliveryCents??null,start:q?.start??null,
       note:[domesticNote,quoteText(r)].join("；")}};
 }
 function DirectDetail({row:r,close}:{row:Row;close:()=>void}){
   const q="totalCents" in r.quote?r.quote:null;
   return <ProfitDetailDrawer site="sav" id={r.id} container={r.container} customer={r.customer} mode="直送"
-    income={usd(r.income)} expense="未登记" profit={usd(r.balance)} tone="pending"
+    income={usd(r.income)} expense={q?.bookedBasis?usd(q.totalCents):"未登记"} profit={usd(r.balance)} tone="pending"
     dates={[r.orderDay,r.eta,r.pickup,r.returnDeadline]}
     invoices={r.bills.map(b=>({id:b.id,number:b.invoice||"未填账单号",type:b.type||"",status:b.status||"",settlement:b.settlement,
       amount:b.cents===null||!b.currency?"金额或币种待核对":b.currency==="USD"?usd(b.cents):b.currency+" "+(b.cents/100).toFixed(2)}))}
     expenseDescription="国内利润分成（按柜登记）＋ 直送基础成本（SAV 送货价）"
-    expenseStatus={"0 条已登记 · "+(q?"1 条报价试算":"基础成本待核价")}
+    expenseStatus={q?.bookedBasis?"基础成本已登记":q?"基础成本试算":"基础成本待核价"}
     lines={[
-      {key:"direct-container-base",label:"直送基础成本",category:"transport",cents:null,pendingLabel:q?"试算 "+usd(q.totalCents):"待核价",
-        basis:q?`${q.point} · (送货 ${usd(q.deliveryCents)} + 提还柜 ${usd(savDrayCents)}) × ${1+savMarkupPercent/100} · ${quoteText(r)} · 未入账`:quoteText(r)},
+      {key:"direct-container-base",label:"直送基础成本",category:"transport",cents:q?.bookedBasis?q.totalCents:null,pendingLabel:q?"试算 "+usd(q.totalCents):"待核价",
+        basis:q?`${q.point} · (送货 ${usd(q.deliveryCents)} + 提还柜 ${usd(savDrayCents)}) × ${1+savMarkupPercent/100} · ${quoteText(r)}`:quoteText(r)},
       {key:"domestic-share-pending",label:"国内利润分成",category:"domestic",cents:null,pendingLabel:"未登记",basis:"按柜号登记"}
     ]} close={close}/>;
 }
@@ -74,10 +75,13 @@ export default function SavDirectProfits({revision}:{revision:number}){
   },[ready,invalid,key,field,from,to]);
   const current=ready&&!invalid&&result?.key===key?result:null, loading=!current&&!invalid&&!periodError;
   const rows=useMemo(()=>filterDirectProfit(current?.rows??[],query,customer,metrics)
-    .filter(r=>!quoteScope||(quoteScope==="priced")===("totalCents" in r.quote)),[current,query,customer,metrics,quoteScope]);
+    .filter(r=>!quoteScope||quoteScope===priceState(r)),[current,query,customer,metrics,quoteScope]);
   const analysis=useMemo(()=>analyzeProfitMargins(rows),[rows]),pages=Math.max(1,Math.ceil(rows.length/size)),number=Math.min(page,pages);
-  const income=rows.filter(r=>r.income!==null),priced=rows.flatMap(r=>"totalCents" in r.quote?[r.quote.totalCents]:[]);
-  const incomeTotal=income.reduce((s,r)=>s+r.income!,0),quoteTotal=priced.reduce((s,n)=>s+n,0);
+  const income=rows.filter(r=>r.income!==null);
+  const booked=rows.flatMap(r=>"totalCents" in r.quote&&r.quote.bookedBasis?[r.quote.totalCents]:[]);
+  const trial=rows.flatMap(r=>"totalCents" in r.quote&&!r.quote.bookedBasis?[r.quote.totalCents]:[]);
+  const missing=rows.length-booked.length-trial.length;
+  const incomeTotal=income.reduce((s,r)=>s+r.income!,0),bookedTotal=booked.reduce((s,n)=>s+n,0),trialTotal=trial.reduce((s,n)=>s+n,0);
   const period=periods?.find(p=>field==="pickup"&&p.start===from&&p.end===to);
   const resetPage=(f:()=>void)=>{f();setPage(1);};
   function updateMetrics(v:ProfitMetricQuery){resetPage(()=>setMetrics(v));}
@@ -86,13 +90,13 @@ export default function SavDirectProfits({revision}:{revision:number}){
     {id:"mix",header:()=><ProfitSortHeader site="sav" metric="nonAmazonPct" query={metrics} onChange={updateMetrics}/>,cell:({row:{original:r}})=>r.nonAmazonPct===null?"—":r.nonAmazonPct.toFixed(1)+"%"},
     {header:"业务信息",cell:({row:{original:r}})=><div className="profit-order-meta"><span className="profit-mode-tag">直送 · {r.points.join(" / ")||"目的仓待确认"}</span><small>提柜 {r.pickup||"—"}</small></div>},
     {header:"账单收入",cell:({row:{original:r}})=><div className="amount-cell income-amount"><strong>{usd(r.income)}</strong><span>{r.bills.length} 张有效账单</span></div>},
-    {header:"基础成本（试算）",cell:({row:{original:r}})=><div className="amount-cell expense-amount"><strong>{"totalCents" in r.quote?usd(r.quote.totalCents):"待核价"}</strong><span>{quoteText(r)}</span></div>},
+    {header:"直送基础成本",cell:({row:{original:r}})=><div className="amount-cell expense-amount"><strong>{"totalCents" in r.quote?usd(r.quote.totalCents):"待核价"}</strong><span>{quoteText(r)}</span></div>},
     {header:"净盈亏",cell:()=> <div className="profit-value pending"><strong>待核算</strong><span>{domesticNote}</span></div>},
     {header:"账单状态",cell:({row:{original:r}})=>{const s=new Set(r.bills.map(b=>b.status)),code=!s.size?"empty":s.size>1?"mixed":[...s][0]||"";
       return <span className={"invoice-status-badge "+code}>{code==="empty"?"无有效账单":code==="mixed"?"混合状态":statusLabels[code]||code||"未填"}</span>;}}
   ];
-  useFinancePageFacts("sav",()=>({业务:"SAV 直送",日期口径:fields[field],开始日期:from,结束日期:to,柜号或仓点:query,客户:customer,报价筛选:quoteScope==="priced"?"已匹配":quoteScope?"待核价":"全部",
-    ...(current&&!current.error?{筛选柜数:rows.length,账单收入USD:income.length?incomeTotal/100:null,匹配报价柜数:priced.length,基础成本试算USD:priced.length?quoteTotal/100:null,净盈亏:null,原因:domesticNote}:{状态:periodError||current?.error||"尚未载入"})}));
+  useFinancePageFacts("sav",()=>({业务:"SAV 直送",日期口径:fields[field],开始日期:from,结束日期:to,柜号或仓点:query,客户:customer,报价筛选:quoteScope==="booked"?"已登记":quoteScope==="trial"?"试算":quoteScope?"待核价":"全部",
+    ...(current&&!current.error?{筛选柜数:rows.length,账单收入USD:income.length?incomeTotal/100:null,基础成本登记柜数:booked.length,已登记基础成本USD:booked.length?bookedTotal/100:null,试算柜数:trial.length,基础成本试算USD:trial.length?trialTotal/100:null,待核价柜数:missing,净盈亏:null,原因:domesticNote}:{状态:periodError||current?.error||"尚未载入"})}));
   return <><ProfitFilters query={query} onQuery={v=>resetPage(()=>setQuery(v))} queryLabel="柜号 / 仓点" placeholder="柜号或目的仓点"
     customer={customer} onCustomer={v=>resetPage(()=>setCustomer(v))} dateField={field} dateFields={fields} onDateField={v=>resetPage(()=>setField(v))}
     period={<><label htmlFor="sav-direct-period">提柜核算周期</label><select id="sav-direct-period" disabled={!periods} value={period?.start||(from||to?"custom":"")}
@@ -104,7 +108,7 @@ export default function SavDirectProfits({revision}:{revision:number}){
     canClear={Boolean(quoteScope||from||to||query||customer||field!=="pickup"||hasProfitMetricQuery(metrics))}
     onClear={()=>{setQuoteScope("");setQuery("");setCustomer("");setField("pickup");setRange({from:"",to:""});setMetrics(defaultProfitMetricQuery);setPage(1);}}>
     <div className="field"><label htmlFor="sav-direct-quote">基础报价</label><select id="sav-direct-quote" value={quoteScope} onChange={e=>resetPage(()=>setQuoteScope(e.target.value))}>
-      <option value="">全部</option><option value="priced">已匹配</option><option value="missing">待核价</option></select></div>
+      <option value="">全部</option><option value="booked">已登记</option><option value="trial">试算</option><option value="missing">待核价</option></select></div>
     <ProfitMetricFilters site="sav" metrics={["nonAmazonPct"]} query={metrics} onChange={updateMetrics}/>
   </ProfitFilters>
   {periodError||invalid||current?.error?<p role="alert" className="error">{periodError||(invalid?"开始日期不能晚于结束日期":current?.error)}</p>:
@@ -112,12 +116,12 @@ export default function SavDirectProfits({revision}:{revision:number}){
     <ProfitOverview site="sav" data={analysis} scope="筛选" items={[
       {label:"柜号总数",value:String(rows.length),note:"符合当前筛选"},
       {label:"筛选账单收入",value:income.length?usd(incomeTotal):"—",note:(rows.length-income.length)+" 柜收入待核",tone:"income"},
-      {label:"基础成本（试算）",value:priced.length?usd(quoteTotal):"—",note:`${priced.length} 柜已匹配报价 · ${rows.length-priced.length} 柜待核价`,tone:"expense"},
+      {label:booked.length?"已登记基础成本":"基础成本（试算）",value:booked.length?usd(bookedTotal):trial.length?usd(trialTotal):"—",note:`${booked.length} 柜已登记 · ${trial.length} 柜试算 · ${missing} 柜待核价`,tone:"expense"},
       {label:"净盈亏",value:rows.length?"待核算":"—",note:rows.length?domesticNote:"无符合条件的柜"}
     ]}/>
     <div className="grid container-profit-grid"><section className="panel"><div className="panel-head"><h2 className="panel-title">单柜盈亏明细</h2>
-    <div className="profit-panel-actions"><span className="panel-context">试算 · 未入账 · 第 {number} / {pages} 页</span>
-    <ProfitExportButton site="sav" title="SAV 直送单柜盈亏" scope={fields[field]+"："+from+" 至 "+to+" · 基础报价未入账"}
+    <div className="profit-panel-actions"><span className="panel-context">第 {number} / {pages} 页</span>
+    <ProfitExportButton site="sav" title="SAV 直送单柜盈亏" scope={fields[field]+"："+from+" 至 "+to+" · 已登记基础成本 "+booked.length+" 柜"}
       filename={`SAV-直送单柜盈亏-${from}至${to}`} disabled={!period?"请先选择提柜核算周期":!rows.length?"无符合条件的柜号":undefined} read={async()=>rows.map(exportRow)}/></div></div>
     <div className="table-wrap"><DataTable tableClassName="container-profit-table" columns={columns} data={rows.slice((number-1)*size,number*size)} emptyText="没有符合条件的直送柜" onRowClick={setDetail}/></div>
     <ProfitPagination total={rows.length} page={number} size={size} onPage={setPage} onSize={v=>resetPage(()=>setSize(v))}/></section></div></>}

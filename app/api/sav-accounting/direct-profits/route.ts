@@ -2,7 +2,7 @@ import {NextRequest, NextResponse} from "next/server";
 import {withSavReadonly} from "@/lib/sav-source-db";
 import {withSystemClient} from "@/lib/system-db";
 import {savBillingScope} from "@/lib/sav-order-scope";
-import {readSavDirectPricing, savDirectPoints} from "@/lib/sav-direct-price-db";
+import {readSavDirectPricing, savDirectInputs} from "@/lib/sav-direct-price-db";
 import {directProfitRow, type SavDirectSource} from "@/lib/sav-direct-profit";
 import {readNonAmazonPcts} from "@/lib/container-destination-db";
 
@@ -41,8 +41,11 @@ export async function GET(req:NextRequest){
         where ${savBillingScope} and o.operation_mode='direct_delivery'
         and ($1::date is null or ${col} >= $1::date) and ($2::date is null or ${col} < $2::date + 1)
         order by ${col} desc nulls last,o.order_id desc`,[from,to]);
-      const ids=orders.map(r=>r.id),points=await savDirectPoints(c,ids),pct=await readNonAmazonPcts(c,ids,"sav");
-      return orders.map(r=>directProfitRow(r,points.get(r.id)??[],rates,pct.get(r.id)??null,transfers));
+      const ids=orders.map(r=>r.id),inputs=await savDirectInputs(c,ids),pct=await readNonAmazonPcts(c,ids,"sav");
+      return orders.map(r=>{
+        const {points,base,postcodes}=inputs(r.id);
+        return directProfitRow(r,points,rates,pct.get(r.id)??null,transfers,base,postcodes);
+      });
     });
     return NextResponse.json({rows});
   } catch {return NextResponse.json({error:"SAV 直送核算数据读取失败，请刷新重试"},{status:503});}

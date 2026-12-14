@@ -4,6 +4,7 @@ import {directProfitRow,filterDirectProfit,type SavDirectSource} from "../lib/sa
 import {defaultProfitMetricQuery as defaults} from "../lib/profit-metrics";
 import {buildProfitWorkbook} from "../lib/profit-export-workbook";
 import {exportFreight} from "../lib/container-profit-export";
+import {estimateSavDirect,savDirectTotal,type SavDirectBase} from "../lib/sav-direct-price";
 
 const sample:SavDirectSource={id:1,container:"EXAMPLE",customer:"Alpha",pickup:"2026-11-17",orderDay:null,
   eta:null,returnDeadline:null,bills:[{id:1,invoice:"A",type:"direct_delivery",currency:"USD",status:"draft",cents:196000,settlement:null}]};
@@ -25,4 +26,29 @@ test("direct export keeps quoted dollars separate from booked dollars",()=>{
   const s=buildProfitWorkbook("SAV","",[row],"sav").worksheets[0];
   assert.equal(s.getCell("F4").value,null);assert.equal(s.getCell("G4").value,null);
   assert.equal(s.getCell("I4").value,1100);assert.equal(s.getCell("J4").value,1820);assert.equal(s.getCell("L4").value,"待核算");
+});
+test("posted costs keep the original delivery rate and never settle a missing domestic share",()=>{
+  const base:SavDirectBase={orderId:1,container:"EXAMPLE",pickup:sample.pickup!,points:[""],postcodes:["GA 31302"],
+    point:"GA 31302",start:"2026-10-26",deliveryCents:20000,totalCents:65000,basis:"按邮编",transferRow:null};
+  const row=directProfitRow(sample,[null],rates,0,[],base,["GA 31302"]);
+  assert.equal(row.balance,null);
+  assert.deepEqual(row.points,["GA 31302"]);
+  assert.ok("totalCents" in row.quote);
+  assert.equal(row.quote.totalCents,65000);
+  assert.equal(row.quote.bookedBasis,base.basis);
+  for(const changed of [{orderId:2},{container:"OTHER"},{pickup:"2026-11-18"},{postcodes:["GA 31407"]},
+    {points:["CLT2"]},{totalCents:95000},{transferRow:7}]){
+    assert.ok("reason" in directProfitRow(sample,[null],rates,null,[],{...base,...changed},["GA 31302"]).quote);
+  }
+});
+test("an order-specific warehouse transfer is consumed once and must still match",()=>{
+  const transfer={orderId:1,container:"EXAMPLE",pickup:sample.pickup!,point:"CLT2",deliveryCents:115000,sourceRow:7};
+  const base:SavDirectBase={...transfer,points:["CLT2"],postcodes:[],start:transfer.pickup,transferRow:7,
+    totalCents:savDirectTotal(transfer.deliveryCents),basis:"送仓表"};
+  const quote=estimateSavDirect(sample.pickup,["CLT2"],rates,sample,[transfer],base);
+  assert.ok("totalCents" in quote);
+  assert.equal(quote.totalCents,188500);
+  for(const transfers of [[],[transfer,transfer],[{...transfer,deliveryCents:100000}]]){
+    assert.ok("reason" in estimateSavDirect(sample.pickup,["CLT2"],rates,sample,transfers,base));
+  }
 });

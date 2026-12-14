@@ -1,4 +1,4 @@
-import { estimateSavDirect, type SavDirectEstimate, type SavDirectRate, type SavDirectTransfer } from "./sav-direct-price";
+import { estimateSavDirect, type SavDirectBase, type SavDirectEstimate, type SavDirectRate, type SavDirectTransfer } from "./sav-direct-price";
 import { applyProfitMetrics, type ProfitMetricQuery } from "./profit-metrics";
 
 export type SavDirectBill = {id:number;invoice:string; type:string|null;currency:string|null; cents:number|null; status:string|null;settlement:"open"|"partial"|"closed"|null};
@@ -8,13 +8,16 @@ export type SavDirectSource = {
 export type SavDirectRow = SavDirectSource & {
   points:string[]; nonAmazonPct:number|null; quote:SavDirectEstimate; income:number|null; balance:null;
 };
-export function directProfitRow(source:SavDirectSource, points:(string|null)[], rates:SavDirectRate[], nonAmazonPct:number|null, transfers:SavDirectTransfer[]=[]):SavDirectRow {
+export function directProfitRow(source:SavDirectSource, points:(string|null)[], rates:SavDirectRate[], nonAmazonPct:number|null,
+  transfers:SavDirectTransfer[]=[],base?:SavDirectBase,postcodes:string[]=[]):SavDirectRow {
   const {bills}=source;
   const income=bills.length && bills.every(b=>b.currency==="USD" && Number.isSafeInteger(b.cents))
     ? bills.reduce((sum,b)=>sum+b.cents!,0) : null;
   // A rate match alone does not establish the domestic share or a final margin.
-  return {...source, points:[...new Set(points.filter((p):p is string=>!!p))], nonAmazonPct, income,
-    quote:estimateSavDirect(source.pickup,points,rates,source,transfers), balance:null};
+  const quote=estimateSavDirect(source.pickup,points,rates,source,transfers,base,postcodes);
+  const labels=[...new Set(points.filter((p):p is string=>!!p))];
+  if(!labels.length && "totalCents" in quote && quote.bookedBasis)labels.push(quote.point);
+  return {...source, points:labels, nonAmazonPct, income, quote, balance:null};
 }
 export function filterDirectProfit(rows:SavDirectRow[], query:string, customer:string, metrics:ProfitMetricQuery) {
   const q=query.trim().toLowerCase(), c=customer.trim().toLowerCase();

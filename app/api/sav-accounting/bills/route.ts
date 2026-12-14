@@ -4,7 +4,7 @@ import { savBillingScope as where } from "@/lib/sav-order-scope";
 import { readNonAmazonPcts } from "@/lib/container-destination-db";
 import { applyProfitMetrics,readProfitMetricQuery } from "@/lib/profit-metrics";
 import { estimateSavDirect } from "@/lib/sav-direct-price";
-import { readSavDirectPricing,readSavDirectRates,savDirectPoints } from "@/lib/sav-direct-price-db";
+import { readSavDirectPricing,readSavDirectRates,savDirectInputs } from "@/lib/sav-direct-price-db";
 export const dynamic="force-dynamic";
 const bill="lower(trim(coalesce(i.status,''))) not in ('void','voided','cancelled','canceled','作废','已取消')";
 export async function GET(req:NextRequest){
@@ -30,14 +30,17 @@ export async function GET(req:NextRequest){
       const percentages=profit?await readNonAmazonPcts(c,candidates.map(r=>r.id),"sav"):null;
       const matches=fullSearch?applyProfitMetrics(candidates,metrics,row=>({netProfit:null,nonAmazonPct:percentages?.get(row.id)??null})):candidates;
       const visible=fullSearch?matches.slice(offset,offset+50):candidates;
-      const points=profit?await savDirectPoints(c,visible.map(r=>r.id)):null;
+      const inputs=profit?await savDirectInputs(c,visible.map(r=>r.id)):null;
       const total=fullSearch?matches.length:(await c.query("select count(*)::int total "+from,[kind,q])).rows[0].total;
       const invoices=await c.query(`select i.order_id::int id,
         json_agg(json_build_object('invoice',i.invoice_number,'currency',coalesce(i.currency,'USD'),'cents',round(i.total_amount::numeric*100),'status',i.status) order by i.invoice_id) bills
         from public.invoices i where i.order_id=any($1::bigint[]) and ${bill} group by i.order_id`,[visible.map(r=>r.id)]);
       const bills=new Map(invoices.rows.map(r=>[r.id,r.bills]));
-      return {total,rows:visible.map(r=>({...r,bills:bills.get(r.id)??[],...(profit?{nonAmazonPct:percentages?.get(r.id)??null,
-        directEstimate:estimateSavDirect(r.pickup,points?.get(r.id)??[],rates,r,transfers)}:{})}))};
+      return {total,rows:visible.map(r=>{
+        const input=inputs?.(r.id);
+        return {...r,bills:bills.get(r.id)??[],...(input?{nonAmazonPct:percentages?.get(r.id)??null,
+          directEstimate:estimateSavDirect(r.pickup,input.points,rates,r,transfers,input.base,input.postcodes)}:{})};
+      })};
     }));
   }catch{return NextResponse.json({error:"SAV 源库账单读取失败，请稍后重试"},{status:503});}
 }
