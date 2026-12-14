@@ -92,6 +92,21 @@ test("a verified domestic share is charged once, and requires a booked base for 
   assert.equal(sheet.getCell("N4").value,35);
   assert.equal(sheet.getCell("L4").value,"已核算");
 });
+test("renumbered sales shares allow only the reviewed zero-dollar unload invoice",()=>{
+  const share={orderId:1,container:"EXAMPLE",pickup:sample.pickup!,invoiceId:1,invoice:"A",sourceInvoice:"OLD",
+    billCents:196000,cents:3500,sheet:"Sales",row:42,zeroInvoiceId:2};
+  const extra={...sample.bills[0],type:"unload",id:2,invoice:"B",cents:0};
+  const read=(bills:SavDirectSource["bills"])=>directProfitRow({...sample,bills},["CLT2"],rates,20,[],undefined,[],share);
+  const row=read([extra,...sample.bills]);
+  assert.equal(row.domesticCents,3500);
+  assert.equal(row.income,196000);
+  assert.match(row.domesticBasis,/OLD.*源账单 A/);
+  for(const changed of [{cents:1},{id:3},{currency:"CNY"},{type:"direct_delivery"}]){
+    assert.equal(read([...sample.bills,{...extra,...changed}]).domesticReview,true);
+  }
+  assert.equal(read(sample.bills).domesticReview,true);
+  assert.equal(read([extra,...sample.bills,{...extra,id:3}]).domesticReview,true);
+});
 test("an order-specific warehouse transfer is consumed once and must still match",()=>{
   const transfer={orderId:1,container:"EXAMPLE",pickup:sample.pickup!,point:"CLT2",deliveryCents:115000,sourceRow:7};
   const base:SavDirectBase={...transfer,points:["CLT2"],postcodes:[],start:transfer.pickup,transferRow:7,

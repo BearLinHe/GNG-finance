@@ -8,15 +8,21 @@ export type SavDirectSource = {
 export type SavDirectShare = {
   orderId:number; container:string; pickup:string; invoiceId:number; invoice:string;
   billCents:number; cents:number; sheet:string; row:number;
+  sourceInvoice?:string|null; zeroInvoiceId?:number|null;
 };
 export type SavDirectRow = SavDirectSource & {
   points:string[]; nonAmazonPct:number|null; quote:SavDirectEstimate; income:number|null;
   domesticCents:number|null; domesticBasis:string; domesticReview:boolean; expense:number|null; balance:number|null;
 };
-// An amended or additional bill invalidates the original one-to-one match.
+// Never silently ignore new bills, even if the current amount is zero.
 function matchesShare(source:SavDirectSource, share:SavDirectShare) {
-  const [bill]=source.bills;
-  return source.bills.length===1 && source.id===share.orderId && source.pickup===share.pickup &&
+  const bill=source.bills.find(b=>b.id===share.invoiceId);
+  if(!bill || source.bills.length!==(share.zeroInvoiceId==null?1:2))return false;
+  if(share.zeroInvoiceId!=null){
+    const extra=source.bills.find(b=>b.id===share.zeroInvoiceId);
+    if(bill.type!=="direct_delivery" || extra?.type!=="unload" || extra.currency!=="USD" || extra.cents!==0)return false;
+  }
+  return source.id===share.orderId && source.pickup===share.pickup &&
     source.container.trim().toUpperCase()===share.container && bill.id===share.invoiceId &&
     bill.invoice?.trim().toUpperCase()===share.invoice && bill.currency==="USD" &&
     bill.cents===share.billCents && Number.isSafeInteger(share.cents);
@@ -31,7 +37,8 @@ export function directProfitRow(source:SavDirectSource, points:(string|null)[], 
   const baseCents="totalCents" in quote && quote.bookedBasis ? quote.totalCents : null;
   const domesticCents=share && matchesShare(source,share)?share.cents:null;
   const domesticBasis=!share?"国内分成未登记":domesticCents===null?"国内分成与源账单不符，待核对":
-    `${share.sheet} · 第 ${share.row} 行 · ${share.invoice}`;
+    `${share.sheet} · 第 ${share.row} 行 · `+(share.sourceInvoice && share.sourceInvoice!==share.invoice
+      ? `销售表 ${share.sourceInvoice} · 源账单 ${share.invoice}` : share.invoice);
   const expense=baseCents===null?domesticCents:baseCents+(domesticCents??0);
   const balance=income!==null && baseCents!==null && domesticCents!==null ? income-baseCents-domesticCents : null;
   const labels=[...new Set(points.filter((p):p is string=>!!p))];

@@ -16,3 +16,9 @@ create table if not exists sav_direct_domestic_shares (
   unique (source_sha, source_sheet, source_row),
   unique (container, pickup)
 );
+
+-- Preserve the original sales invoice when the source system has renumbered it.
+-- Only an explicitly reviewed zero-dollar companion may accompany the billed invoice.
+alter table sav_direct_domestic_shares
+  add column if not exists source_invoice text check (length(trim(source_invoice)) > 0),
+  add column if not exists zero_invoice_id integer check (zero_invoice_id <> invoice_id);

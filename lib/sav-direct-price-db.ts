@@ -61,7 +61,8 @@ export async function savDirectInputs(c:PoolClient, ids:number[]) {
       rate_start::text as start,point,delivery_cents as "deliveryCents",fixed_cents as "fixedCents",total_cents as "totalCents",
       basis,transfer_row as "transferRow" from sav_direct_confirmed_bases where order_id=any($1::int[])`,[ids])).rows:[];
     const shares=tables.shares?(await db.query<SavDirectShare>(`select order_id as "orderId",container,pickup::text,
-      invoice_id as "invoiceId",invoice,bill_cents as "billCents",share_cents as cents,source_sheet as sheet,source_row as "row"
+      invoice_id as "invoiceId",invoice,bill_cents as "billCents",share_cents as cents,source_sheet as sheet,source_row as "row",
+      source_invoice as "sourceInvoice",zero_invoice_id as "zeroInvoiceId"
       from sav_direct_domestic_shares where order_id=any($1::int[])`,[ids])).rows:[];
     return {bases,shares};
   }):{bases:[],shares:[]};
