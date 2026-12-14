@@ -56,7 +56,7 @@ export async function savDirectInputs(c:PoolClient, ids:number[]) {
   const bases=ids.length?await withSystemClient(async db=>{
     if(!(await db.query("select to_regclass('sav_direct_confirmed_bases') as tbl")).rows[0].tbl)return [];
     return (await db.query<SavDirectBase>(`select order_id as "orderId",container,pickup::text,points,postcodes,
-      rate_start::text as start,point,delivery_cents as "deliveryCents",total_cents as "totalCents",
+      rate_start::text as start,point,delivery_cents as "deliveryCents",fixed_cents as "fixedCents",total_cents as "totalCents",
       basis,transfer_row as "transferRow" from sav_direct_confirmed_bases where order_id=any($1::int[])`,[ids])).rows;
   }):[];
   const byOrder=new Map(bases.map(b=>[b.orderId,b]));

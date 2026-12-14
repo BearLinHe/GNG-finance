@@ -1,10 +1,11 @@
 export type SavDirectRate = {start: string; point: string; deliveryCents: number};
 export type SavDirectTransfer = {orderId:number; container:string; pickup:string; point:string; deliveryCents:number; sourceRow:number};
-export type SavDirectBase = SavDirectRate & {
-  orderId:number; container:string; pickup:string; totalCents:number; basis:string;
+type SavDirectCost = {start:string; point:string; deliveryCents:number|null; totalCents:number};
+export type SavDirectBase = SavDirectCost & {
+  orderId:number; container:string; pickup:string; basis:string; fixedCents?:number|null;
   points:string[]; postcodes:string[]; transferRow:number|null;
 };
-export type SavDirectEstimate = (SavDirectRate & {totalCents:number; sourceRow?:number; bookedBasis?:string}) | {reason: string};
+export type SavDirectEstimate = (SavDirectCost & {sourceRow?:number; bookedBasis?:string}) | {reason: string};
 export const savDrayCents = 30_000;
 export const savMarkupPercent = 30;
 
@@ -16,6 +17,15 @@ export function savDirectTotal(deliveryCents: number) {
 
 export function directLocationKeys(values:(string|null)[]) {
   return [...new Set(values.map(v=>v?.trim().toUpperCase()||""))].sort();
+}
+
+function validBookedCost(base:SavDirectBase) {
+  if(base.fixedCents!=null) {
+    return base.deliveryCents===null && base.transferRow===null && Number.isSafeInteger(base.fixedCents)
+      && base.fixedCents>0 && base.totalCents===base.fixedCents;
+  }
+  return base.deliveryCents!==null && Number.isSafeInteger(base.deliveryCents) && base.deliveryCents>0
+    && base.totalCents===savDirectTotal(base.deliveryCents);
 }
 
 export function estimateSavDirect(pickup: string | null, destinations: (string | null)[], rates: SavDirectRate[],
@@ -31,7 +41,7 @@ export function estimateSavDirect(pickup: string | null, destinations: (string |
       specific.length!==(base.transferRow===null?0:1) ||
       (transfer && (transfer.sourceRow!==base.transferRow || transfer.container!==base.container || transfer.pickup!==pickup ||
         transfer.point!==base.point || transfer.deliveryCents!==base.deliveryCents)) ||
-      base.totalCents!==savDirectTotal(base.deliveryCents))
+      !validBookedCost(base))
       return {reason:"已登记基础成本与源订单或送货价不符，待核对"};
     return {point:base.point,start:base.start,deliveryCents:base.deliveryCents,totalCents:base.totalCents,bookedBasis:base.basis};
   }

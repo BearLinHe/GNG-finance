@@ -44,11 +44,11 @@ function DirectDetail({row:r,close}:{row:Row;close:()=>void}){
     dates={[r.orderDay,r.eta,r.pickup,r.returnDeadline]}
     invoices={r.bills.map(b=>({id:b.id,number:b.invoice||"未填账单号",type:b.type||"",status:b.status||"",settlement:b.settlement,
       amount:b.cents===null||!b.currency?"金额或币种待核对":b.currency==="USD"?usd(b.cents):b.currency+" "+(b.cents/100).toFixed(2)}))}
-    expenseDescription="国内利润分成（按柜登记）＋ 直送基础成本（SAV 送货价）"
+    expenseDescription={q?.deliveryCents===null?"国内利润分成（按柜登记）＋ 直送基础成本（每柜固定价）":"国内利润分成（按柜登记）＋ 直送基础成本（SAV 送货价）"}
     expenseStatus={q?.bookedBasis?"基础成本已登记":q?"基础成本试算":"基础成本待核价"}
     lines={[
       {key:"direct-container-base",label:"直送基础成本",category:"transport",cents:q?.bookedBasis?q.totalCents:null,pendingLabel:q?"试算 "+usd(q.totalCents):"待核价",
-        basis:q?`${q.point} · (送货 ${usd(q.deliveryCents)} + 提还柜 ${usd(savDrayCents)}) × ${1+savMarkupPercent/100} · ${quoteText(r)}`:quoteText(r)},
+        basis:q?.deliveryCents!=null?`${q.point} · (送货 ${usd(q.deliveryCents)} + 提还柜 ${usd(savDrayCents)}) × ${1+savMarkupPercent/100} · ${quoteText(r)}`:quoteText(r)},
       {key:"domestic-share-pending",label:"国内利润分成",category:"domestic",cents:null,pendingLabel:"未登记",basis:"按柜号登记"}
     ]} close={close}/>;
 }

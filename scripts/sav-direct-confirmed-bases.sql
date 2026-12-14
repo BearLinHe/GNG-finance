@@ -18,3 +18,19 @@ create table if not exists sav_direct_confirmed_bases (
   confirmed_at timestamptz not null default now(),
   unique (container, pickup)
 );
+
+-- Workbook-backed rates retain the original formula check. A manually confirmed
+-- final price has no delivery component, transfer or workbook row.
+alter table sav_direct_confirmed_bases
+  add column if not exists fixed_cents integer constraint sav_direct_price_source check (
+    (fixed_cents is null and delivery_cents is not null
+      and source_file is not null and source_sheet is not null and source_row is not null)
+    or
+    (fixed_cents is not null and fixed_cents > 0 and total_cents = fixed_cents
+      and delivery_cents is null and transfer_row is null
+      and source_file is null and source_sheet is null and source_row is null)
+  ),
+  alter column delivery_cents drop not null,
+  alter column source_file drop not null,
+  alter column source_sheet drop not null,
+  alter column source_row drop not null;

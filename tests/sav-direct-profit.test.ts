@@ -41,6 +41,27 @@ test("posted costs keep the original delivery rate and never settle a missing do
     assert.ok("reason" in directProfitRow(sample,[null],rates,null,[],{...base,...changed},["GA 31302"]).quote);
   }
 });
+test("fixed per-container costs never become delivery rates, even at the same postcode",()=>{
+  const base:SavDirectBase={orderId:1,container:"EXAMPLE",pickup:sample.pickup!,points:["","LOCAL"],postcodes:["GA 31302"],
+    start:"2026-10-26",point:"GA 31302",deliveryCents:null,fixedCents:30000,totalCents:30000,basis:"每柜固定价",transferRow:null};
+  const row=directProfitRow(sample,["LOCAL",null],rates,0,[],base,base.postcodes);
+  assert.ok("totalCents" in row.quote);
+  assert.equal(row.quote.totalCents,30000);
+  assert.equal(row.quote.deliveryCents,null);
+  assert.equal(row.quote.bookedBasis,base.basis);
+  assert.equal(row.balance,null);
+  for(const changed of [{totalCents:78000},{deliveryCents:30000},{fixedCents:null},{fixedCents:0,totalCents:0},{transferRow:7}]){
+    assert.ok("reason" in directProfitRow(sample,["LOCAL",null],rates,0,[],{...base,...changed},base.postcodes).quote);
+  }
+  assert.ok("reason" in directProfitRow(sample,["OTHER",null],rates,0,[],base,base.postcodes).quote);
+  assert.ok("reason" in directProfitRow(sample,["LOCAL",null],rates,0,[],base,["GA 31407"]).quote);
+  const sheet=buildProfitWorkbook("SAV","",[{...sample,business:"直送",nonAmazonPct:0,income:1960,
+    expense:row.quote.totalCents/100,profit:null,freight:exportFreight([]),directQuote:{point:base.point,
+      cents:row.quote.totalCents,deliveryCents:row.quote.deliveryCents,start:base.start,note:base.basis}}],"sav").worksheets[0];
+  assert.equal(sheet.getCell("F4").value,300);
+  assert.equal(sheet.getCell("I4").value,null);
+  assert.equal(sheet.getCell("J4").value,300);
+});
 test("an order-specific warehouse transfer is consumed once and must still match",()=>{
   const transfer={orderId:1,container:"EXAMPLE",pickup:sample.pickup!,point:"CLT2",deliveryCents:115000,sourceRow:7};
   const base:SavDirectBase={...transfer,points:["CLT2"],postcodes:[],start:transfer.pickup,transferRow:7,
