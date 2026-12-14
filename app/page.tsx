@@ -1359,7 +1359,7 @@ export default function Home() {
     <FinancePageContext.Provider value={assistantFacts}><div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}${mobileProfitNavOpen ? " mobile-profit-nav-open" : ""}${assistantEnabled?' with-assistant':''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <div className="brand-mark">G</div>
+          <div className="brand-mark" aria-hidden="true" />
           <div className="brand-copy">
             <strong>GNG价格核算</strong>
             <span>Cost Accounting</span>
