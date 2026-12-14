@@ -1,6 +1,7 @@
 import type {PoolClient} from "pg";
 import {withSystemClient} from "./system-db";
 import {directLocationKeys,type SavDirectBase,type SavDirectRate,type SavDirectTransfer} from "./sav-direct-price";
+import type {SavDirectShare} from "./sav-direct-profit";
 
 export function readSavDirectRates() {
   return withSystemClient(async c => {
@@ -53,13 +54,19 @@ export async function savDirectPostcodes(c:PoolClient, ids:number[]) {
 
 export async function savDirectInputs(c:PoolClient, ids:number[]) {
   const points=await savDirectPoints(c,ids);
-  const bases=ids.length?await withSystemClient(async db=>{
-    if(!(await db.query("select to_regclass('sav_direct_confirmed_bases') as tbl")).rows[0].tbl)return [];
-    return (await db.query<SavDirectBase>(`select order_id as "orderId",container,pickup::text,points,postcodes,
+  const {bases,shares}=ids.length?await withSystemClient(async db=>{
+    const tables=(await db.query(`select to_regclass('sav_direct_confirmed_bases') as bases,
+      to_regclass('sav_direct_domestic_shares') as shares`)).rows[0];
+    const bases=tables.bases?(await db.query<SavDirectBase>(`select order_id as "orderId",container,pickup::text,points,postcodes,
       rate_start::text as start,point,delivery_cents as "deliveryCents",fixed_cents as "fixedCents",total_cents as "totalCents",
-      basis,transfer_row as "transferRow" from sav_direct_confirmed_bases where order_id=any($1::int[])`,[ids])).rows;
-  }):[];
+      basis,transfer_row as "transferRow" from sav_direct_confirmed_bases where order_id=any($1::int[])`,[ids])).rows:[];
+    const shares=tables.shares?(await db.query<SavDirectShare>(`select order_id as "orderId",container,pickup::text,
+      invoice_id as "invoiceId",invoice,bill_cents as "billCents",share_cents as cents,source_sheet as sheet,source_row as "row"
+      from sav_direct_domestic_shares where order_id=any($1::int[])`,[ids])).rows:[];
+    return {bases,shares};
+  }):{bases:[],shares:[]};
   const byOrder=new Map(bases.map(b=>[b.orderId,b]));
+  const byShare=new Map(shares.map(s=>[s.orderId,s]));
   const postcodes=await savDirectPostcodes(c,[...byOrder.keys()]);
-  return (id:number)=>({points:points.get(id)??[],base:byOrder.get(id),postcodes:postcodes.get(id)??[]});
+  return (id:number)=>({points:points.get(id)??[],base:byOrder.get(id),postcodes:postcodes.get(id)??[],share:byShare.get(id)});
 }

@@ -62,6 +62,36 @@ test("fixed per-container costs never become delivery rates, even at the same po
   assert.equal(sheet.getCell("I4").value,null);
   assert.equal(sheet.getCell("J4").value,300);
 });
+test("a verified domestic share is charged once, and requires a booked base for net profit",()=>{
+  const share={orderId:1,container:"EXAMPLE",pickup:sample.pickup!,invoiceId:1,invoice:"A",
+    billCents:196000,cents:3500,sheet:"Sales",row:42};
+  const base:SavDirectBase={...rates[0],orderId:1,container:"EXAMPLE",pickup:sample.pickup!,points:["CLT2"],
+    postcodes:[],totalCents:182000,basis:"quote",transferRow:null};
+  const row=directProfitRow(sample,["CLT2"],rates,20,[],base,[],share);
+  assert.equal(row.income,196000);
+  assert.equal(row.domesticCents,3500);
+  assert.equal(row.expense,185500);
+  assert.equal(row.balance,10500);
+  assert.match(row.domesticBasis,/Sales.*42/);
+  const unpriced=directProfitRow(sample,["CLT2"],rates,20,[],undefined,[],share);
+  assert.equal(unpriced.domesticCents,3500);
+  assert.equal(unpriced.expense,3500);
+  assert.equal(unpriced.balance,null);
+  assert.deepEqual(filterDirectProfit([unpriced,row],"","",{...defaults,netProfit:{op:"eq",value:"105"}}),[row]);
+  for(const changed of [{invoice:"B"},{id:2},{cents:195000},{currency:"CNY"}]){
+    const stale=directProfitRow({...sample,bills:[{...sample.bills[0],...changed}]},["CLT2"],rates,20,[],base,[],share);
+    assert.equal(stale.domesticReview,true);
+    assert.equal(stale.domesticCents,null);
+    assert.equal(stale.balance,null);
+  }
+  const extra=directProfitRow({...sample,bills:[...sample.bills,...sample.bills]},["CLT2"],rates,20,[],base,[],share);
+  assert.equal(extra.balance,null);
+  const sheet=buildProfitWorkbook("SAV","",[{...sample,business:"直送",nonAmazonPct:20,income:1960,expense:1855,profit:105,
+    freight:exportFreight([]),directQuote:{point:"CLT2",cents:182000,deliveryCents:110000,start:base.start,
+      domesticCents:row.domesticCents,note:row.domesticBasis}}],"sav").worksheets[0];
+  assert.equal(sheet.getCell("N4").value,35);
+  assert.equal(sheet.getCell("L4").value,"已核算");
+});
 test("an order-specific warehouse transfer is consumed once and must still match",()=>{
   const transfer={orderId:1,container:"EXAMPLE",pickup:sample.pickup!,point:"CLT2",deliveryCents:115000,sourceRow:7};
   const base:SavDirectBase={...transfer,points:["CLT2"],postcodes:[],start:transfer.pickup,transferRow:7,

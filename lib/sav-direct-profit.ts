@@ -5,22 +5,42 @@ export type SavDirectBill = {id:number;invoice:string; type:string|null;currency
 export type SavDirectSource = {
   id:number; container:string; customer:string|null; pickup:string|null; orderDay:string|null;eta:string|null;returnDeadline:string|null; bills:SavDirectBill[];
 };
-export type SavDirectRow = SavDirectSource & {
-  points:string[]; nonAmazonPct:number|null; quote:SavDirectEstimate; income:number|null; balance:null;
+export type SavDirectShare = {
+  orderId:number; container:string; pickup:string; invoiceId:number; invoice:string;
+  billCents:number; cents:number; sheet:string; row:number;
 };
+export type SavDirectRow = SavDirectSource & {
+  points:string[]; nonAmazonPct:number|null; quote:SavDirectEstimate; income:number|null;
+  domesticCents:number|null; domesticBasis:string; domesticReview:boolean; expense:number|null; balance:number|null;
+};
+// An amended or additional bill invalidates the original one-to-one match.
+function matchesShare(source:SavDirectSource, share:SavDirectShare) {
+  const [bill]=source.bills;
+  return source.bills.length===1 && source.id===share.orderId && source.pickup===share.pickup &&
+    source.container.trim().toUpperCase()===share.container && bill.id===share.invoiceId &&
+    bill.invoice?.trim().toUpperCase()===share.invoice && bill.currency==="USD" &&
+    bill.cents===share.billCents && Number.isSafeInteger(share.cents);
+}
 export function directProfitRow(source:SavDirectSource, points:(string|null)[], rates:SavDirectRate[], nonAmazonPct:number|null,
-  transfers:SavDirectTransfer[]=[],base?:SavDirectBase,postcodes:string[]=[]):SavDirectRow {
+  transfers:SavDirectTransfer[]=[],base?:SavDirectBase,postcodes:string[]=[],share?:SavDirectShare):SavDirectRow {
   const {bills}=source;
   const income=bills.length && bills.every(b=>b.currency==="USD" && Number.isSafeInteger(b.cents))
     ? bills.reduce((sum,b)=>sum+b.cents!,0) : null;
   // A rate match alone does not establish the domestic share or a final margin.
   const quote=estimateSavDirect(source.pickup,points,rates,source,transfers,base,postcodes);
+  const baseCents="totalCents" in quote && quote.bookedBasis ? quote.totalCents : null;
+  const domesticCents=share && matchesShare(source,share)?share.cents:null;
+  const domesticBasis=!share?"国内分成未登记":domesticCents===null?"国内分成与源账单不符，待核对":
+    `${share.sheet} · 第 ${share.row} 行 · ${share.invoice}`;
+  const expense=baseCents===null?domesticCents:baseCents+(domesticCents??0);
+  const balance=income!==null && baseCents!==null && domesticCents!==null ? income-baseCents-domesticCents : null;
   const labels=[...new Set(points.filter((p):p is string=>!!p))];
   if(!labels.length && "totalCents" in quote && quote.bookedBasis)labels.push(quote.point);
-  return {...source, points:labels, nonAmazonPct, income, quote, balance:null};
+  return {...source,points:labels,nonAmazonPct,income,quote,domesticCents,domesticBasis,
+    domesticReview:!!share&&domesticCents===null,expense,balance};
 }
 export function filterDirectProfit(rows:SavDirectRow[], query:string, customer:string, metrics:ProfitMetricQuery) {
   const q=query.trim().toLowerCase(), c=customer.trim().toLowerCase();
   return applyProfitMetrics(rows.filter(r=>(!q||[r.container,...r.points].some(s=>s.toLowerCase().includes(q)))
-    && (!c||r.customer?.toLowerCase().includes(c))),metrics,r=>({nonAmazonPct:r.nonAmazonPct,netProfit:r.balance}));
+    && (!c||r.customer?.toLowerCase().includes(c))),metrics,r=>({nonAmazonPct:r.nonAmazonPct,netProfit:r.balance===null?null:r.balance/100}));
 }

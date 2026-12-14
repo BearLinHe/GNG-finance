@@ -43,8 +43,8 @@ export async function GET(req:NextRequest){
         order by ${col} desc nulls last,o.order_id desc`,[from,to]);
       const ids=orders.map(r=>r.id),inputs=await savDirectInputs(c,ids),pct=await readNonAmazonPcts(c,ids,"sav");
       return orders.map(r=>{
-        const {points,base,postcodes}=inputs(r.id);
-        return directProfitRow(r,points,rates,pct.get(r.id)??null,transfers,base,postcodes);
+        const {points,base,postcodes,share}=inputs(r.id);
+        return directProfitRow(r,points,rates,pct.get(r.id)??null,transfers,base,postcodes,share);
       });
     });
     return NextResponse.json({rows});
