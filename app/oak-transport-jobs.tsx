@@ -1,5 +1,6 @@
 "use client";
 
+import { useTransport } from './transport-context';
 import { useMemo, useState } from "react";
 import { ArrowRight, Layers3, Save } from "lucide-react";
 import type { DriverTask } from "@/lib/oak-driver-types";
@@ -8,6 +9,7 @@ import { transportJobs } from "@/lib/oak-workflow";
 import { IncomeDialog, incomeMoney, json } from "./oak-income-controls";
 
 export default function OakTransportJobs({ tasks, busy, onSaved }: { tasks: DriverTask[]; busy: boolean; onSaved: () => Promise<void> }) {
+  const { api } = useTransport();
   const jobs = useMemo(() => transportJobs(tasks), [tasks]);
   const [filter, setFilter] = useState("all"); const [loading, setLoading] = useState(false); const [error, setError] = useState("");
   const [editing, setEditing] = useState<{ id: string; tasks: DriverTask[]; lockedTaskIds: string[] } | null>(null);
@@ -15,7 +17,7 @@ export default function OakTransportJobs({ tasks, busy, onSaved }: { tasks: Driv
   async function open(id: string) {
     setLoading(true); setError("");
     try {
-      const result = await json<{ tasks: DriverTask[]; lockedTaskIds: string[] }>(await fetch(`/api/oak-transport-jobs/${id}`, { cache: "no-store" }));
+      const result = await json<{ tasks: DriverTask[]; lockedTaskIds: string[] }>(await fetch(`${api}transport-jobs/${id}`, { cache: "no-store" }));
       if (!result.tasks.some(task => task.id === id)) throw new Error("主作业不存在，请刷新");
       const children = result.tasks.filter(task => task.income?.review?.mode === "included" && task.income.includedTaskId === id);
       setSelected([id, ...children.map(task => task.id!)]); setNote(children[0]?.income?.review?.note || ""); setConfirmed(false); setEditing({ id, tasks: result.tasks, lockedTaskIds: result.lockedTaskIds });
@@ -24,7 +26,7 @@ export default function OakTransportJobs({ tasks, busy, onSaved }: { tasks: Driv
   async function save() {
     if (!editing) return; setSaving(true); setError("");
     try {
-      await json(await fetch(`/api/oak-transport-jobs/${editing.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ taskIds: selected, note, confirmed }) }));
+      await json(await fetch(`${api}transport-jobs/${editing.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ taskIds: selected, note, confirmed }) }));
       await onSaved(); setEditing(null);
     } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
   }

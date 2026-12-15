@@ -1,5 +1,5 @@
 import type {PoolClient} from 'pg';
-import {ensureSystemSchema,withSystemClient} from './system-db';
+import { withTransportClient } from './transport-db';
 import {parseDriverWorkbook} from './oak-driver-import';
 import {readOakVehicles} from './oak-vehicles-db';
 import {assertUniqueVehicleLinks,vehicleForSubject,type OakVehicle} from './oak-vehicles';
@@ -53,8 +53,8 @@ async function reuseMatchingWorkbook(client:PoolClient,preview:DriverWorkbookPre
   return {added:0,skipped:existing.length};
 }
 export async function previewIncomeWorkbook(buffer:Buffer,fileName:string){
-  const preview=await parseDriverWorkbook(buffer,fileName);await ensureSystemSchema();
-  return withSystemClient(async client=>{
+  const preview=await parseDriverWorkbook(buffer,fileName);
+  return withTransportClient(async client=>{
     const vehicles=await readOakVehicles(client);
     const existing=(await client.query(`select t.sheet_name,count(*)::int as count from oak_driver_tasks t join oak_driver_imports i on i.id=t.import_id where i.file_hash=$1 group by t.sheet_name`,[preview.fileHash])).rows;
     return{fileName:preview.fileName,fileHash:preview.fileHash,batchPeriod:preview.batchPeriod,vehicles,warnings:preview.warnings,
@@ -112,9 +112,8 @@ export async function importIncomeWorkbook(buffer:Buffer,fileName:string,value:u
   const body=value as {mappings:unknown;confirmedWarnings?:boolean};
   const mappings=validateIncomeSheetMappings(body.mappings,preview);
   if((preview.warnings.length||preview.sheets.some(sheet=>mappings.some(mapping=>mapping.sheetName===sheet.sheetName)&&sheet.warnings.length))&&body.confirmedWarnings!==true)throw Error('原表含日期或重复路线提示，请先核对并确认');
-  await ensureSystemSchema();return withSystemClient(async client=>{
-    await client.query('begin');try{await client.query('select pg_advisory_xact_lock_shared(19431,0)');for(const lock of[2,3])await client.query('select pg_advisory_xact_lock(19431,$1)',[lock]);
-      const result=await mergeIncomeWorkbook(client,preview,mappings,await readOakVehicles(client));await client.query('commit');return result;
-    }catch(error){await client.query('rollback');throw error;}
-  });
+  return withTransportClient(async client=>{
+    await client.query('select pg_advisory_xact_lock_shared(19431,0)');for(const lock of[2,3])await client.query('select pg_advisory_xact_lock(19431,$1)',[lock]);
+    const result=await mergeIncomeWorkbook(client,preview,mappings,await readOakVehicles(client));return result;
+  }, 'begin');
 }

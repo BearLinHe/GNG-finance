@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { IncomeInputError } from "./oak-income-db";
-import { ensureSystemSchema, withSystemClient } from "./system-db";
+import { withTransportClient, transportTimeZone } from "./transport-db";
 import { readOakVehicles } from "./oak-vehicles-db";
 import { allocateVehicleAmount, amountCategories, validateVehicleAmount, type VehicleAmount, type VehicleAmountCategory } from "./oak-vehicle-amounts";
 import { vehicleRange, type VehicleRange } from "./oak-vehicle-accounting";
@@ -23,8 +23,7 @@ export async function listVehicleAmounts(params: URLSearchParams) {
     page = Number(params.get("page") || 1); if (!Number.isSafeInteger(page) || page < 1) throw new Error("页码无效");
     if ((params.get("search") || "").length > 120) throw new Error("搜索内容过长");
   } catch (e) { throw new IncomeInputError((e as Error).message); }
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
+  return withTransportClient(async client => {
     const vehicles = await readOakVehicles(client);
     const vehicleId = params.get("vehicleId") || "";
     if (vehicleId && !vehicles.some(vehicle => vehicle.id === vehicleId)) throw new IncomeInputError("车辆不存在");
@@ -45,7 +44,7 @@ export async function listVehicleAmounts(params: URLSearchParams) {
     const fuelSummary=category==='fuel'?summarizeFuelLedger(scopedRecords,await readRecordedVehicleMiles(client,vehicles,vehicleId,range)):undefined;
     const imports = (await client.query(`select i.file_name,i.period_from::text,i.period_to::text,min(t.work_date)::text as first_date from oak_driver_imports i join oak_driver_tasks t on t.import_id=i.id group by i.id`)).rows;
     const latest = imports.map(item => item.period_from && item.period_to ? { from: item.period_from, to: item.period_to } : resolveDriverBatchPeriod(item.file_name, item.first_date)).sort((a,b) => b.to.localeCompare(a.to))[0];
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: transportTimeZone() }).format(new Date());
     return { vehicles, records:pageRecords,fuelMileage:range?fuelMileage:undefined,fuelSummary,
       totalCount: records.length,page,pageSize:100,hasRepairOverlap,totalAmount:hasRepairOverlap||allocated.some(record=>record.allocation?.allocatedAmount===null)?null:allocated.reduce((sum,record) => sum + Math.round((record.allocation?.allocatedAmount??record.amount)*100),0)/100,
       defaultRange: { dateFrom: latest?.from || today, dateTo: latest?.to || today },repairStatus:repairFeed?.status };
@@ -54,16 +53,12 @@ export async function listVehicleAmounts(params: URLSearchParams) {
 export async function saveVehicleAmount(value: unknown) {
   let input;
   try { input = validateVehicleAmount(value); } catch (e) { throw new IncomeInputError((e as Error).message); }
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
-    await client.query("begin");
-    try {
-      await client.query("select pg_advisory_xact_lock_shared(19431,0)");
-      await client.query("select pg_advisory_xact_lock(19431,3)");
-      const result = await writeVehicleAmountLocked(client, input);
-      await client.query("commit"); return result;
-    } catch (e) { await client.query("rollback");throw e; }
-  });
+  return withTransportClient(async client => {
+    await client.query("select pg_advisory_xact_lock_shared(19431,0)");
+    await client.query("select pg_advisory_xact_lock(19431,3)");
+    const result = await writeVehicleAmountLocked(client, input);
+    return result;
+  }, "begin");
 }
 
 // Caller owns the transaction and the vehicle-amount ledger lock.
@@ -88,17 +83,13 @@ export async function writeVehicleAmountLocked(client: PoolClient, input: Return
 export async function voidVehicleAmount(value: unknown) {
   const body=value as Record<string,unknown>;
   if (!body || typeof body.id!=="string" || !/^[1-9]\d{0,14}$/.test(body.id) || !Number.isSafeInteger(body.version) || Number(body.version)<1) throw new IncomeInputError("明细编号或版本无效");
-  await ensureSystemSchema();
-  return withSystemClient(async client=>{
-    await client.query("begin");
+  return withTransportClient(async client=>{
     await client.query("select pg_advisory_xact_lock_shared(19431,0)");
-    try {
-      await client.query("select pg_advisory_xact_lock(19431,3)");
-      const current=await client.query(`select ${columns} from oak_vehicle_amounts where id=$1 and version=$2 and voided_at is null for update`,[body.id,body.version]);
-      if(!current.rowCount)throw new IncomeInputError("明细已变化，请重新读取");
-      await client.query("update oak_vehicle_amounts set voided_at=now(),updated_at=now(),version=version+1 where id=$1",[body.id]);
-      await client.query(`insert into oak_workflow_audit(entity_kind,entity_id,event,details) values('vehicle_amount',$1,'删除周期明细',$2::jsonb)`,[body.id,JSON.stringify(current.rows[0])]);
-      await client.query("commit");return {success:true};
-    }catch(e){await client.query("rollback");throw e;}
-  });
+    await client.query("select pg_advisory_xact_lock(19431,3)");
+    const current=await client.query(`select ${columns} from oak_vehicle_amounts where id=$1 and version=$2 and voided_at is null for update`,[body.id,body.version]);
+    if(!current.rowCount)throw new IncomeInputError("明细已变化，请重新读取");
+    await client.query("update oak_vehicle_amounts set voided_at=now(),updated_at=now(),version=version+1 where id=$1",[body.id]);
+    await client.query(`insert into oak_workflow_audit(entity_kind,entity_id,event,details) values('vehicle_amount',$1,'删除周期明细',$2::jsonb)`,[body.id,JSON.stringify(current.rows[0])]);
+    return {success:true};
+  }, "begin");
 }

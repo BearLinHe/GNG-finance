@@ -1,5 +1,6 @@
 "use client";
 
+import { useTransport } from './transport-context';
 import { useEffect, useRef, useState } from 'react';
 import { Check, FileText, RefreshCw, Upload } from 'lucide-react';
 import { IncomeDialog, incomeMoney, json } from './oak-income-controls';
@@ -22,6 +23,7 @@ type ImportResult = VehicleRange & {imported:number;duplicates:number;activities
 type PayrollFile = {id:string;file:File;enabled:boolean;status:'reading'|'ready'|'failed'|'imported';error:string;
   preview:PayrollPreview|null;vehicles:OakVehicle[];forms:Record<string,PayrollSheetForm>;range:VehicleRange;result?:ImportResult};
 export default function OakPayrollUpload({ disabled, onImported }: { disabled: boolean; onImported: (range: VehicleRange) => void }) {
+  const { api } = useTransport();
   const fileInput = useRef<HTMLInputElement>(null),previewScroll=useRef<HTMLDivElement>(null);
   const [files,setFiles] = useState<PayrollFile[]>([]),[activeId,setActiveId] = useState('');
   const [phase,setPhase] = useState<'preview'|'import'|null>(null),[progress,setProgress] = useState('');
@@ -37,7 +39,7 @@ export default function OakPayrollUpload({ disabled, onImported }: { disabled: b
     try {
       if (!/\.xlsx$/i.test(item.file.name) || item.file.size > 4 * 1024 * 1024) throw new Error('请选择不超过 4 MB 的 .xlsx 工资表');
       const body = new FormData(); body.append('file', item.file);
-      const result = await json<{ preview: PayrollPreview; vehicles: OakVehicle[] }>(await fetch('/api/oak-payroll-imports', { method: 'POST', body }));
+      const result = await json<{ preview: PayrollPreview; vehicles: OakVehicle[] }>(await fetch(`${api}payroll-imports`, { method: 'POST', body }));
       patch(item.id,{preview:result.preview,vehicles:result.vehicles,range:{dateFrom:result.preview.dateFrom,dateTo:result.preview.dateTo},forms:payrollForms(result.preview),status:'ready',error:''});
     } catch (e) { patch(item.id,{status:'failed',error:(e as Error).message}); }
   }
@@ -71,7 +73,7 @@ export default function OakPayrollUpload({ disabled, onImported }: { disabled: b
         const item=files.find(item=>item.id===plan.id)!;setProgress(`正在导入 ${index+1} / ${plans.length}`);patch(item.id,{error:''});
         try{
           const body=new FormData();body.append('file',item.file);body.append('action','import');body.append('selection',JSON.stringify(plan.input));
-          const result=await json<ImportResult>(await fetch('/api/oak-payroll-imports',{method:'POST',body}));
+          const result=await json<ImportResult>(await fetch(`${api}payroll-imports`,{method:'POST',body}));
           completed.push(result);patch(item.id,{status:'imported',result,error:''});
         }catch(e){failed.push(item.id);patch(item.id,{status:'failed',error:(e as Error).message});}
       }
@@ -98,7 +100,7 @@ export default function OakPayrollUpload({ disabled, onImported }: { disabled: b
         const form = forms[sheet.sheetName],rowLocked=locked||Boolean(sheet.existingId); return <tr key={sheet.sheetName} className={form.selected ? 'selected' : ''}>
           <td><input type="checkbox" aria-label={`导入工资 ${sheet.sheetName}`} disabled={locked || Boolean(sheet.existingId)} checked={form.selected} onChange={event => update(sheet.sheetName, { selected: event.target.checked })}/></td>
           <td><strong>{sheet.sheetName}</strong></td>
-          <td><select aria-label={`${sheet.sheetName} 工资车辆`} disabled={locked || Boolean(sheet.existingId)} value={form.vehicleId} onChange={event => update(sheet.sheetName, { vehicleId: event.target.value })}><option value="">未关联</option>{vehicles.map(vehicle => <option key={vehicle.id} value={vehicle.id}>{vehicle.vehicleNumber || '暂无'} · {vehicle.driverName}</option>)}</select></td>
+          <td><select aria-label={`${sheet.sheetName} 工资车辆`} disabled={locked || Boolean(sheet.existingId)} value={form.vehicleId} onChange={event => update(sheet.sheetName, { vehicleId: event.target.value })}><option value="">未关联</option>{vehicles.map(vehicle => <option key={vehicle.id} value={vehicle.id}>{vehicle.vehicleNumber || '暂无'} · {vehicle.driverName || '未指定司机'}</option>)}</select></td>
           <td><select aria-label={`${sheet.sheetName} 工资类型`} disabled={rowLocked} value={form.payeeType} onChange={event => update(sheet.sheetName, { payeeType: event.target.value })}><option value="">待确认</option><option value="driver">司机工资</option><option value="owner">车主工资</option></select></td>
           <td><div className="oak-payroll-candidate"><select aria-label={`${sheet.sheetName} 金额来源`} disabled={rowLocked} value={form.candidateId} onChange={event => { const candidate = sheet.candidates.find(item => item.id === event.target.value); update(sheet.sheetName, { candidateId: event.target.value, amount: candidate?.amount == null ? '' : candidate.amount.toFixed(2) }); }}>
             {sheet.candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.label} · {candidate.amount == null ? '待核对' : incomeMoney(candidate.amount)}</option>)}<option value="manual">人工核定</option>

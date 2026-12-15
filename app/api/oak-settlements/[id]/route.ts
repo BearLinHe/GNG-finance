@@ -1,3 +1,4 @@
+import { transportSite } from "@/lib/transport-db";
 import { NextResponse } from "next/server";
 import { IncomeInputError, incomeId, readIncomeBody } from "@/lib/oak-income-db";
 import { addSettlementPayment, confirmSettlement, deleteSettlement, getSettlement, saveSettlement, settlementCsv, voidSettlementPayment } from "@/lib/oak-settlement-db";
@@ -6,7 +7,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request, { params }: { params: { id: string } }) {
   try {
     const record = await getSettlement(incomeId(params.id));
-    if (new URL(request.url).searchParams.get("format") === "csv") return new Response(settlementCsv(record), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="oak-settlement-${record.id}.csv"` } });
+    if (new URL(request.url).searchParams.get("format") === "csv") return new Response(settlementCsv(record), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${transportSite().toLowerCase()}-settlement-${record.id}.csv"` } });
     return NextResponse.json(record);
   } catch (error) { return NextResponse.json({ error: error instanceof IncomeInputError ? error.message : "读取结算单失败" }, { status: error instanceof IncomeInputError ? 400 : 500 }); }
 }

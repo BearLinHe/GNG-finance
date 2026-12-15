@@ -1,5 +1,6 @@
 "use client";
 
+import { useTransport } from './transport-context';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Download, Eye, Pencil, Plus, RefreshCw, Save, Trash2, Wallet, X } from "lucide-react";
 import { settlementTotals, settlementWeek, type SettlementSnapshot, type WeeklySettlement } from "@/lib/oak-workflow";
@@ -7,11 +8,12 @@ import { IncomeDialog, incomeMoney, json } from "./oak-income-controls";
 import { payeeIdentity, type PayeeType } from "@/lib/oak-payee";
 import type { DriverActivitiesResponse } from "@/lib/oak-driver-types";
 
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+const today = (timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date());
 const statusText = (record: WeeklySettlement) => record.status === "draft" ? "草稿" : record.totalAmount === 0 ? "已确认 · 无需付款" : record.paidAmount >= record.totalAmount ? "已付清" : record.paidAmount > 0 ? "部分付款" : "已确认 · 未付款";
 type DraftForm = { subject: string; weekStart: string; payeeName: string; payeeType: PayeeType | ""; baseAmount: string; adjustments: Array<{ kind: "allowance" | "deduction"; title: string; amount: string }>; note: string };
 
 function SettlementForm({ record, weekStart, drivers, subjects, onClose, onSaved }: { record?: WeeklySettlement; weekStart: string; drivers: string[]; subjects?: DriverActivitiesResponse["subjects"]; onClose: () => void; onSaved: (id: string) => Promise<void> }) {
+  const { api } = useTransport();
   const [form, setForm] = useState<DraftForm>(record ? { subject: record.subject, weekStart: record.weekStart, payeeName: record.payeeName, payeeType: record.payeeType, baseAmount: String(record.baseAmount), adjustments: record.adjustments.map(item => ({ ...item, amount: String(item.amount) })), note: record.note }
     : { subject: "", weekStart, payeeName: "", payeeType: "", baseAmount: "", adjustments: [], note: "" });
   const [source, setSource] = useState<SettlementSnapshot | null>(null); const [sourceError, setSourceError] = useState(""); const [loading, setLoading] = useState(false); const [saving, setSaving] = useState(false); const [error, setError] = useState("");
@@ -19,7 +21,7 @@ function SettlementForm({ record, weekStart, drivers, subjects, onClose, onSaved
     setSource(null); setSourceError(""); setLoading(false); if (!form.subject) return;
     const controller = new AbortController(); setLoading(true);
     const timeout = window.setTimeout(() => {
-      void fetch(`/api/oak-settlements?${new URLSearchParams({ subject: form.subject, weekStart: form.weekStart })}`, { signal: controller.signal, cache: "no-store" }).then(response => json<{ snapshot: SettlementSnapshot }>(response))
+      void fetch(`${api}settlements?${new URLSearchParams({ subject: form.subject, weekStart: form.weekStart })}`, { signal: controller.signal, cache: "no-store" }).then(response => json<{ snapshot: SettlementSnapshot }>(response))
         .then(result => { if (!controller.signal.aborted) {
           setSource(result.snapshot);
           if (result.snapshot.payeeConflict) setSourceError("本周同一归属存在不同身份，请先核对导入归属，不能混算车主工资和司机工资");
@@ -37,7 +39,7 @@ function SettlementForm({ record, weekStart, drivers, subjects, onClose, onSaved
     setSaving(true); setError("");
     let savedId: string | null = null;
     try {
-      const result = await json<{ id: string }>(await fetch(`/api/oak-settlements${record ? `/${record.id}` : ""}`, { method: record ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) }));
+      const result = await json<{ id: string }>(await fetch(`${api}settlements${record ? `/${record.id}` : ""}`, { method: record ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) }));
       savedId = result.id;
       await onSaved(result.id);
     } catch (e) { setError(savedId ? `草稿 #${savedId} 已保存，但刷新失败，请关闭后刷新周结算。` : (e as Error).message); } finally { setSaving(false); }
@@ -57,13 +59,14 @@ function SettlementForm({ record, weekStart, drivers, subjects, onClose, onSaved
 }
 
 function SettlementDetails({ record, onClose, onEdit, onChanged }: { record: WeeklySettlement; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void> }) {
+  const { api, timeZone } = useTransport();
   const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [showPayment, setShowPayment] = useState(false);
-  const [payment, setPayment] = useState({ amount: "", date: today(), reference: "", note: "" }); const [voiding, setVoiding] = useState<string | null>(null); const [reason, setReason] = useState("");
+  const [payment, setPayment] = useState({ amount: "", date: today(timeZone), reference: "", note: "" }); const [voiding, setVoiding] = useState<string | null>(null); const [reason, setReason] = useState("");
   const remaining = Math.round((record.totalAmount - record.paidAmount) * 100) / 100;
   async function action(body: Record<string, unknown>) {
     setBusy(true); setError("");
     let saved = false;
-    try { await json(await fetch(`/api/oak-settlements/${record.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })); saved = true; await onChanged(); setShowPayment(false); setVoiding(null); setPayment({ amount: "", date: today(), reference: "", note: "" }); }
+    try { await json(await fetch(`${api}settlements/${record.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })); saved = true; await onChanged(); setShowPayment(false); setVoiding(null); setPayment({ amount: "", date: today(timeZone), reference: "", note: "" }); }
     catch (e) { setError(saved ? "操作已保存，但刷新失败，请关闭后刷新结算单，勿重复登记。" : (e as Error).message); } finally { setBusy(false); }
   }
   return <IncomeDialog title={`周结算单 #${record.id}`} wide busy={busy} onClose={onClose}><div className="oak-settlement-detail-scroll">
@@ -77,19 +80,20 @@ function SettlementDetails({ record, onClose, onEdit, onChanged }: { record: Wee
     {voiding ? <form className="oak-settlement-payment-form" onSubmit={e => { e.preventDefault(); void action({ action: "voidPayment", paymentId: voiding, reason }); }}><label className="field">作废原因<textarea required maxLength={1000} rows={2} value={reason} onChange={e => setReason(e.target.value)} /></label><div className="oak-income-row-actions"><button className="button ghost" type="button" onClick={() => setVoiding(null)}>取消</button><button className="button primary" disabled={busy}>确认作废记录</button></div></form> : null}
     <div className="oak-settlement-section-head"><h3>作业快照</h3><span>{record.snapshot.tasks.length} 段 · 收入参考 {record.snapshot.revenue.pricedCount ? incomeMoney(record.snapshot.revenue.amount) : "—"} · 待计价 {record.snapshot.revenue.pendingCount} 段</span></div>
     <div className="table-wrap oak-settlement-snapshot"><table aria-label="结算作业快照"><thead><tr><th>日期 / 作业</th><th>柜号</th><th>路线</th><th>收入参考</th><th>原表</th></tr></thead><tbody>{record.snapshot.tasks.map(task => <tr key={task.id}><td>{task.date}<small>{task.work}</small></td><td>{task.reference || "—"}</td><td>{task.from} → {task.to}</td><td>{task.income?.status === "priced" ? incomeMoney(task.income.amount!) : task.income?.status === "included" ? "已含主任务收入" : "待计价"}</td><td>{task.file}<small>{task.sheet} · 第 {task.row} 行</small></td></tr>)}</tbody></table></div>
-    <details className="oak-settlement-audit"><summary>变更记录 · {record.audit.length} 条</summary>{record.audit.map((event, index) => <div key={index}><strong>{event.event}</strong><span>{new Date(event.at).toLocaleString("zh-CN", { timeZone: "America/Los_Angeles" })}</span><small>{JSON.stringify(event.details)}</small></div>)}</details>
-  </div><footer className="oak-dialog-actions"><a className="button ghost oak-income-reset" href={`/api/oak-settlements/${record.id}?format=csv`} download><Download size={15} />导出 CSV</a>{record.status === "draft" ? <><button className="button ghost" disabled={busy} onClick={onEdit}><Pencil size={15} />编辑草稿</button><button className="button primary" disabled={busy} onClick={() => { if (window.confirm("确认此结算单？金额及作业快照将锁定，确认后只能登记付款，不能覆盖修改。")) void action({ action: "confirm" }); }}><Check size={15} />确认结算</button></> : <button className="button ghost" disabled={busy} onClick={onClose}>关闭</button>}</footer></IncomeDialog>;
+    <details className="oak-settlement-audit"><summary>变更记录 · {record.audit.length} 条</summary>{record.audit.map((event, index) => <div key={index}><strong>{event.event}</strong><span>{new Date(event.at).toLocaleString("zh-CN", { timeZone })}</span><small>{JSON.stringify(event.details)}</small></div>)}</details>
+  </div><footer className="oak-dialog-actions"><a className="button ghost oak-income-reset" href={`${api}settlements/${record.id}?format=csv`} download><Download size={15} />导出 CSV</a>{record.status === "draft" ? <><button className="button ghost" disabled={busy} onClick={onEdit}><Pencil size={15} />编辑草稿</button><button className="button primary" disabled={busy} onClick={() => { if (window.confirm("确认此结算单？金额及作业快照将锁定，确认后只能登记付款，不能覆盖修改。")) void action({ action: "confirm" }); }}><Check size={15} />确认结算</button></> : <button className="button ghost" disabled={busy} onClick={onClose}>关闭</button>}</footer></IncomeDialog>;
 }
 
 export default function OakWeeklySettlements({ initialDate, drivers, subjects }: { initialDate: string; drivers: string[]; subjects?: DriverActivitiesResponse["subjects"] }) {
-  const [weekStart, setWeekStart] = useState(() => settlementWeek(initialDate || today()).start);
+  const { api, timeZone } = useTransport();
+  const [weekStart, setWeekStart] = useState(() => settlementWeek(initialDate || today(timeZone)).start);
   const [data, setData] = useState<WeeklySettlement[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState("");
   const [record, setRecord] = useState<WeeklySettlement | null>(null); const [editing, setEditing] = useState<WeeklySettlement | "new" | null>(null);
   const sequence = useRef(0);
-  const load = useCallback(async () => { const request = ++sequence.current; setLoading(true); try { const result = await json<{ settlements: WeeklySettlement[] }>(await fetch(`/api/oak-settlements?weekStart=${weekStart}`, { cache: "no-store" })); if (request === sequence.current) { setData(result.settlements); setError(""); } } catch (e) { if (request === sequence.current) setError((e as Error).message); } finally { if (request === sequence.current) setLoading(false); } }, [weekStart]);
+  const load = useCallback(async () => { const request = ++sequence.current; setLoading(true); try { const result = await json<{ settlements: WeeklySettlement[] }>(await fetch(`${api}settlements?weekStart=${weekStart}`, { cache: "no-store" })); if (request === sequence.current) { setData(result.settlements); setError(""); } } catch (e) { if (request === sequence.current) setError((e as Error).message); } finally { if (request === sequence.current) setLoading(false); } }, [weekStart]);
   useEffect(() => { void load(); return () => { sequence.current++; }; }, [load]);
-  async function open(id: string) { setError(""); try { setRecord(await json<WeeklySettlement>(await fetch(`/api/oak-settlements/${id}`, { cache: "no-store" }))); } catch (e) { setError((e as Error).message); } }
-  async function remove(item: WeeklySettlement) { if (!window.confirm(`删除 ${item.subject} 的本周结算草稿？`)) return; try { await json(await fetch(`/api/oak-settlements/${item.id}`, { method: "DELETE" })); await load(); } catch (e) { setError((e as Error).message); } }
+  async function open(id: string) { setError(""); try { setRecord(await json<WeeklySettlement>(await fetch(`${api}settlements/${id}`, { cache: "no-store" }))); } catch (e) { setError((e as Error).message); } }
+  async function remove(item: WeeklySettlement) { if (!window.confirm(`删除 ${item.subject} 的本周结算草稿？`)) return; try { await json(await fetch(`${api}settlements/${item.id}`, { method: "DELETE" })); await load(); } catch (e) { setError((e as Error).message); } }
   const confirmed = data.filter(item => item.status === "confirmed");
   const totals = useMemo(() => ({ due: confirmed.reduce((sum, item) => sum + Math.round(item.totalAmount * 100), 0) / 100, paid: confirmed.reduce((sum, item) => sum + Math.round(item.paidAmount * 100), 0) / 100 }), [data]);
   return <div className="oak-weekly-workspace"><div className="oak-driver-actions"><div><h2>司机 / 车主周结算</h2><span className="muted">{weekStart} 至 {settlementWeek(weekStart).end}</span></div><div className="oak-command-buttons"><button className="icon-button" title="刷新周结算" disabled={loading} onClick={() => void load()}><RefreshCw size={16} /></button><button className="button primary" onClick={() => { setRecord(null); setEditing("new"); }}><Plus size={15} />新建周结算</button></div></div>
@@ -97,7 +101,7 @@ export default function OakWeeklySettlements({ initialDate, drivers, subjects }:
     {error ? <div className="error" role="alert">{error}</div> : null}
     <div className="oak-income-strip"><div><span>草稿</span><strong>{data.filter(item => item.status === "draft").length}<small>张</small></strong></div><div><span>已确认应付 / USD</span><strong>{incomeMoney(totals.due)}</strong></div><div><span>已登记付款 / USD</span><strong>{incomeMoney(totals.paid)}</strong></div><div><span>未付 / USD</span><strong>{incomeMoney(Math.round((totals.due - totals.paid) * 100) / 100)}</strong></div></div>
     <div className={`table-wrap oak-settlement-ledger${!data.length ? " is-empty" : ""}`}><table aria-label="周结算列表" aria-busy={loading}><thead><tr><th>作业归属 / 收款对象</th><th>类型</th><th>周期</th><th className="oak-numeric">应付</th><th className="oak-numeric">已登记付款</th><th>状态</th><th>操作</th></tr></thead><tbody>{data.map(item => <tr key={item.id}><td><strong>{item.subject}</strong><small>{item.payeeName} · #{item.id}</small></td><td>{item.payeeType === "driver" ? "司机工资" : "车主结算"}</td><td>{item.weekStart}<small>至 {item.weekEnd}</small></td><td className="oak-numeric">{incomeMoney(item.totalAmount)}</td><td className="oak-numeric">{incomeMoney(item.paidAmount)}</td><td><span className={`oak-income-status ${item.status === "confirmed" ? "priced" : "pending"}`}>{statusText(item)}</span></td><td><div className="oak-income-row-actions"><button className="icon-button" title={`查看结算单 ${item.id}`} onClick={() => void open(item.id)}><Eye size={15} /></button>{item.status === "draft" ? <button className="icon-button danger-icon" title={`删除草稿 ${item.id}`} onClick={() => void remove(item)}><Trash2 size={15} /></button> : null}</div></td></tr>)}{!data.length ? <tr><td colSpan={7} className="oak-empty-cell">{loading ? "正在读取周结算..." : "本周暂无结算单"}</td></tr> : null}</tbody></table></div>
-    {editing ? <SettlementForm key={editing === "new" ? "new" : editing.id} record={editing === "new" ? undefined : editing} weekStart={weekStart} drivers={drivers} subjects={subjects} onClose={() => setEditing(null)} onSaved={async id => { const saved = await json<WeeklySettlement>(await fetch(`/api/oak-settlements/${id}`, { cache: "no-store" })); setEditing(null); setRecord(saved); if (saved.weekStart !== weekStart) { setData([]); setWeekStart(saved.weekStart); } else await load(); }} /> : null}
-    {record && !editing ? <SettlementDetails record={record} onClose={() => setRecord(null)} onEdit={() => setEditing(record)} onChanged={async () => { const updated = await json<WeeklySettlement>(await fetch(`/api/oak-settlements/${record.id}`, { cache: "no-store" })); setRecord(updated); await load(); }} /> : null}
+    {editing ? <SettlementForm key={editing === "new" ? "new" : editing.id} record={editing === "new" ? undefined : editing} weekStart={weekStart} drivers={drivers} subjects={subjects} onClose={() => setEditing(null)} onSaved={async id => { const saved = await json<WeeklySettlement>(await fetch(`${api}settlements/${id}`, { cache: "no-store" })); setEditing(null); setRecord(saved); if (saved.weekStart !== weekStart) { setData([]); setWeekStart(saved.weekStart); } else await load(); }} /> : null}
+    {record && !editing ? <SettlementDetails record={record} onClose={() => setRecord(null)} onEdit={() => setEditing(record)} onChanged={async () => { const updated = await json<WeeklySettlement>(await fetch(`${api}settlements/${record.id}`, { cache: "no-store" })); setRecord(updated); await load(); }} /> : null}
   </div>;
 }

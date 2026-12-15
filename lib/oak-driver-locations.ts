@@ -8,9 +8,10 @@ const terminals: Record<string, { name: string; address: string; latitude: numbe
   TRAPAC: { name: "TraPac 码头", address: "2800 7th Street, Oakland, CA 94607", latitude: 37.8089301, longitude: -122.3246724 }
 };
 
-export function resolveDriverLocation(value: string): DriverLocation {
+export function resolveDriverLocation(value: string, site: 'OAK' | 'SAV' = 'OAK'): DriverLocation {
   const code = locationKey(value);
   const unresolved: DriverLocation = { code, name: code, city: null, state: null, zip: null, address: null, latitude: null, longitude: null, precision: "unresolved", note: "地点代号待确认" };
+  if (site === 'SAV' && !/^\d{5}(?:-\d{4})?$/.test(code)) return unresolved;
   const terminal = terminals[code];
   if (terminal) return { ...unresolved, ...terminal, city: "Oakland", state: "CA", zip: "94607", precision: "facility", note: "码头参考位置，非闸口导航位置" };
   if (code === "STK") return {
@@ -38,6 +39,6 @@ export function resolveDriverLocation(value: string): DriverLocation {
   };
 }
 
-export function resolveDriverLocations(codes: string[]): DriverLocations {
-  return Object.fromEntries([...new Set(codes.map(locationKey))].map(code => [code, resolveDriverLocation(code)]));
+export function resolveDriverLocations(codes: string[], site: 'OAK' | 'SAV' = 'OAK'): DriverLocations {
+  return Object.fromEntries([...new Set(codes.map(locationKey))].map(code => [code, resolveDriverLocation(code, site)]));
 }

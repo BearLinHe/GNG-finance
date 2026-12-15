@@ -1,3 +1,4 @@
+import {isSavTransport} from './transport-db';
 import {Pool} from 'pg';
 import type {OakVehicle} from './oak-vehicles';
 import {excludedRepairOwnerIds,normalizeRepairInvoices,repairUnitAliases,type RepairFeed} from './oak-repair';
@@ -9,6 +10,8 @@ export function repairUnitMatchSql(column:'unit_number'|'c.unit_number'){
  return `regexp_replace(regexp_replace(upper(btrim(translate(${column},'（）','()'))),'[[:space:]]+',' ','g'),' *[(]车主[)]$','')`;
 }
 export function readRepairFeed(vehicles:OakVehicle[],fresh=false):Promise<RepairFeed>{
+ // The existing repair feed is matched on unit number only, not on fleet.
+ if(isSavTransport())return Promise.resolve({records:[],status:{manualOnly:true,configured:false,available:false,message:"SAV 维修费按手工登记明细核算",matchedVehicleIds:[],warnings:[]}});
  const key=JSON.stringify([process.env.REPAIR_DATABASE_URL,vehicles.map(vehicle=>[vehicle.id,vehicle.vehicleNumber]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))]);
  return feedCache.read(key,()=>loadRepairFeed(vehicles),fresh);
 }

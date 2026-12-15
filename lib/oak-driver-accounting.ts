@@ -18,18 +18,19 @@ export type DriverChoice = { key: string; name: string };
 export type DriverUsePeriod = VehicleRange & { vehicleId: string | null; shared?: boolean };
 type Source = VehicleRange & { amount: number; label: string; vehicleId?: string };
 type Line = { amount: number | null; subtotal: number | null; pending: string[]; sources: Source[] };
-export type DriverProfit = { income: Line; labor: Line; fuel: Line; insurance: Line; maintenance: Line; net: number | null; periods: DriverUsePeriod[] };
-export type DriverAccountingResponse = { drivers: DriverChoice[]; vehicles: Pick<OakVehicle, 'id' | 'vehicleNumber'>[]; timeline: DriverTimeline; profit: DriverProfit };
+export type DriverProfit = { income: Line; labor: Line; fuel: Line; insurance: Line; maintenance: Line; other?: Line; net: number | null; periods: DriverUsePeriod[] };
+export type DriverAccountingResponse = { range?: VehicleRange; drivers: DriverChoice[]; vehicles: Pick<OakVehicle, 'id' | 'vehicleNumber'>[]; timeline: DriverTimeline; profit: DriverProfit };
 
-export function driverDirectory(vehicles: OakVehicle[], names: string[]) {
+export function driverDirectory(vehicles: OakVehicle[], names: string[], site: "OAK" | "SAV" = "OAK") {
   const aliases = new Map<string, Set<string>>();
   const profiles = new Map<string, DriverChoice>();
   const subjectKey = (name: string) => {
     const key = vehicleSubjectKey(name);
-    return key === 'david高' ? davidDriverKey : key;
+    return site === 'OAK' && key === 'david高' ? davidDriverKey : key;
   };
-  for (const vehicle of [...oakVehicleSeeds, ...vehicles]) {
+  for (const vehicle of site === 'OAK' ? [...oakVehicleSeeds, ...vehicles] : vehicles) {
     const key = subjectKey(vehicle.driverName);
+    if (!key) continue;
     if (!profiles.has(key)) profiles.set(key, { key, name: vehicle.driverName });
     for (const name of [vehicle.driverName, ...vehicle.aliases]) {
       const alias = subjectKey(name);
@@ -152,7 +153,7 @@ const davidInsurance = [
   { dateFrom: '2026-10-20', dateTo: '2026-10-25', amount: 2485.63 * 6 / 30, number: '3033', label: '财务核对 · 10 月账期，3033 号车 6/30 天' },
 ];
 
-export function driverProfit(input: { range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
+export function driverProfit(input: { site?: 'OAK' | 'SAV'; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
   tasks: DriverTask[]; amounts: VehicleAmount[]; sources: IncomeActivitySource[]; keyFor: (name: string) => string | null;
   repairStatus: RepairFeedStatus; settlements?: ProfitSettlement[]; mileage?: Record<string, FuelMileageContext> }): DriverProfit {
   const { range, timeline, timelines, vehicles, tasks, amounts, sources, keyFor, settlements = [], mileage = {} } = input;
@@ -166,21 +167,52 @@ export function driverProfit(input: { range: VehicleRange; timeline: DriverTimel
   const income = line(rated.pricedCount ? [{ ...range, amount: rated.amount, label: `${rated.pricedCount} 段已计价作业` }] : [], incomeIssues, !!work.length && !rated.pendingCount);
   const laborSources = wages.map(record => ({ ...overlap(record, range)!, label: `${record.payroll!.fileName} · ${record.payroll!.sheetName}`, amount: allocateVehicleAmount(record, range).allocatedAmount }));
   const laborCover: VehicleRange[] = [...wages];
+  const periods = usePeriods(timeline, range, timelines);
+  const manualWages: VehicleAmount[] = [];
+  const otherSources: Source[] = [];
+  const laborIssues: string[] = [];
+  // A hand-entered SAV expense belongs to the driver only for their verified
+  // days on the truck. Prorate against the original entry, never the clipped one.
+  if (input.site === 'SAV') {
+    for (const period of periods) {
+      if (!period.vehicleId || period.shared) continue;
+      for (const item of amounts) {
+        if (item.vehicleId !== period.vehicleId || item.payroll || !['labor', 'other'].includes(item.category)) continue;
+        const dates = overlap(period, item);
+        if (!dates) continue;
+        const amount = allocateVehicleAmount(item, dates).allocatedAmount;
+        if (item.category === 'other') {
+          otherSources.push({ ...dates, amount, label: item.note || '其他费用 #' + item.id });
+        } else {
+          if (laborCover.some(p => overlap(p, dates))) {
+            laborIssues.push('手工工资 #' + item.id + ' 与已有工资日期重叠，需核对');
+            continue;
+          }
+          manualWages.push({ ...item, ...dates });
+          laborSources.push({ ...dates, amount, label: '手工工资 #' + item.id });
+          laborCover.push(dates);
+        }
+      }
+    }
+  }
   const confirmed = settlements.filter(item => item.status === 'confirmed' && belongs(item.subject) && overlap({ dateFrom: item.weekStart, dateTo: item.weekEnd }, range));
   for (const item of confirmed) {
     const dates = { dateFrom: item.weekStart, dateTo: item.weekEnd };
     if (wages.some(wage => overlap(wage, dates))) continue;
+    if (manualWages.some(wage => overlap(wage, dates))) {
+      laborIssues.push('手工工资与已确认周结算日期重叠，需核对');
+      continue;
+    }
     const gross = sum([item.baseAmount, ...item.adjustments.filter(a => a.kind === 'allowance').map(a => a.amount)]);
     laborSources.push({ ...overlap(dates, range)!, label: `已确认周结算 #${item.id}`, amount: allocateVehicleAmount({ ...dates, amount: gross }, range).allocatedAmount });
     laborCover.push(dates);
   }
   const missingWages = new Set(work.filter(task => !laborCover.some(period => inRange(task.workDate, period))).map(task => task.workDate));
-  const labor = line(laborSources, [...(!laborSources.length ? ['暂无可归属到该司机的工资'] : []), ...(missingWages.size ? [`${missingWages.size} 个作业日缺少司机工资`] : [])]);
+  const labor = line(laborSources, [...laborIssues, ...(!laborSources.length ? ['暂无可归属到该司机的工资'] : []), ...(missingWages.size ? [`${missingWages.size} 个作业日缺少司机工资`] : [])]);
 
-  const periods = usePeriods(timeline, range, timelines);
   const fuelSources: Source[] = [], insuranceSources: Source[] = [];
   const fuelIssues: string[] = [], insuranceIssues: string[] = [];
-  const trial = timeline.driverKey === davidDriverKey;
+  const trial = input.site !== 'SAV' && timeline.driverKey === davidDriverKey;
   if (trial) {
     for (const item of davidFuel) {
       if (contains(range, item)) fuelSources.push(item);
@@ -200,7 +232,7 @@ export function driverProfit(input: { range: VehicleRange; timeline: DriverTimel
     if (overlap(range, { dateFrom: '2026-10-26', dateTo: '2026-10-31' })) insuranceIssues.push('10/26 至 10/31 的个人保险分摊未确认');
   }
 
-  const roles = new Set([...wages.map(wage => wage.payeeType), ...work.map(taskPayeeType), ...confirmed.map(item => item.payeeType)].filter(Boolean));
+  const roles = new Set([...[...wages, ...manualWages].map(wage => wage.payeeType), ...work.map(taskPayeeType), ...confirmed.map(item => item.payeeType)].filter(Boolean));
   const owner = roles.size === 1 && roles.has('owner');
   let needsInsurance = false;
   for (const period of periods) {
@@ -272,7 +304,8 @@ export function driverProfit(input: { range: VehicleRange; timeline: DriverTimel
     }
   }
   const maintenance = line(repairSources, repairIssues, !repairIssues.length);
+  const other = otherSources.length ? line(otherSources, []) : undefined;
   const net = income.amount != null && labor.amount != null && fuel.amount != null && insurance.amount != null && maintenance.amount != null
-    ? sum([income.amount, -labor.amount, -fuel.amount, -insurance.amount, -maintenance.amount]) : null;
-  return { income, labor, fuel, insurance, maintenance, net, periods };
+    ? sum([income.amount, -labor.amount, -fuel.amount, -insurance.amount, -maintenance.amount, -(other?.amount ?? 0)]) : null;
+  return { income, labor, fuel, insurance, maintenance, ...(other && { other }), net, periods };
 }

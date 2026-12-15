@@ -2,7 +2,9 @@
 .title, .balanceTitle, .usage header, .truck { display:flex; align-items:center; gap:10px; }
 .title h2 { margin:0; font-size:19px; }
 .title span { font-size:11px; font-weight:600; color:var(--muted); background:#e9eef3; padding:3px 6px; border-radius:4px; }
-.filters { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+.filters { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; }
+.vehicleOnly { display:flex; gap:8px; align-items:center; justify-self:start; min-height:24px; cursor:pointer; color:var(--text); font-size:14px; }
+.vehicleOnly input[type="checkbox"] { margin:0; padding:0; width:16px; height:16px; min-height:16px; cursor:pointer; }
 .filters label { display:grid; gap:6px; color:#546477; font-size:12px; min-width:0; }
 .filters label:first-child { width:min(240px,100%); }
 .filters input, .filters select { width:100%; min-width:0; min-height:42px; padding:8px 10px; font:inherit; font-size:14px; color:var(--text); background:white; border:1px solid #cbd7e1; border-radius:5px; }

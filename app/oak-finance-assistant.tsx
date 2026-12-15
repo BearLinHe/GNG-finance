@@ -8,7 +8,7 @@ import {deleteConversation,listConversations,loadConversation,newConversation,sa
 import {readWorkspaceNavigation} from '@/lib/workspace-navigation';
 import styles from './oak-finance-assistant.module.css';
 
-const scopes={'oak-transport':'OAK 运输部',external:'OAK 单柜',sav:'SAV 单柜'};
+const scopes={'oak-transport':'OAK 运输部','sav-transport':'SAV 运输部',external:'OAK 单柜',sav:'SAV 单柜'};
 const path='/api/finance-assistant';
 const activeKey='gng-finance-chat-active-v2';
 function pointer(id:string){try{window.sessionStorage.setItem(activeKey,id);}catch{/* History is still available in the list. */}}

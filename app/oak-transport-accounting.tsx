@@ -1,5 +1,6 @@
 "use client";
 
+import { useTransport } from './transport-context';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ArrowRight, Banknote, CalendarRange, Check, ChevronRight, FileSpreadsheet, FileText, Fuel, Layers3, List, Map as MapIcon, Pencil, RefreshCw, Search, Settings2, ShieldCheck, Trash2, TriangleAlert, Truck, Upload, UserRound, Wallet, Wrench, X, XCircle } from "lucide-react";
@@ -20,7 +21,7 @@ import type {OakWorkspaceView} from "@/lib/workspace-navigation";
 import OakVehicleIncome from './oak-vehicle-income';
 
 const DriverRouteMap = dynamic(() => import("./oak-driver-route-map"), { ssr: false, loading: () => <div className="oak-map-loading" role="status">正在准备地图...</div> });
-const locationCache: DriverLocations = {};
+const locationCaches: Record<'OAK' | 'SAV', DriverLocations> = { OAK:{}, SAV:{} };
 
 const emptyData: DriverActivitiesResponse = {
   periods: [], dateRange: { from: null, to: null }, totalCount: 0, page: 1, pageSize: 100, drivers: [], imports: [],
@@ -87,6 +88,8 @@ function DayTasks({ day, outsideBatch, locations, onReview }: { day: DriverDay; 
 }
 
 function PeriodDetails({ selection, onClose, onIncomeSaved }: { selection: PeriodSelection; onClose: () => void; onIncomeSaved: () => Promise<void> }) {
+  const { api, site } = useTransport();
+  const locationCache = locationCaches[site];
   const [reviewing, setReviewing] = useState<{ task: DriverTask; day: DriverDay } | null>(null);
   const [activeDate, setActiveDate] = useState("");
   const [view, setView] = useState<"list" | "map">("list");
@@ -110,7 +113,7 @@ function PeriodDetails({ selection, onClose, onIncomeSaved }: { selection: Perio
     setLocationError("");
     void (async () => {
       for (let i = 0; i < missing.length; i += 300) {
-        const result = await readJson<{ locations: DriverLocations }>(await fetch("/api/oak-driver-locations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codes: missing.slice(i, i + 300) }), signal: controller.signal }));
+        const result = await readJson<{ locations: DriverLocations }>(await fetch(`${api}driver-locations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codes: missing.slice(i, i + 300) }), signal: controller.signal }));
         if (!controller.signal.aborted) { Object.assign(locationCache, result.locations); setLocations({ ...locationCache }); }
       }
     })().catch(() => { if (!disposed) setLocationError("城市信息读取失败"); })
@@ -168,7 +171,8 @@ function PeriodDetails({ selection, onClose, onIncomeSaved }: { selection: Perio
   </div>;
 }
 
-export default function OakTransportAccounting({initialView='vehicles',onViewChange}:{initialView?:OakWorkspaceView;onViewChange?:(view:OakWorkspaceView)=>void}) {
+export default function TransportAccounting({initialView='vehicles',onViewChange}:{initialView?:OakWorkspaceView;onViewChange?:(view:OakWorkspaceView)=>void}) {
+  const { api, site } = useTransport();
   const [workspaceView, setWorkspaceView] = useState<OakWorkspaceView>(initialView);
   const [amountsDirty,setAmountsDirty]=useState(false);
   const [amountSelection,setAmountSelection]=useState<AmountSelection|null>(null);
@@ -216,7 +220,7 @@ export default function OakTransportAccounting({initialView='vehicles',onViewCha
     try {
       if (dateFrom && dateTo && dateFrom > dateTo) throw new Error("开始日期不能晚于结束日期");
       const params = new URLSearchParams({ driverName, dateFrom, dateTo, search, importId, page: String(page), pageSize: String(pageSize), includeProfit: "0" });
-      const next = await readJson<DriverActivitiesResponse>(await fetch(`/api/oak-driver-activities?${params}`, { cache: "no-store" }));
+      const next = await readJson<DriverActivitiesResponse>(await fetch(`${api}driver-activities?${params}`, { cache: "no-store" }));
       if (sequence === requestSequence.current) {
         setData(next);
         if (next.page !== page) setPage(next.page);
@@ -289,7 +293,7 @@ export default function OakTransportAccounting({initialView='vehicles',onViewCha
       if (!/\.xlsx$/i.test(file.name)) throw new Error("请选择 .xlsx 格式的 Excel 文件");
       if (file.size > 4 * 1024 * 1024) throw new Error("文件超过 4 MB，请拆分后上传");
       const form = new FormData(); form.append("file", file);
-      const body = await readJson<{ preview: DriverWorkbookPreview }>(await fetch("/api/oak-driver-imports", { method: "POST", body: form }));
+      const body = await readJson<{ preview: DriverWorkbookPreview }>(await fetch(`${api}driver-imports`, { method: "POST", body: form }));
       uploadFile.current = file;
       setMappings(Object.fromEntries(body.preview.sheets.map(sheet => [sheet.sheetName, { selected: sheet.selected, driverName: sheet.driverName, payeeType: sheet.payeeType || payeeIdentity(sheet.sheetName).type }])));
       setPreviewError(""); setPreviewTab("sheets"); setSelectedPeriod(null); setPreview(body.preview);
@@ -304,7 +308,7 @@ export default function OakTransportAccounting({initialView='vehicles',onViewCha
       const form = new FormData(); form.append("file", uploadFile.current); form.append("action", "import");
       form.append("mappings", JSON.stringify(preview.sheets.filter(sheet => mappings[sheet.sheetName]?.selected)
         .map(sheet => ({ sheetName: sheet.sheetName, driverName: mappings[sheet.sheetName].driverName, payeeType: mappings[sheet.sheetName].payeeType }))));
-      const result = await readJson<{ importId: number; duplicate: boolean }>(await fetch("/api/oak-driver-imports", { method: "POST", body: form }));
+      const result = await readJson<{ importId: number; duplicate: boolean }>(await fetch(`${api}driver-imports`, { method: "POST", body: form }));
       const savedBatch = data.imports.find(item => item.id === result.importId);
       const range = savedBatch ? { from: savedBatch.dateFrom, to: savedBatch.dateTo } : preview.batchPeriod;
       setPreview(null); uploadFile.current = null;
@@ -317,13 +321,13 @@ export default function OakTransportAccounting({initialView='vehicles',onViewCha
   async function removeImport() {
     if (!selectedBatch || !window.confirm(`删除“${selectedBatch.fileName}”及该批次的全部作业？`)) return;
     try {
-      await readJson(await fetch(`/api/oak-driver-imports/${selectedBatch.id}`, { method: "DELETE" }));
+      await readJson(await fetch(`${api}driver-imports/${selectedBatch.id}`, { method: "DELETE" }));
       setImportId(""); setPage(1); setReload(value => value + 1); setMessage("导入批次已删除");
     } catch (err) { setError(err instanceof Error ? err.message : "删除失败"); }
   }
 
   return (
-    <section className="oak-driver-workspace" aria-label="OAK 运输部司机周期作业">
+    <section className="oak-driver-workspace" aria-label={site+" 运输部司机周期作业"}>
       <div className="oak-workspace-nav">
         <div className="oak-income-tabs" role="tablist" aria-label="运输部核算视图">
           <button role="tab" aria-selected={primaryView === "vehicles"} className={primaryView === "vehicles" ? "active" : ""} onClick={() => openWorkspace("vehicles")}><UserRound size={16} />司机盈亏</button>

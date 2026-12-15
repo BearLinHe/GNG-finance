@@ -4,7 +4,7 @@ import type { IncomeActivitySource } from './oak-income-coverage';
 import type { VehicleAmount } from './oak-vehicle-amounts';
 import { matchesPayrollActivityLink, type PayrollActivityLink, type PayrollActivityTarget } from './oak-payroll-activity';
 import { vehicleForSubject, type OakVehicle } from './oak-vehicles';
-import { ensureSystemSchema, withSystemClient } from './system-db';
+import { withTransportClient } from './transport-db';
 import { IncomeInputError } from './oak-income-db';
 import type { VehicleRange } from './oak-vehicle-accounting';
 
@@ -44,23 +44,15 @@ export function payrollActivityCandidate(wage: PayrollWage, rows: ActivityCandid
 
 async function withPayrollActivity<T>(wageId: string, write: boolean, fn: (client: PoolClient, wage: PayrollWage) => Promise<T>) {
   if (!/^[1-9]\d{0,14}$/.test(wageId)) throw new IncomeInputError('工资记录无效');
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
-    await client.query(write ? 'begin' : 'begin isolation level repeatable read read only');
-    try {
-      await client.query('select pg_advisory_xact_lock_shared(19431,0)');
-      if (write) for (const lock of [2, 3]) await client.query('select pg_advisory_xact_lock(19431,$1)', [lock]);
-      const { rows: [wage] } = await client.query<PayrollWage>(`select ${wageColumns}
-        from oak_vehicle_amounts where id=$1 and category='labor' and voided_at is null`, [wageId]);
-      if (!wage?.payroll) throw new IncomeInputError('找不到这笔 Excel 工资记录，请刷新');
-      const result = await fn(client, wage);
-      await client.query('commit');
-      return result;
-    } catch (error) {
-      await client.query('rollback');
-      throw error;
-    }
-  });
+  return withTransportClient(async client => {
+    await client.query('select pg_advisory_xact_lock_shared(19431,0)');
+    if (write) for (const lock of [2, 3]) await client.query('select pg_advisory_xact_lock(19431,$1)', [lock]);
+    const { rows: [wage] } = await client.query<PayrollWage>(`select ${wageColumns}
+      from oak_vehicle_amounts where id=$1 and category='labor' and voided_at is null`, [wageId]);
+    if (!wage?.payroll) throw new IncomeInputError('找不到这笔 Excel 工资记录，请刷新');
+    const result = await fn(client, wage);
+    return result;
+  }, write ? 'begin' : 'begin isolation level repeatable read read only');
 }
 
 async function readActivityCandidates(client: PoolClient, source: PayrollWage, wages: PayrollWage[]) {

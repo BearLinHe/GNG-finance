@@ -33,7 +33,8 @@ import {
 import { money } from "@/lib/money";
 import { registeredWarehousePeriods, warehousePeriodKey, warehousePeriodOptions, type WarehousePeriod } from "@/lib/warehouse-accounts";
 import OperatingStandards, { type StandardCategory } from "./operating-standards";
-import OakTransportAccounting from "./oak-transport-accounting";
+import TransportAccounting from "./oak-transport-accounting";
+import { TransportSite } from "./transport-context";
 import SavContainerAccounting from "./sav-container-accounting";
 import SavWarehouse from "./sav-warehouse";
 import SavSourceBills from "./sav-source-bills";
@@ -1052,11 +1053,12 @@ export default function Home() {
     })));
   }, [containerProfitSummary]);
 
+  const transportSite = activeModule === "oak-transport" ? "OAK" : activeModule === "sav-transport" ? "SAV" : null;
   const pageTitle =
     !navigationReady ? "GNG价格核算" : activeModule === "sav"
       ? savLegacy ? "SAV 运输测算" : tab === "fees" ? expenseCategoryLabels[standardCategory]+"标准" : tab === "container" ? operationModeLabels[containerKind]+"单柜盈亏" : "源库账单"
-      : activeModule === "oak-transport"
-      ? "OAK 运输部核算"
+      : transportSite
+      ? `${transportSite} 运输部核算`
       : tab === "initial"
       ? "源库账单"
       : tab === "container"
@@ -1067,7 +1069,7 @@ export default function Home() {
   const pageSubtitle =
     !navigationReady ? "" : activeModule === "sav"
       ? savLegacy ? "订单收入与运输测算依据" : tab === "fees" ? "周期实账与单柜支出标准" : tab === "container" ? containerKind==="unload" ? "拆柜收入汇总源系统有效账单，仓库支出按柜号和拆柜周期核算" : "源账单收入 · SAV 目的仓报价 · 单柜直送成本" : "按柜号汇总 SAV 源系统有效账单"
-      : activeModule === "oak-transport"
+      : transportSite
       ? ""
       : tab === "initial"
       ? "按柜号汇总源系统全部有效账单，包含拆柜、直送、仓储及负数账单"
@@ -1524,22 +1526,24 @@ export default function Home() {
                 initialBillKinds.map(k=><button key={k} className={`nav-subitem ${tab===key&&(key==="initial"?initialKind:containerKind)===k?"active":""}`} onClick={()=>{setTab(key);(key==="initial"?setInitialKind:setContainerKind)(k);setSavLegacy(false);}}>
                 <span className="subitem-title">{operationModeLabels[k]}</span><span className={`kind-counts ${key==="container"?"single":""}`}><strong>{key==="container"?"柜号":"订单"}：{savCounts[k]?.orders??"—"}</strong>{key==="initial"&&<small>账单：{savCounts[k]?.bills??"—"}</small>}</span></button>)}</div>}</Fragment>)}
             </div>}
-            <button
-              type="button"
-              className={`nav-item nav-module ${navigationReady && activeModule === "oak-transport" ? "active" : ""}`}
-              onClick={() => {
-                setActiveModule("oak-transport");
-                setExternalNavExpanded(false);
-                setSelectedInitialRow(null);
-                setSelectedContainerProfit(null);
-              }}
-              title="OAK 运输部核算"
-              aria-label="OAK 运输部核算"
-              aria-current={activeModule === "oak-transport" ? "page" : undefined}
-            >
-              <span className="nav-icon"><Truck size={18} /></span>
-              <span className="nav-label">OAK 运输部核算</span>
-            </button>
+            {(["OAK","SAV"] as const).map(site => {
+              const module = site === "SAV" ? "sav-transport" : "oak-transport";
+              const title = site + " 运输部核算";
+              return <button key={module} type="button"
+                className={`nav-item nav-module ${navigationReady && activeModule === module ? "active" : ""}`}
+                onClick={() => {
+                  if (activeModule !== module) setOakView('vehicles');
+                  setActiveModule(module);
+                  setExternalNavExpanded(false);
+                  setSelectedInitialRow(null);
+                  setSelectedContainerProfit(null);
+                }}
+                title={title} aria-label={title}
+                aria-current={activeModule === module ? "page" : undefined}>
+                <span className="nav-icon"><Truck size={18} /></span>
+                <span className="nav-label">{title}</span>
+              </button>;
+            })}
           </div>
         </nav>
       </aside>
@@ -1561,7 +1565,7 @@ export default function Home() {
           </div>
         </header>
 
-        <main className={`main table-workspace-main${activeModule === "oak-transport" ? " oak-accounting-main" : ""}`}>
+        <main className={`main table-workspace-main${transportSite ? " oak-accounting-main" : ""}`}>
         <div className="page-head">
           <div>
             <h1 className="page-title">{pageTitle}</h1>
@@ -1576,7 +1580,7 @@ export default function Home() {
           tab==="fees"&&standardCategory==="transport"?<SavDirectRateStandards/>:
           tab==="fees"&&standardCategory==="domestic"?<section className="panel"><div className="panel-head"><h2 className="panel-title">{expenseCategoryLabels[standardCategory]}明细</h2></div><p className="inspector-empty">暂无已登记的 SAV {expenseCategoryLabels[standardCategory]}</p></section>:
           <SavWarehouse revision={savProfitRevision} key={tab} expenses={tab==="fees"}/>
-        ) : activeModule === "oak-transport" ? <OakTransportAccounting initialView={oakView} onViewChange={setOakView} /> : <>
+        ) : transportSite ? <TransportSite.Provider key={transportSite} value={transportSite}><TransportAccounting initialView={oakView} onViewChange={setOakView} /></TransportSite.Provider> : <>
         {tab === "fees" ? <OperatingStandards key={standardCategory} category={standardCategory} onSaved={() => containerProfitsCache.clear()} /> : null}
 
         {tab === "fees" ? null : tab === "initial" ? (
@@ -2047,7 +2051,7 @@ export default function Home() {
       </div>
       {activeModule==="external" && tab==="container" && mixContainer &&
         <DestinationMixDialog site="oak" {...mixContainer} close={()=>setMixContainer(null)}/>}
-      {navigationReady && assistantEnabled && <FinanceAssistantDock initialOpen={legacyAssistant} module={activeModule} title={activeModule==='external'?'OAK 单柜核算 · '+pageTitle:pageTitle} onResume={resumeConversationPage} readPage={():AssistantPage=>{
+      {navigationReady && assistantEnabled && activeModule !== "sav-transport" && <FinanceAssistantDock initialOpen={legacyAssistant} module={activeModule} title={activeModule==='external'?'OAK 单柜核算 · '+pageTitle:pageTitle} onResume={resumeConversationPage} readPage={():AssistantPage=>{
         const key=activeModule==='external'?tab:activeModule==='sav'?'sav':oakView;
         let facts:object|null=assistantFacts.current?.key===key ? assistantFacts.current.read() : null;
         if(activeModule==='external' && !loading && !error){

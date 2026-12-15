@@ -26,6 +26,7 @@ const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86400000;
 export const periodDays = (range: VehicleRange) => day(range.dateTo) - day(range.dateFrom) + 1;
 export const overlaps = (a: VehicleRange, b: VehicleRange) => a.dateFrom <= b.dateTo && a.dateTo >= b.dateFrom;
 export function maintenanceReviewIssue(status: RepairFeedStatus, vehicleId: string, rows: VehicleAmount[]): string | null {
+  if (status.manualOnly) return rows.length ? null : '尚未登记维修费';
   if (!status.available) return status.message || '维修库暂时无法读取';
   if (status.reviewVehicleIds?.includes(vehicleId)) return '维修库账单金额或日期待核对';
   const invoices = rows.filter(r => r.source === 'repair');

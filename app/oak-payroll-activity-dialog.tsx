@@ -1,5 +1,6 @@
 "use client";
 
+import { useTransport } from './transport-context';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, FileText, Link2, ListChecks, Upload } from 'lucide-react';
 import type { ActivityLeg, PayrollActivityBatchPreview, PayrollActivityBatchRow, PayrollActivityPreview } from '@/lib/oak-payroll-activity-db';
@@ -27,6 +28,7 @@ function DateSpan({ dates }: { dates: string[] }) {
 export default function PayrollActivityDialog({ wageId, vehicle, onClose, onSaved, onUpload }: {
   wageId: string; vehicle: string; onClose: () => void; onSaved: () => void; onUpload: () => void;
 }) {
+  const { api } = useTransport();
   const [data, setData] = useState<PayrollActivityPreview | null>(null);
   const [batch, setBatch] = useState<PayrollActivityBatchPreview | null>(null);
   const [mode, setMode] = useState<'single' | 'batch'>('single');
@@ -42,7 +44,7 @@ export default function PayrollActivityDialog({ wageId, vehicle, onClose, onSave
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ wageId, ...(mode === 'batch' ? { batch: '1' } : {}) });
-    fetch(`/api/oak-payroll-activity?${params}`, { cache: 'no-store', signal: controller.signal })
+    fetch(`${api}payroll-activity?${params}`, { cache: 'no-store', signal: controller.signal })
       .then(json<PayrollActivityPreview | PayrollActivityBatchPreview>)
       .then(result => {
         if (controller.signal.aborted) return;
@@ -64,7 +66,7 @@ export default function PayrollActivityDialog({ wageId, vehicle, onClose, onSave
     setBusy(true);
     setError('');
     try {
-      await json(await fetch('/api/oak-payroll-activity', {
+      await json(await fetch(`${api}payroll-activity`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(mode === 'batch' ? { wageId, selection } : { wageId, token: candidate!.token }),
       }));

@@ -4,7 +4,7 @@ import type { DriverPeriod, DriverTask } from "./oak-driver-types";
 import { IncomeInputError } from "./oak-income-db";
 import { calculatePeriodProfit, profitTaskSignature, validatePeriodCost, validateProfitScope, type PeriodCostReview, type ProfitScope, type ProfitSettlement } from "./oak-period-profit";
 import { summarizePayeeTypes } from "./oak-payee";
-import { ensureSystemSchema, withSystemClient } from "./system-db";
+import { withTransportClient } from "./transport-db";
 
 function hashTasks(tasks: DriverTask[]) { return createHash("sha256").update(profitTaskSignature(tasks)).digest("hex"); }
 function costReview(row: Record<string, unknown>): PeriodCostReview {
@@ -37,28 +37,24 @@ async function scopeTasks(client: PoolClient, scope: ProfitScope) {
 export async function savePeriodCosts(value: unknown) {
   let input;
   try { input = validatePeriodCost(value); } catch (e) { throw new IncomeInputError((e as Error).message); }
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
-    await client.query("begin");
-    try {
-      await client.query("select pg_advisory_xact_lock(19431, 3)");
-      const tasks = await scopeTasks(client, input);
-      if (!tasks.length || hashTasks(tasks) !== input.taskHash) throw new IncomeInputError("作业范围已变化，请关闭并刷新后重新核对成本");
-      const identity = summarizePayeeTypes(tasks);
-      if (identity.conflict || (identity.type && identity.type !== input.payeeType)) throw new IncomeInputError("结算身份不一致，不能混用司机工资与车主工资");
-      const current = await client.query(`select id,version from oak_period_cost_reviews where subject=$1 and date_from=$2::date and date_to=$3::date and import_id=$4 for update`, [input.subject, input.dateFrom, input.dateTo, input.importId || 0]);
-      if (Number(current.rows[0]?.version || 0) !== input.version) throw new IncomeInputError("成本已被其他操作更新，请刷新后重试");
-      const values = [input.subject, input.dateFrom, input.dateTo, input.importId || 0, input.payeeType, input.laborMode, input.laborAmount,
-        JSON.stringify(input.expenses), input.note, input.taskHash, JSON.stringify(tasks.map(task => task.id))];
-      const saved = await client.query(`insert into oak_period_cost_reviews(subject,date_from,date_to,import_id,payee_type,labor_mode,labor_amount,expenses,note,task_hash,task_ids)
-        values($1,$2::date,$3::date,$4,$5,$6,$7,$8::jsonb,$9,$10,$11::jsonb)
-        on conflict(subject,date_from,date_to,import_id) do update set payee_type=excluded.payee_type,labor_mode=excluded.labor_mode,
-        labor_amount=excluded.labor_amount,expenses=excluded.expenses,note=excluded.note,task_hash=excluded.task_hash,task_ids=excluded.task_ids,
-        version=oak_period_cost_reviews.version+1,updated_at=now() returning id::text,version`, values);
-      await client.query(`insert into oak_workflow_audit(entity_kind,entity_id,event,details) values('period_cost',$1,'核对周期成本',$2::jsonb)`, [saved.rows[0].id, JSON.stringify(input)]);
-      await client.query("commit"); return { success: true, version: Number(saved.rows[0].version) };
-    } catch (e) { await client.query("rollback"); throw e; }
-  });
+  return withTransportClient(async client => {
+    await client.query("select pg_advisory_xact_lock(19431, 3)");
+    const tasks = await scopeTasks(client, input);
+    if (!tasks.length || hashTasks(tasks) !== input.taskHash) throw new IncomeInputError("作业范围已变化，请关闭并刷新后重新核对成本");
+    const identity = summarizePayeeTypes(tasks);
+    if (identity.conflict || (identity.type && identity.type !== input.payeeType)) throw new IncomeInputError("结算身份不一致，不能混用司机工资与车主工资");
+    const current = await client.query(`select id,version from oak_period_cost_reviews where subject=$1 and date_from=$2::date and date_to=$3::date and import_id=$4 for update`, [input.subject, input.dateFrom, input.dateTo, input.importId || 0]);
+    if (Number(current.rows[0]?.version || 0) !== input.version) throw new IncomeInputError("成本已被其他操作更新，请刷新后重试");
+    const values = [input.subject, input.dateFrom, input.dateTo, input.importId || 0, input.payeeType, input.laborMode, input.laborAmount,
+      JSON.stringify(input.expenses), input.note, input.taskHash, JSON.stringify(tasks.map(task => task.id))];
+    const saved = await client.query(`insert into oak_period_cost_reviews(subject,date_from,date_to,import_id,payee_type,labor_mode,labor_amount,expenses,note,task_hash,task_ids)
+      values($1,$2::date,$3::date,$4,$5,$6,$7,$8::jsonb,$9,$10,$11::jsonb)
+      on conflict(subject,date_from,date_to,import_id) do update set payee_type=excluded.payee_type,labor_mode=excluded.labor_mode,
+      labor_amount=excluded.labor_amount,expenses=excluded.expenses,note=excluded.note,task_hash=excluded.task_hash,task_ids=excluded.task_ids,
+      version=oak_period_cost_reviews.version+1,updated_at=now() returning id::text,version`, values);
+    await client.query(`insert into oak_workflow_audit(entity_kind,entity_id,event,details) values('period_cost',$1,'核对周期成本',$2::jsonb)`, [saved.rows[0].id, JSON.stringify(input)]);
+    return { success: true, version: Number(saved.rows[0].version) };
+  }, "begin");
 }
 export async function deletePeriodCosts(value: unknown) {
   let scope: ProfitScope; let version: number;
@@ -67,15 +63,11 @@ export async function deletePeriodCosts(value: unknown) {
     scope = validateProfitScope(value as Record<string, unknown>); version = Number((value as Record<string, unknown>).version);
     if (!Number.isSafeInteger(version) || version < 1) throw new Error("成本版本无效");
   } catch (e) { throw new IncomeInputError((e as Error).message); }
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
-    await client.query("begin");
-    try {
-      await client.query("select pg_advisory_xact_lock(19431, 3)");
-      const result = await client.query(`delete from oak_period_cost_reviews where subject=$1 and date_from=$2::date and date_to=$3::date and import_id=$4 and version=$5 returning id::text`, [scope.subject, scope.dateFrom, scope.dateTo, scope.importId || 0, version]);
-      if (!result.rowCount) throw new IncomeInputError("成本已变化，请刷新后重试");
-      await client.query(`insert into oak_workflow_audit(entity_kind,entity_id,event,details) values('period_cost',$1,'撤销周期成本核对',$2::jsonb)`, [result.rows[0].id, JSON.stringify(scope)]);
-      await client.query("commit"); return { success: true };
-    } catch (e) { await client.query("rollback"); throw e; }
-  });
+  return withTransportClient(async client => {
+    await client.query("select pg_advisory_xact_lock(19431, 3)");
+    const result = await client.query(`delete from oak_period_cost_reviews where subject=$1 and date_from=$2::date and date_to=$3::date and import_id=$4 and version=$5 returning id::text`, [scope.subject, scope.dateFrom, scope.dateTo, scope.importId || 0, version]);
+    if (!result.rowCount) throw new IncomeInputError("成本已变化，请刷新后重试");
+    await client.query(`insert into oak_workflow_audit(entity_kind,entity_id,event,details) values('period_cost',$1,'撤销周期成本核对',$2::jsonb)`, [result.rows[0].id, JSON.stringify(scope)]);
+    return { success: true };
+  }, "begin");
 }

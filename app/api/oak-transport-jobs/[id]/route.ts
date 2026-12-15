@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { IncomeInputError, incomeId, incomeTaskScope, readIncomeBody } from "@/lib/oak-income-db";
 import { listDriverActivities } from "@/lib/oak-driver-db";
 import { saveJobGrouping } from "@/lib/oak-job-db";
-import { withSystemClient } from "@/lib/system-db";
+import { withTransportClient } from "@/lib/transport-db";
 
 export const dynamic = "force-dynamic";
 export async function GET(_request: Request, { params }: { params: { id: string } }) {
@@ -10,7 +10,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
     const id = incomeId(params.id); const scope = await incomeTaskScope(id);
     const data = await listDriverActivities({ ...scope, dateFrom: "", dateTo: "", search: "", page: 1, pageSize: 100 });
     const tasks = data.periods.flatMap(period => period.days.flatMap(day => day.tasks));
-    const lockedTaskIds = await withSystemClient(async client => {
+    const lockedTaskIds = await withTransportClient(async client => {
       const result = await client.query(`select st.task_id::text from oak_settlement_tasks st join oak_weekly_settlements s on s.id=st.settlement_id
         where s.status='confirmed' and st.task_id=any($1::bigint[])`, [tasks.map(task => task.id)]);
       return result.rows.map(row => String(row.task_id));

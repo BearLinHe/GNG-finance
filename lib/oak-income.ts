@@ -226,7 +226,7 @@ function priceR001Trip([anchor, ...legs]: RatedTask[], rule: IncomeRule) {
   } satisfies Partial<TaskIncome>);
 }
 
-export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews: IncomeReview[], vehicles: OakVehicle[] = []): DriverDay[] {
+export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews: IncomeReview[], vehicles: OakVehicle[] = [], site: "OAK" | "SAV" = "OAK"): DriverDay[] {
   const byReview = new Map(reviews.map(review => [review.taskId, review]));
   const tasks = days.flatMap(day => day.tasks).map(task => {
     const review = task.id ? byReview.get(task.id) || null : null;
@@ -237,7 +237,7 @@ export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews:
       income.status = "priced"; income.amount = review.amount; income.source = "manual"; income.basis = `人工核定${review.note ? `：${review.note}` : ""}`;
     } else if (review?.mode === "included") {
       income.basis = "等待主作业收入确认";
-    } else if (!review && fixedRoundTripCode(task)) {
+    } else if (site === "OAK" && !review && fixedRoundTripCode(task)) {
       income.basis = "尚未确认完整的 94587 往返，或有路段需人工核对";
     } else if (!workLabel) {
       income.basis = "原表未注明作业类型，需核对作业";
@@ -271,7 +271,7 @@ export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews:
       && (!rule.fromLocation || normalizeIncomeText(candidate.fromLocation) === normalizeIncomeText(rule.fromLocation))
       && (!rule.toLocation || normalizeIncomeText(candidate.toLocation) === normalizeIncomeText(rule.toLocation)));
     if (sameTripCandidates.length > 1) {
-      const separated = separatedSck8Returns(sameTripCandidates, tasks, rule);
+      const separated = site === "OAK" && separatedSck8Returns(sameTripCandidates, tasks, rule);
       if (separated) {
         for (const [leg, departure] of separated) sck8Returns.set(leg, departure);
         continue;
@@ -284,8 +284,10 @@ export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews:
     status: "included", workLabel: "SCK8", amount: 0, source: "included", includedTaskId: departure.id!,
     basis: `已含在 ${departure.workDate} SCK8 整趟收入中 · 原表第 ${departure.sourceRow} 行`,
   } satisfies Partial<TaskIncome>);
-  priceR001Trips(tasks, rules, vehicles);
-  priceFixedRoundTrips(tasks, reviews);
+  if (site === "OAK") {
+    priceR001Trips(tasks, rules, vehicles);
+    priceFixedRoundTrips(tasks, reviews);
+  }
   for (const task of tasks) {
     if (task.income.review?.mode !== "included") continue;
     const anchor = byId.get(task.income.includedTaskId || "");

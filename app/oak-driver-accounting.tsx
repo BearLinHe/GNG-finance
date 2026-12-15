@@ -1,6 +1,7 @@
 'use client';
 
-import { ArrowLeftRight, Banknote, CalendarDays, ChevronRight, Fuel, Plus, Save, ShieldCheck, Trash2, Truck, Wallet, Wrench } from 'lucide-react';
+import { useTransport } from './transport-context';
+import { ArrowLeftRight, Banknote, CalendarDays, ChevronRight, FileText, Fuel, Plus, Save, ShieldCheck, Trash2, Truck, Wallet, Wrench } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { davidDriverKey, davidTrialRange, type DriverAccountingResponse, type DriverProfit, type DriverTimeline, type DriverUse } from '@/lib/oak-driver-accounting';
 import { IncomeDialog, incomeMoney, json } from './oak-income-controls';
@@ -8,11 +9,50 @@ import styles from './oak-driver-accounting.module.css';
 import { useFinancePageFacts } from './finance-page-context';
 import { vehicleRange } from '@/lib/oak-vehicle-accounting';
 
-const api = '/api/oak-driver-accounting';
-const categories = [{ key: 'income', label: '作业收入' }, { key: 'labor', label: '司机 / 车主工资' }, { key: 'fuel', label: '油费' }, { key: 'insurance', label: '车辆保险' }, { key: 'maintenance', label: '车辆维修费' }] as const;
+const categories = [{ key: 'income', label: '作业收入' }, { key: 'labor', label: '司机 / 车主工资' }, { key: 'fuel', label: '油费' }, { key: 'insurance', label: '车辆保险' }, { key: 'maintenance', label: '车辆维修费' }, { key: 'other', label: '其他费用' }] as const;
 type Category = typeof categories[number]['key'];
 
+function RegisterVehicle({ name, drivers, dateFrom, onClose, onSaved }: {
+  name: string; drivers: DriverAccountingResponse['drivers']; dateFrom: string;
+  onClose: () => void; onSaved: (key: string | null) => void;
+}) {
+  const { api } = useTransport();
+  const [vehicleOnly, setVehicleOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true); setError('');
+    try {
+      const { driverKey } = await json<{driverKey:string | null}>(await fetch(api + 'vehicles', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ ...fields, vehicleOnly })
+      }));
+      onSaved(driverKey);
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  }
+  return <IncomeDialog title="登记司机和车辆" busy={busy} onClose={onClose}>
+    <form className="oak-income-form" onSubmit={save}>
+      <div className="oak-income-fields">
+        {error && <p role="alert" className="error">{error}</p>}
+        <label className="field">车号<input name="vehicleNumber" required maxLength={30}/></label>
+        <label className={styles.vehicleOnly}><input type="checkbox" checked={vehicleOnly} onChange={e=>setVehicleOnly(e.target.checked)}/>仅登记车辆</label>
+        {!vehicleOnly && <>
+          <label className="field">司机姓名<input name="driverName" list="sav-driver-names" maxLength={120} required defaultValue={name}/></label>
+          <datalist id="sav-driver-names">{drivers.map(driver => <option key={driver.key} value={driver.name}/>)}</datalist>
+          <label className="field">用车开始日期<input name="dateFrom" type="date" required defaultValue={dateFrom}/></label>
+        </>}
+      </div>
+      <footer className="oak-dialog-actions">
+        <button type="button" className="button ghost" onClick={onClose} disabled={busy}>取消</button>
+        <button className="button primary" disabled={busy}><Save size={15}/>确认登记</button>
+      </footer>
+    </form>
+  </IncomeDialog>;
+}
+
 function TimelineEditor({ data, name, dateFrom, onClose, onSaved }: { data: DriverAccountingResponse; name: string; dateFrom: string; onClose: () => void; onSaved: () => void }) {
+  const { api } = useTransport();
   const [uses, setUses] = useState<DriverUse[]>(data.timeline.uses);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -21,7 +61,7 @@ function TimelineEditor({ data, name, dateFrom, onClose, onSaved }: { data: Driv
     event.preventDefault();
     setBusy(true); setError('');
     try {
-      await json<DriverTimeline>(await fetch(api, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...data.timeline, uses }) }));
+      await json<DriverTimeline>(await fetch(`${api}driver-accounting`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...data.timeline, uses }) }));
       onSaved();
     } catch (err) { setError((err as Error).message); setBusy(false); }
   }
@@ -47,6 +87,7 @@ function TimelineEditor({ data, name, dateFrom, onClose, onSaved }: { data: Driv
 
 function AmountDetails({ data, category, onClose }: { data: DriverAccountingResponse; category: Category; onClose: () => void }) {
   const line = data.profit[category];
+  if (!line) return null;
   return <IncomeDialog wide title={`${categories.find(item => item.key === category)?.label} · 核算依据`} busy={false} onClose={onClose}>
     <div className="oak-driver-use-body">
       <div className={styles.detailSummary}><span>{line.pending.length ? '已确认小计' : '周期合计'}</span><strong>{line.subtotal == null ? '待核对' : incomeMoney(line.subtotal)}</strong></div>
@@ -58,8 +99,8 @@ function AmountDetails({ data, category, onClose }: { data: DriverAccountingResp
   </IncomeDialog>;
 }
 
-const icons={income:Banknote,labor:Wallet,fuel:Fuel,insurance:ShieldCheck,maintenance:Wrench};
-function AmountLine({ line, category, label, onOpen }: { line: DriverProfit[Category]; category:Category; label: string; onOpen: () => void }) {
+const icons={income:Banknote,labor:Wallet,fuel:Fuel,insurance:ShieldCheck,maintenance:Wrench,other:FileText};
+function AmountLine({ line, category, label, onOpen }: { line: NonNullable<DriverProfit[Category]>; category:Category; label: string; onOpen: () => void }) {
   const Icon=icons[category];
   return <li><button type="button" className={styles.amountLine} title={`查看${label}核算依据`} onClick={onOpen}>
     <span className={styles.lineLabel}><Icon size={16} aria-hidden/>{label}</span>
@@ -70,25 +111,35 @@ function AmountLine({ line, category, label, onOpen }: { line: DriverProfit[Cate
 }
 
 export default function OakDriverAccounting({ active }: { active: boolean }) {
-  const [query, setQuery] = useState({ driverKey: davidDriverKey, ...davidTrialRange });
+  const { api, site } = useTransport();
+  const sav = site === 'SAV';
+  const [registering, setRegistering] = useState(false);
+  const [query, setQuery] = useState(sav ? {driverKey:'',dateFrom:'',dateTo:''} : { driverKey: davidDriverKey, ...davidTrialRange });
+  const initializing = sav && !query.dateFrom && !query.dateTo;
   const [drivers, setDrivers] = useState<DriverAccountingResponse['drivers']>([]);
   const [settled, setSettled] = useState<{ query: typeof query; data?: DriverAccountingResponse; error?: string }>();
   const [editing, setEditing] = useState(false);
   const [detail, setDetail] = useState<Category | null>(null);
   let rangeError = '';
-  if (!query.dateFrom || !query.dateTo) rangeError = '请选择完整的核算起止日期';
-  else { try { vehicleRange(query); } catch (err) { rangeError = (err as Error).message; } }
+  if (!initializing && (!query.dateFrom || !query.dateTo)) rangeError = '请选择完整的核算起止日期';
+  else if (!initializing) { try { vehicleRange(query); } catch (err) { rangeError = (err as Error).message; } }
   useEffect(() => {
-    if (!active || rangeError) return;
+    if (!active || rangeError || settled?.query === query) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      fetch(`${api}?${new URLSearchParams(query)}`, { cache: 'no-store', signal: controller.signal })
+      fetch(`${api}driver-accounting?${new URLSearchParams(initializing ? {driverKey:query.driverKey} : query)}`, { cache: 'no-store', signal: controller.signal })
         .then(json<DriverAccountingResponse>).then(data => {
-          if (!controller.signal.aborted) { setDrivers(data.drivers); setSettled({ query, data }); }
+          if (controller.signal.aborted) return;
+          setDrivers(data.drivers);
+          const resolved = initializing && data.range ? { ...data.range, driverKey: data.timeline.driverKey }
+            : !query.driverKey && data.timeline.driverKey ? { ...query, driverKey: data.timeline.driverKey } : query;
+          if (resolved !== query) setQuery(resolved);
+          setSettled({ query: resolved, data });
         }).catch(err => { if (!controller.signal.aborted) setSettled({ query, error: (err as Error).message }); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [active, query, rangeError]);
+  }, [active, query, rangeError, initializing, api, settled]);
+  useEffect(() => { if (!active) setSettled(undefined); }, [active]);
   const current = settled?.query === query ? settled : null;
   const result = current?.data;
   const error = rangeError || current?.error;
@@ -102,28 +153,32 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
   const name = result?.drivers.find(item => item.key === result.timeline.driverKey)?.name ?? '';
   const number = (id: string | null) => result?.vehicles.find(item => item.id === id)?.vehicleNumber ?? '未登记';
   const net = result?.profit.net;
+  const lines = categories.filter(c => result?.profit[c.key]);
   useFinancePageFacts('vehicles',()=>result?{司机:name,核算开始:query.dateFrom,核算结束:query.dateTo,净盈亏:net,
-    收支:categories.map(c=>({项目:c.label,确认金额:result.profit[c.key].amount,已知小计:result.profit[c.key].subtotal,待核对数:result.profit[c.key].pending.length})),
+    收支:lines.map(c=>({项目:c.label,确认金额:result.profit[c.key]!.amount,已知小计:result.profit[c.key]!.subtotal,待核对数:result.profit[c.key]!.pending.length})),
     用车:result.profit.periods.map(p=>({车号:number(p.vehicleId),开始:p.dateFrom,结束:p.dateTo})).slice(0,30)}:null,active);
 
   return <section className={styles.workspace} aria-label="司机盈亏" aria-busy={loading}>
     <div className={styles.title}><h2>司机盈亏</h2><span>USD</span></div>
     <div className={styles.filters}>
-      <label>司机<select aria-label="司机" value={query.driverKey} onChange={e => setQuery({ ...query, driverKey: e.target.value })}>{drivers.length ? drivers.map(item => <option key={item.key} value={item.key}>{item.name}</option>) : <option value={davidDriverKey}>David高</option>}</select></label>
+      <label>司机<select aria-label="司机" value={query.driverKey} onChange={e => setQuery({ ...query, driverKey: e.target.value })}>{drivers.length ? drivers.map(item => <option key={item.key} value={item.key}>{item.name}</option>) : sav ? <option value="">{loading ? '读取中…' : '暂无司机'}</option> : <option value={davidDriverKey}>David高</option>}</select></label>
       <label>核算开始<input type="date" required max={query.dateTo || undefined} value={query.dateFrom} onChange={e => setQuery({ ...query, dateFrom: e.target.value })}/></label>
       <label>核算结束<input type="date" required min={query.dateFrom || undefined} value={query.dateTo} onChange={e => setQuery({ ...query, dateTo: e.target.value })}/></label>
+      {sav && <button className="button ghost" disabled={loading} onClick={() => setRegistering(true)}><Plus size={15}/>登记司机和车辆</button>}
     </div>
+    {registering && <RegisterVehicle name={name} drivers={drivers} dateFrom={query.dateFrom} onClose={() => setRegistering(false)}
+      onSaved={driverKey => { setRegistering(false); setQuery(q => ({ ...q, driverKey: driverKey ?? q.driverKey })); }}/>}
     {error ? <div className="error" role="alert">{error} {!rangeError && <button className="button ghost" onClick={refresh}>重试</button>}</div> : null}
-    {result ? <>
+    {result && !name ? <p className={styles.state}>暂无已登记的司机或作业</p> : result ? <>
       <div className={styles.overview} aria-label="司机盈亏汇总">
         <section className={styles.balance} data-state={net==null?'pending':net<0?'loss':net>0?'profit':'even'}>
           <div className={styles.balanceTitle}><h3>周期净盈亏</h3><span>{net==null?'待核对':net<0?'亏损':net>0?'盈利':'持平'}</span></div>
           <strong className={styles.net}>{net==null?'—':incomeMoney(net)}</strong>
           <div className={styles.identity}><b>{name}</b><span><CalendarDays size={15}/>{query.dateFrom} 至 {query.dateTo}</span></div>
         </section>
-        <section className={styles.breakdown}><h3>收支明细</h3><ul>{categories.map(c=><AmountLine key={c.key} category={c.key} label={c.label} line={result.profit[c.key]} onOpen={()=>setDetail(c.key)}/>)}</ul></section>
+        <section className={styles.breakdown}><h3>收支明细</h3><ul>{lines.map(c=><AmountLine key={c.key} category={c.key} label={c.label} line={result.profit[c.key]!} onOpen={()=>setDetail(c.key)}/>)}</ul></section>
       </div>
-      <section className={styles.usage}><header><h3>周期内用车</h3><button className="button ghost" onClick={() => setEditing(true)}><ArrowLeftRight size={15}/>换车记录</button></header>
+      <section className={styles.usage}><header><h3>周期内用车</h3><button className="button ghost" disabled={!result.vehicles.length} onClick={() => setEditing(true)}><ArrowLeftRight size={15}/>换车记录</button></header>
         {result.profit.periods.length?<ol>{result.profit.periods.map((period,i)=><li key={period.dateFrom}><div className={styles.truck}><Truck size={16}/><b>{number(period.vehicleId)}{period.vehicleId?' 号车':''}</b><small>{String(i+1).padStart(2,'0')}</small></div>
           <span>{period.dateFrom} 至 {period.dateTo}</span>{period.shared&&<em>用车日期重叠</em>}</li>)}</ol>:<p>本周期暂无用车记录</p>}
       </section>

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
-import { ensureSystemSchema, withSystemClient } from "./system-db";
+import { withTransportClient } from "./transport-db";
 import { listDriverActivities } from "./oak-driver-db";
 import { IncomeInputError } from "./oak-income-db";
 import { incomeAmount, incomeText } from "./oak-income";
@@ -30,8 +30,7 @@ function normalize(row: Record<string, unknown>): WeeklySettlement {
 export async function listSettlements(weekStart: string) {
   let week;
   try { week = settlementWeek(weekStart); } catch (error) { throw new IncomeInputError((error as Error).message); }
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
+  return withTransportClient(async client => {
     const result = await client.query(`select s.*,s.week_start::text,s.week_end::text,s.confirmed_at::text,s.updated_at::text,
       coalesce((select jsonb_agg(jsonb_build_object('id',p.id::text,'amount',p.amount::float8,'date',p.payment_date::text,'reference',p.reference,'note',p.note,'voided',p.voided_at is not null,'voidReason',p.void_reason) order by p.id) from oak_settlement_payments p where p.settlement_id=s.id),'[]') as payments,
       coalesce((select jsonb_agg(jsonb_build_object('event',a.event,'at',a.created_at::text,'details',a.details) order by a.id desc) from oak_workflow_audit a where a.entity_kind='settlement' and a.entity_id=s.id),'[]') as audit
@@ -40,8 +39,7 @@ export async function listSettlements(weekStart: string) {
   });
 }
 export async function getSettlement(id: string) {
-  await ensureSystemSchema();
-  const week = await withSystemClient(async client => {
+  const week = await withTransportClient(async client => {
     const result = await client.query("select week_start::text from oak_weekly_settlements where id=$1", [id]);
     if (!result.rows[0]) throw new IncomeInputError("结算单不存在"); return String(result.rows[0].week_start);
   });
@@ -52,9 +50,7 @@ export async function saveSettlement(id: string | null, value: unknown) {
   let input: SettlementInput;
   try { input = validateSettlement(value); } catch (error) { throw new IncomeInputError((error as Error).message); }
   const totals = settlementTotals(input); const week = settlementWeek(input.weekStart);
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
-    await client.query("begin");
+  return withTransportClient(async client => {
     try {
       await client.query("select pg_advisory_xact_lock(19431, 2)");
       if (id) {
@@ -74,42 +70,33 @@ export async function saveSettlement(id: string | null, value: unknown) {
       await client.query("delete from oak_settlement_tasks where settlement_id=$1", [savedId]);
       await client.query("insert into oak_settlement_tasks(settlement_id,task_id) select $1,unnest($2::bigint[])", [savedId, source.snapshot.tasks.map(task => task.id)]);
       await audit(client, savedId, id ? "更新草稿" : "创建草稿", { ...input, totalAmount: totals.totalAmount, taskCount: source.snapshot.tasks.length });
-      await client.query("commit"); return { id: savedId };
+      return { id: savedId };
     } catch (error) {
-      await client.query("rollback");
       if ((error as { code?: string }).code === "23505") throw new IncomeInputError("该司机本周已有结算单，或作业已进入其他结算单，请勿重复结算");
       throw error;
     }
-  });
+  }, "begin");
 }
 export async function confirmSettlement(id: string) {
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
-    await client.query("begin");
-    try {
-      await client.query("select pg_advisory_xact_lock(19431, 2)");
-      const result = await client.query("select subject,week_start::text,status,source_hash from oak_weekly_settlements where id=$1 for update", [id]);
-      const record = result.rows[0];
-      if (!record || record.status !== "draft") throw new IncomeInputError("只能确认草稿，请刷新结算单");
-      const source = await settlementPreview(record.subject, record.week_start);
-      if (source.sourceHash !== record.source_hash) throw new IncomeInputError("作业或收入计价已变化，请编辑并保存草稿后再确认");
-      await client.query("update oak_weekly_settlements set status='confirmed',confirmed_at=now(),updated_at=now() where id=$1", [id]);
-      await audit(client, id, "确认结算", { sourceHash: source.sourceHash });
-      await client.query("commit"); return { success: true };
-    } catch (error) { await client.query("rollback"); throw error; }
-  });
+  return withTransportClient(async client => {
+    await client.query("select pg_advisory_xact_lock(19431, 2)");
+    const result = await client.query("select subject,week_start::text,status,source_hash from oak_weekly_settlements where id=$1 for update", [id]);
+    const record = result.rows[0];
+    if (!record || record.status !== "draft") throw new IncomeInputError("只能确认草稿，请刷新结算单");
+    const source = await settlementPreview(record.subject, record.week_start);
+    if (source.sourceHash !== record.source_hash) throw new IncomeInputError("作业或收入计价已变化，请编辑并保存草稿后再确认");
+    await client.query("update oak_weekly_settlements set status='confirmed',confirmed_at=now(),updated_at=now() where id=$1", [id]);
+    await audit(client, id, "确认结算", { sourceHash: source.sourceHash });
+    return { success: true };
+  }, "begin");
 }
 export async function deleteSettlement(id: string) {
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
-    await client.query("begin");
-    try {
-      await client.query("select pg_advisory_xact_lock(19431, 2)");
-      const result = await client.query("delete from oak_weekly_settlements where id=$1 and status='draft' returning id", [id]);
-      if (!result.rowCount) throw new IncomeInputError("只能删除草稿，已确认结算需保留记录");
-      await audit(client, id, "删除草稿", {}); await client.query("commit"); return { success: true };
-    } catch (error) { await client.query("rollback"); throw error; }
-  });
+  return withTransportClient(async client => {
+    await client.query("select pg_advisory_xact_lock(19431, 2)");
+    const result = await client.query("delete from oak_weekly_settlements where id=$1 and status='draft' returning id", [id]);
+    if (!result.rowCount) throw new IncomeInputError("只能删除草稿，已确认结算需保留记录");
+    await audit(client, id, "删除草稿", {}); return { success: true };
+  }, "begin");
 }
 export async function addSettlementPayment(id: string, value: unknown) {
   let amount: number; let date: string; let reference: string; let note: string;
@@ -119,35 +106,27 @@ export async function addSettlementPayment(id: string, value: unknown) {
     amount = incomeAmount(body.amount); if (amount <= 0) throw new Error("付款金额必须大于零");
     date = workflowDate(body.date); reference = incomeText(body.reference, 200, true)!; note = incomeText(body.note, 1000) || "";
   } catch (error) { throw new IncomeInputError((error as Error).message); }
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
-    await client.query("begin");
-    try {
-      const current = await client.query("select status,total_amount::float8 from oak_weekly_settlements where id=$1 for update", [id]);
-      if (current.rows[0]?.status !== "confirmed") throw new IncomeInputError("请先确认结算单，再登记付款");
-      const paid = await client.query("select coalesce(sum(amount),0)::float8 as amount from oak_settlement_payments where settlement_id=$1 and voided_at is null", [id]);
-      if (Math.round(amount * 100) > Math.round(current.rows[0].total_amount * 100) - Math.round(paid.rows[0].amount * 100)) throw new IncomeInputError("付款金额超过剩余应付，未保存");
-      const duplicate = await client.query("select 1 from oak_settlement_payments where settlement_id=$1 and reference=$2 and voided_at is null", [id, reference]);
-      if (duplicate.rowCount) throw new IncomeInputError("这张结算单已有相同付款凭证，请核对是否重复提交");
-      const result = await client.query("insert into oak_settlement_payments(settlement_id,amount,payment_date,reference,note) values($1,$2,$3::date,$4,$5) returning id::text", [id, amount, date, reference, note]);
-      await audit(client, id, "登记付款", { paymentId: result.rows[0].id, amount, date, reference, note });
-      await client.query("commit"); return { success: true };
-    } catch (error) { await client.query("rollback"); throw error; }
-  });
+  return withTransportClient(async client => {
+    const current = await client.query("select status,total_amount::float8 from oak_weekly_settlements where id=$1 for update", [id]);
+    if (current.rows[0]?.status !== "confirmed") throw new IncomeInputError("请先确认结算单，再登记付款");
+    const paid = await client.query("select coalesce(sum(amount),0)::float8 as amount from oak_settlement_payments where settlement_id=$1 and voided_at is null", [id]);
+    if (Math.round(amount * 100) > Math.round(current.rows[0].total_amount * 100) - Math.round(paid.rows[0].amount * 100)) throw new IncomeInputError("付款金额超过剩余应付，未保存");
+    const duplicate = await client.query("select 1 from oak_settlement_payments where settlement_id=$1 and reference=$2 and voided_at is null", [id, reference]);
+    if (duplicate.rowCount) throw new IncomeInputError("这张结算单已有相同付款凭证，请核对是否重复提交");
+    const result = await client.query("insert into oak_settlement_payments(settlement_id,amount,payment_date,reference,note) values($1,$2,$3::date,$4,$5) returning id::text", [id, amount, date, reference, note]);
+    await audit(client, id, "登记付款", { paymentId: result.rows[0].id, amount, date, reference, note });
+    return { success: true };
+  }, "begin");
 }
 export async function voidSettlementPayment(id: string, paymentId: string, reason: string) {
   try { incomeText(reason, 1000, true); } catch (error) { throw new IncomeInputError((error as Error).message); }
-  await ensureSystemSchema();
-  return withSystemClient(async client => {
-    await client.query("begin");
-    try {
-      await client.query("select id from oak_weekly_settlements where id=$1 for update", [id]);
-      const result = await client.query("update oak_settlement_payments set voided_at=now(),void_reason=$3 where id=$2 and settlement_id=$1 and voided_at is null returning amount::float8", [id, paymentId, reason.trim()]);
-      if (!result.rowCount) throw new IncomeInputError("付款记录不存在或已作废");
-      await audit(client, id, "作废付款", { paymentId, amount: result.rows[0].amount, reason });
-      await client.query("commit"); return { success: true };
-    } catch (error) { await client.query("rollback"); throw error; }
-  });
+  return withTransportClient(async client => {
+    await client.query("select id from oak_weekly_settlements where id=$1 for update", [id]);
+    const result = await client.query("update oak_settlement_payments set voided_at=now(),void_reason=$3 where id=$2 and settlement_id=$1 and voided_at is null returning amount::float8", [id, paymentId, reason.trim()]);
+    if (!result.rowCount) throw new IncomeInputError("付款记录不存在或已作废");
+    await audit(client, id, "作废付款", { paymentId, amount: result.rows[0].amount, reason });
+    return { success: true };
+  }, "begin");
 }
 export function settlementCsv(record: WeeklySettlement) {
   const rows: unknown[][] = [["周结算单", `#${record.id}`], ["状态", record.status === "draft" ? "草稿" : "已确认"],

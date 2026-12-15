@@ -1,4 +1,4 @@
-export type AccountingModule = 'external' | 'sav' | 'oak-transport';
+export type AccountingModule = 'external' | 'sav' | 'oak-transport' | 'sav-transport';
 export type OakWorkspaceView = 'vehicles' | 'maintenance' | 'labor' | 'insurance' | 'income' | 'fuel' | 'other' | 'activities' | 'rules' | 'jobs' | 'settlements' | 'assistant';
 export type WorkspaceNavigation = {
   module: AccountingModule;
@@ -10,7 +10,7 @@ export type WorkspaceNavigation = {
 };
 export const workspaceNavigationKey = 'gng-workspace-navigation-v1';
 const choices = {
-  module: ['external', 'sav', 'oak-transport'], tab: ['initial', 'container', 'fees'],
+  module: ['external', 'sav', 'oak-transport', 'sav-transport'], tab: ['initial', 'container', 'fees'],
   initialKind: ['unload', 'direct_delivery'], containerKind: ['unload', 'direct_delivery'],
   standardCategory: ['transport', 'warehouse', 'domestic'],
   oakView: ['vehicles', 'maintenance', 'labor', 'insurance', 'income', 'fuel', 'other', 'activities', 'rules', 'jobs', 'settlements', 'assistant']
@@ -37,7 +37,7 @@ export function workspaceNavigationUrl(href: string, state: WorkspaceNavigation)
   const url = new URL(href);
   for (const key of Object.keys(defaults)) url.searchParams.delete(key);
   url.searchParams.set('module', state.module);
-  if (state.module === 'oak-transport') url.searchParams.set('oakView', state.oakView);
+  if (state.module === 'oak-transport' || state.module === 'sav-transport') url.searchParams.set('oakView', state.oakView);
   if (state.module === 'external' || state.module === 'sav') {
     url.searchParams.set('tab', state.tab);
     if (state.tab === 'initial') url.searchParams.set('initialKind', state.initialKind);

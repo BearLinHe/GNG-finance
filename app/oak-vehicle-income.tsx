@@ -1,4 +1,5 @@
 "use client";
+import { useTransport } from './transport-context';
 import {forwardRef,useCallback,useEffect,useImperativeHandle,useRef,useState} from 'react';
 import dynamic from 'next/dynamic';
 import {ArrowDown,ArrowRight,ArrowUp,Download,FileText,Link2,Map as MapIcon,MessagesSquare,Pencil,Search,Settings2,Wallet,X} from 'lucide-react';
@@ -16,7 +17,8 @@ import PayrollActivityDialog from './oak-payroll-activity-dialog';
 const RouteMap=dynamic(()=>import('./oak-driver-route-map'),{ssr:false,loading:()=> <div className="oak-map-loading" role="status">正在准备地图...</div>});
 type Props={selection:AmountSelection|null;onDirtyChange:(dirty:boolean)=>void};
 export default forwardRef<VehicleAmountsHandle,Props>(function OakVehicleIncome({selection,onDirtyChange},ref){
-  const assistantEnabled=useAssistantEnabled();
+  const { api, site } = useTransport();
+  const assistantEnabled=useAssistantEnabled() && site === 'OAK';
   const [data,setData]=useState<VehicleIncomeResponse|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const [driverKey,setDriverKey]=useState(''),[dateFrom,setDateFrom]=useState(selection?.dateFrom||''),[dateTo,setDateTo]=useState(selection?.dateTo||'');
   const [search,setSearch]=useState(''),[status,setStatus]=useState('all'),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(100),[revision,setRevision]=useState(0);
@@ -34,7 +36,7 @@ export default forwardRef<VehicleAmountsHandle,Props>(function OakVehicleIncome(
     try{
       if(Boolean(dateFrom)!==Boolean(dateTo)||dateFrom>dateTo)throw Error('请填写有效的起止日期');
       const params=new URLSearchParams({scope:'driver',driverKey,dateFrom,dateTo,search,status,dateOrder,page:String(page),pageSize:String(pageSize)});
-      const next=await json<VehicleIncomeResponse>(await fetch(`/api/oak-vehicle-income?${params}`,{cache:'no-store'}));
+      const next=await json<VehicleIncomeResponse>(await fetch(`${api}vehicle-income?${params}`,{cache:'no-store'}));
       if(id===sequence.current){setData(next);setPage(next.page);}
     }catch(e){if(id===sequence.current){setError((e as Error).message);setData(null);}}
     finally{if(id===sequence.current)setLoading(false);}
@@ -51,17 +53,17 @@ export default forwardRef<VehicleAmountsHandle,Props>(function OakVehicleIncome(
     if(!id||!from||!to||Date.parse(to)-Date.parse(from)>30*86400000){setError('地图请选择一位司机及最多 31 天的周期');return;}
     setMapBusy(true);setError('');
     try{
-      const result=await json<VehicleIncomeResponse>(await fetch(`/api/oak-vehicle-income?${new URLSearchParams({scope:'driver',driverKey:id,dateFrom:from,dateTo:to,days:'1'})}`,{cache:'no-store'}));
+      const result=await json<VehicleIncomeResponse>(await fetch(`${api}vehicle-income?${new URLSearchParams({scope:'driver',driverKey:id,dateFrom:from,dateTo:to,days:'1'})}`,{cache:'no-store'}));
       const days=result.days||[],codes=[...new Set(days.flatMap(day=>day.tasks.flatMap(task=>[task.fromLocation,task.toLocation])).filter((code):code is string=>Boolean(code)))];
       let locations:DriverLocations={};
-      for(let index=0;index<codes.length;index+=300){const part=await json<{locations:DriverLocations}>(await fetch('/api/oak-driver-locations',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({codes:codes.slice(index,index+300).map(locationKey)})}));locations={...locations,...part.locations};}
+      for(let index=0;index<codes.length;index+=300){const part=await json<{locations:DriverLocations}>(await fetch(`${api}driver-locations`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({codes:codes.slice(index,index+300).map(locationKey)})}));locations={...locations,...part.locations};}
       setMapDate('');setMapData({name:result.drivers?.find(d=>d.key===id)?.name||'',days,locations,taskId:row?.task?.id});
     }catch(e){setError((e as Error).message);}finally{setMapBusy(false);}
   }
   function exportCsv(){
     if(!data)return;const cell=(value:unknown)=>`"${String(value??'').replace(/^[\s]*[=+@-]/,"'$&").replace(/"/g,'""')}"`;
     const rows=[['日期','车号','司机','作业','柜号/参考号','起点','终点','计入收入','状态','依据'],...data.rows.map(row=>[row.payrollPeriod?`工资周期 ${row.payrollPeriod.dateFrom} 至 ${row.payrollPeriod.dateTo}`:row.dateFrom,row.vehicleNumber,row.driverName,row.label,row.reference,row.fromLocation,row.toLocation,row.amount,row.status==='unlinked'?'待确认司机':vehicleIncomeStatusLabels[row.status],row.basis])];
-    const url=URL.createObjectURL(new Blob(['\uFEFF',rows.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const anchor=document.createElement('a');anchor.href=url;anchor.download='司机作业收入-当前页.csv';anchor.click();URL.revokeObjectURL(url);
+    const url=URL.createObjectURL(new Blob(['\uFEFF',rows.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const anchor=document.createElement('a');anchor.href=url;anchor.download=`${site}-司机作业收入-当前页.csv`;anchor.click();URL.revokeObjectURL(url);
   }
   return <section className="oak-vehicle-workspace oak-income-workspace" aria-label="司机作业收入">
     <div className="oak-inline-toolbar"><div className="oak-ledger-title"><h2>司机作业收入</h2><span>{data?.totalCount||0} 笔 <b>USD</b></span></div><div className="oak-accounting-search"><Search size={17}/><input aria-label="搜索司机作业收入" placeholder="车号、司机、柜号或作业" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>{search?<button className="icon-button" title="清空收入搜索" onClick={()=>{setSearch('');setPage(1);}}><X size={14}/></button>:null}</div><button className="icon-button" title="收入计价标准" onClick={()=>setRules(true)}><Settings2 size={17}/></button><button className="icon-button" title="历史按车核定（不计入司机作业收入）" onClick={()=>openManual()}><Wallet size={17}/></button><button className="icon-button" title="查看周期线路地图" disabled={mapBusy} onClick={()=>void openMap()}><MapIcon size={17}/></button><button className="icon-button" title="导出当前页收入" disabled={loading||!data?.rows.length} onClick={exportCsv}><Download size={17}/></button><OakIncomeUpload inputRef={uploadInput} disabled={loading} onImported={()=>setRevision(value=>value+1)}/></div>

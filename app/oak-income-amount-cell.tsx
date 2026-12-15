@@ -1,11 +1,13 @@
 "use client";
 
+import { useTransport } from './transport-context';
 import {useId, useRef, useState} from "react";
 import {incomeAmount} from "@/lib/oak-income";
 import type {VehicleIncomeRow} from "@/lib/oak-vehicle-income";
 import {incomeMoney, json} from "./oak-income-controls";
 
 export default function IncomeAmountCell({row}: {row: VehicleIncomeRow}) {
+  const { api } = useTransport();
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -27,7 +29,7 @@ export default function IncomeAmountCell({row}: {row: VehicleIncomeRow}) {
       const amount = incomeAmount(value);
       if (amount === current) { setDraft(null); setError(""); return; }
       setSaving(true); setError("");
-      await json(await fetch(`/api/oak-task-income/${id}`, {
+      await json(await fetch(`${api}task-income/${id}`, {
         method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({mode: "manual", amount, workLabel: income?.review?.workLabel ?? null, note: income?.review?.note ?? ""})
       }));

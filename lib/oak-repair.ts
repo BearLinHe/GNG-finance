@@ -5,7 +5,7 @@ export type RepairDetails={invoiceId:string;invoiceNumber:string;caseId:string;u
  checkInDate:string|null;completedDate:string|null;issuedDate:string|null;dateBasis:'completed'|'issued';items:string[];
  parts:Array<{name:string;qty:number;unitPrice:number;amount:number}>;labor:Array<{name:string;hours:number;rate:number;amount:number}>;
  partsAmount:number;laborAmount:number;cleaningAmount:number;taxAmount:number;total:number};
-export type RepairFeedStatus={configured:boolean;available:boolean;message:string;matchedVehicleIds:string[];warnings:string[];reviewVehicleIds?:string[]};
+export type RepairFeedStatus={manualOnly?:boolean;configured:boolean;available:boolean;message:string;matchedVehicleIds:string[];warnings:string[];reviewVehicleIds?:string[]};
 export type RepairFeed={records:VehicleAmount[];status:RepairFeedStatus};
 // bearlinhe is a test account; cover both its legacy data owner and current app user ID.
 export const excludedRepairOwnerIds=['user_3AVAzLh7mYN2WocTWCeJumCpsrB','45b19a33-1304-431d-8234-1895106b2400'];

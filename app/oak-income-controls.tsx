@@ -1,5 +1,6 @@
 "use client";
 
+import { useTransport } from './transport-context';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Banknote, MessagesSquare, Pencil, Plus, RotateCcw, Save, Search, Trash2, X } from "lucide-react";
 import { incomeWorkLabel, type IncomeRule, type IncomeSummary } from "@/lib/oak-income";
@@ -15,6 +16,7 @@ export function IncomeTotal({ value }: { value?: IncomeSummary }) {
   return <div className="oak-income-total"><strong>{value?.pricedCount ? incomeMoney(value.amount) : "—"}</strong><small>{value ? <>{value.pricedCount} 段已计价{value.includedCount ? ` · ${value.includedCount} 段已并入` : ""}</> : "未计价"}</small>{value?.pendingCount ? <span className="oak-income-pending">{value.pendingCount} 段待计价</span> : null}</div>;
 }
 export function IncomeDialog({ title, busy, onClose, children, wide = false }: { title: string; busy: boolean; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const { site } = useTransport();
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -38,29 +40,30 @@ export function IncomeDialog({ title, busy, onClose, children, wide = false }: {
     document.addEventListener("keydown", handleKey, true);
     return () => document.removeEventListener("keydown", handleKey, true);
   }, [busy, onClose]);
-  return <div className="oak-income-backdrop" onMouseDown={() => !busy && onClose()}><section ref={ref} className={`oak-income-dialog${wide ? " oak-workflow-dialog" : ""}`} data-income-dialog role="dialog" aria-modal="true" aria-label={title} onMouseDown={event => event.stopPropagation()}><header className="oak-dialog-head"><div><span>OAK 运输部核算</span><h2>{title}</h2></div><button className="icon-button" title="关闭编辑窗口" disabled={busy} onClick={onClose}><X size={17} /></button></header>{children}</section></div>;
+  return <div className="oak-income-backdrop" onMouseDown={() => !busy && onClose()}><section ref={ref} className={`oak-income-dialog${wide ? " oak-workflow-dialog" : ""}`} data-income-dialog role="dialog" aria-modal="true" aria-label={title} onMouseDown={event => event.stopPropagation()}><header className="oak-dialog-head"><div><span>{site} 运输部核算</span><h2>{title}</h2></div><button className="icon-button" title="关闭编辑窗口" disabled={busy} onClick={onClose}><X size={17} /></button></header>{children}</section></div>;
 }
 
 type RuleForm = { id: number | null; name: string; workLabel: string; fromLocation: string; toLocation: string; amount: string; billingBasis: "segment" | "trip"; validFrom: string; validTo: string; active: boolean };
 const newRule = (): RuleForm => ({ id: null, name: "", workLabel: "", fromLocation: "", toLocation: "", amount: "", billingBasis: "segment", validFrom: "", validTo: "", active: true });
 export function OakIncomeRules({ onChange, embedded = false }: { onChange: () => void; embedded?: boolean }) {
+  const { api, site } = useTransport();
   const [data, setData] = useState<{ rules: IncomeRule[]; workLabels: string[] }>({ rules: [], workLabels: [] });
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false);
   const [error, setError] = useState(""); const [formError, setFormError] = useState("");
   const [form, setForm] = useState<RuleForm | null>(null); const [search, setSearch] = useState("");
-  async function load() { setLoading(true); try { setData(await json(await fetch("/api/oak-income-rules", { cache: "no-store" }))); setError(""); } catch (e) { setError(e instanceof Error ? e.message : "读取收入标准失败"); } finally { setLoading(false); } }
+  async function load() { setLoading(true); try { setData(await json(await fetch(`${api}income-rules`, { cache: "no-store" }))); setError(""); } catch (e) { setError(e instanceof Error ? e.message : "读取收入标准失败"); } finally { setLoading(false); } }
   useEffect(() => { void load(); }, []);
   function edit(value: RuleForm) { setFormError(""); setForm(value); }
   async function save() {
     if (!form) return; setBusy(true); setFormError("");
     try {
-      await json(await fetch(`/api/oak-income-rules${form.id ? `/${form.id}` : ""}`, { method: form.id ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) }));
+      await json(await fetch(`${api}income-rules${form.id ? `/${form.id}` : ""}`, { method: form.id ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) }));
       setForm(null); await load(); onChange();
     } catch (e) { setFormError(e instanceof Error ? e.message : "保存失败"); } finally { setBusy(false); }
   }
   async function remove(rule: IncomeRule) {
     if (!window.confirm(`删除收入标准“${rule.name}”？相关作业将重新匹配收入。`)) return;
-    setBusy(true); try { await json(await fetch(`/api/oak-income-rules/${rule.id}`, { method: "DELETE" })); await load(); onChange(); } catch (e) { setError(e instanceof Error ? e.message : "删除失败"); } finally { setBusy(false); }
+    setBusy(true); try { await json(await fetch(`${api}income-rules/${rule.id}`, { method: "DELETE" })); await load(); onChange(); } catch (e) { setError(e instanceof Error ? e.message : "删除失败"); } finally { setBusy(false); }
   }
   const shown = data.rules.filter(rule => [rule.name, rule.workLabel, rule.fromLocation, rule.toLocation].filter(Boolean).join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   return <div className="oak-income-rules">
@@ -88,8 +91,8 @@ export function OakIncomeRules({ onChange, embedded = false }: { onChange: () =>
       <div className="oak-income-fields">
         {formError ? <div className="error" role="alert">{formError}</div> : null}
         <label className="field">收入项目名称<input required maxLength={120} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
-        <label className="field">匹配作业名称<input required list="oak-income-work-labels" maxLength={120} value={form.workLabel} onChange={e => setForm({ ...form, workLabel: e.target.value })} placeholder="如：提柜、TCY2直送" /></label><datalist id="oak-income-work-labels">{data.workLabels.map(label => <option key={label} value={label} />)}</datalist>
-        <div className="oak-income-field-pair"><label className="field">起点（可选）<input maxLength={100} placeholder="如 SFO" value={form.fromLocation} onChange={e => setForm({ ...form, fromLocation: e.target.value })} /></label><label className="field">终点（可选）<input maxLength={100} placeholder="如 95215" value={form.toLocation} onChange={e => setForm({ ...form, toLocation: e.target.value })} /></label></div>
+        <label className="field">匹配作业名称<input required list="oak-income-work-labels" maxLength={120} value={form.workLabel} onChange={e => setForm({ ...form, workLabel: e.target.value })} placeholder={site === "SAV" ? "如：提柜、RDU2直送" : "如：提柜、TCY2直送"} /></label><datalist id="oak-income-work-labels">{data.workLabels.map(label => <option key={label} value={label} />)}</datalist>
+        <div className="oak-income-field-pair"><label className="field">起点（可选）<input maxLength={100} placeholder={site === "SAV" ? "如 SAV" : "如 SFO"} value={form.fromLocation} onChange={e => setForm({ ...form, fromLocation: e.target.value })} /></label><label className="field">终点（可选）<input maxLength={100} placeholder={site === "SAV" ? "如 31302" : "如 95215"} value={form.toLocation} onChange={e => setForm({ ...form, toLocation: e.target.value })} /></label></div>
         <div className="oak-income-field-pair"><label className="field">作业收入单价 / USD<input required type="number" min="0" max="9999999999.99" step="0.01" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} /></label><label className="field">计价口径<select aria-label="计价口径" value={form.billingBasis} onChange={e => setForm({ ...form, billingBasis: e.target.value as "segment" | "trip" })}><option value="segment">单段作业收入</option><option value="trip">整趟收入（含回程）</option></select></label></div>
         <div className="oak-income-field-pair"><label className="field">生效开始（可选）<input type="date" value={form.validFrom} onChange={e => setForm({ ...form, validFrom: e.target.value })} /></label><label className="field">生效结束（可选）<input type="date" min={form.validFrom} value={form.validTo} onChange={e => setForm({ ...form, validTo: e.target.value })} /></label></div>
         <label className="oak-income-checkbox"><input type="checkbox" checked={form.active} onChange={e => setForm({ ...form, active: e.target.checked })} />启用此收入标准</label>
@@ -99,7 +102,8 @@ export function OakIncomeRules({ onChange, embedded = false }: { onChange: () =>
 }
 
 export function IncomeReviewDialog({ task, day, startWithAssistant=false, onClose, onSaved }: { task: DriverTask; day: DriverDay; startWithAssistant?:boolean; onClose: () => void; onSaved: () => Promise<void> }) {
-  const assistantEnabled=useAssistantEnabled();
+  const { api, site } = useTransport();
+  const assistantEnabled=useAssistantEnabled() && site === 'OAK';
   const [mode, setMode] = useState(task.income?.review?.mode || "label");
   const [workLabel, setWorkLabel] = useState(task.income?.workLabel || incomeWorkLabel(task) || "");
   const [amount, setAmount] = useState(task.income?.review?.amount == null ? "" : String(task.income.review.amount));
@@ -130,7 +134,7 @@ export function IncomeReviewDialog({ task, day, startWithAssistant=false, onClos
   useEffect(() => {
     if (mode !== "included") return;
     const controller = new AbortController(); setAnchorsLoading(true);
-    void fetch(`/api/oak-task-income/${task.id}`, { cache: "no-store", signal: controller.signal }).then(response => json<{ anchors: DriverTask[] }>(response))
+    void fetch(`${api}task-income/${task.id}`, { cache: "no-store", signal: controller.signal }).then(response => json<{ anchors: DriverTask[] }>(response))
       .then(result => { if (!controller.signal.aborted) setAnchors(result.anchors); })
       .catch(() => { if (!controller.signal.aborted) setError("读取主作业失败，请重选核对方式后重试"); })
       .finally(() => { if (!controller.signal.aborted) setAnchorsLoading(false); });
@@ -140,7 +144,7 @@ export function IncomeReviewDialog({ task, day, startWithAssistant=false, onClos
     if (asking || busy) return;
     setBusy(true); setError("");
     try {
-      await json(await fetch(`/api/oak-task-income/${task.id}`, { method: reset ? "DELETE" : "PUT", headers: { "Content-Type": "application/json" }, ...(!reset ? { body: JSON.stringify({ mode, workLabel, amount, includedTaskId, note }) } : {}) }));
+      await json(await fetch(`${api}task-income/${task.id}`, { method: reset ? "DELETE" : "PUT", headers: { "Content-Type": "application/json" }, ...(!reset ? { body: JSON.stringify({ mode, workLabel, amount, includedTaskId, note }) } : {}) }));
       await onSaved(); onClose();
     } catch (e) { setError(e instanceof Error ? e.message : "保存失败"); } finally { setBusy(false); }
   }
