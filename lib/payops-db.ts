@@ -1,31 +1,10 @@
-import { timingSafeEqual } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
+import { checkPayopsAccess, PayopsError } from './payops-access';
 import { payopsAmount, payopsStatuses, type PayopsReport, type PayopsStatement } from './payops';
 import type { VehicleRange } from './oak-vehicle-accounting';
 
 type Site = 'OAK' | 'SAV';
 let pool: Pool | undefined;
-export class PayopsError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
-}
-
-// The finance UI has public routes. Neither payroll data nor the source database
-// credentials are public; a key for one fleet never selects the other fleet.
-export function payopsConfigured(site: Site) {
-  const key = process.env[`PAYOPS_${site}_ACCESS_KEY`];
-  return !!process.env.PAYOPS_DATABASE_URL && !!key && /^[!-~]{24,200}$/.test(key);
-}
-
-export function checkPayopsAccess(site: Site, authorization: string | null) {
-  if (!payopsConfigured(site)) {
-    throw new PayopsError(`${site} 尚未配置 PayOps 只读连接或工资访问码`, 503);
-  }
-  const supplied = Buffer.from(authorization ?? '');
-  const expected = Buffer.from('Bearer ' + process.env[`PAYOPS_${site}_ACCESS_KEY`]);
-  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
-    throw new PayopsError(authorization ? '工资访问码不正确' : '请输入工资访问码', 401);
-  }
-}
 
 export function departmentCodes(site: Site): string[] {
   if (site === 'SAV') return ['SAV'];
@@ -72,8 +51,8 @@ async function queryReport(client: PoolClient, site: Site, start: string | null)
   return report;
 }
 
-export async function readPayops(site: Site, authorization: string | null, start: string | null) {
-  checkPayopsAccess(site, authorization);
+export async function readPayops(site: Site, request: Request, start: string | null) {
+  await checkPayopsAccess(request, site);
   if (start && !/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new PayopsError('工资周期无效');
   if (!pool) {
     const config = { connectionString: process.env.PAYOPS_DATABASE_URL, max: 2, idleTimeoutMillis: 10000,

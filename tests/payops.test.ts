@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { driverProfit, driverDirectory, type DriverTimeline } from '../lib/oak-driver-accounting';
 import { payopsAmount, payopsEligible, payopsTotal, type PayopsStatement } from '../lib/payops';
-import { checkPayopsAccess, departmentCodes, PayopsError } from '../lib/payops-db';
+import { departmentCodes } from '../lib/payops-db';
+import { checkPayopsAccess, payopsConfigured, PayopsError } from '../lib/payops-access';
 import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
 import type { ProfitSettlement } from '../lib/oak-period-profit';
 
@@ -52,19 +53,54 @@ test('overlaps with confirmed settlements, manual entries and Excel never double
   assert.equal(result.labor.sources.length,1);
 });
 
-test('server-side PayOps authorization is fleet specific and fails closed without configuration', () => {
+test('local payroll needs only a server connection and keeps OAK and SAV separate', async () => {
   const before = process.env;
-  process.env = { ...before, PAYOPS_DATABASE_URL:'', PAYOPS_OAK_DEPARTMENT:'', PAYOPS_OAK_ACCESS_KEY:'x'.repeat(32),PAYOPS_SAV_ACCESS_KEY:'y'.repeat(32) };
+  process.env = { NODE_ENV:'development', PAYOPS_DATABASE_URL:' ' };
+  const request = new Request('http://localhost/api/oak-payops', {headers:{host:'localhost'}});
   try {
-    const oak = 'Bearer ' + 'x'.repeat(32);
-    assert.throws(()=>checkPayopsAccess('OAK',oak), (e:unknown)=>e instanceof PayopsError && e.status===503);
+    assert.equal(payopsConfigured(), false);
+    await assert.rejects(checkPayopsAccess(request,'OAK'), {status:503, message:/只读数据库连接/});
     process.env.PAYOPS_DATABASE_URL='postgresql://localhost/test';
-    assert.throws(()=>checkPayopsAccess('SAV',oak), (e:unknown)=>e instanceof PayopsError && e.status===401);
-    assert.throws(()=>checkPayopsAccess('OAK',null));
-    checkPayopsAccess('OAK',oak);
+    assert.equal(payopsConfigured(), true);
+    await checkPayopsAccess(request,'OAK');
+    await checkPayopsAccess(request,'SAV');
     assert.deepEqual(departmentCodes('SAV'),['SAV']);
     assert.deepEqual(departmentCodes('OAK'),['OAK','CA']);
     process.env.PAYOPS_OAK_DEPARTMENT='SAV';
     assert.throws(()=>departmentCodes('OAK'));
+  } finally { process.env = before; }
+});
+
+test('public aliases hand off to the protected fleet view; no credentials are sent to the check', async t => {
+  const before = process.env;
+  const deployment = 'finance-test.vercel.app';
+  const alias = 'finance.example.com';
+  process.env = { NODE_ENV:'production', PAYOPS_DATABASE_URL:'postgresql://localhost/test',
+    VERCEL:'1', VERCEL_URL:deployment, VERCEL_PROJECT_PRODUCTION_URL:alias };
+  const request = (host:string) => new Request('https://' + host, {headers:{host, cookie:'private=test'}});
+  const calls: string[] = [];
+  let protectedSite = false;
+  t.mock.method(globalThis, 'fetch', async (url:string, options:RequestInit) => {
+    calls.push(url);
+    assert.equal(options.method, 'HEAD');
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.headers, undefined);
+    return protectedSite ? Response.redirect('https://vercel.com/sso-api?test=1') : new Response();
+  });
+  try {
+    for (const site of ['OAK','SAV'] as const) {
+      protectedSite = false;
+      await assert.rejects(checkPayopsAccess(request(alias), site), (e:unknown) => e instanceof PayopsError &&
+        e.status === 403 && e.workspace === `https://${deployment}/?module=${site.toLowerCase()}-transport&oakView=labor&payops=1`);
+      await assert.rejects(checkPayopsAccess(request(deployment), site), {status:403, workspace:undefined});
+      protectedSite = true;
+      await checkPayopsAccess(request(deployment), site);
+      const path = site === 'OAK' ? 'oak-payops' : 'sav-transport/payops';
+      assert.equal(calls.at(-1), `https://${deployment}/api/${path}?check=1`);
+    }
+    const count = calls.length;
+    await assert.rejects(checkPayopsAccess(request('other.example.com'), 'SAV'), {status:403});
+    assert.equal(calls.length, count);
   } finally { process.env = before; }
 });

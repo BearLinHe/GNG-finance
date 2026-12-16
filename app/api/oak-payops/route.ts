@@ -1,20 +1,21 @@
 import { NextResponse } from 'next/server';
 import { transportSite } from '@/lib/transport-db';
-import { readPayops, payopsConfigured, PayopsError } from '@/lib/payops-db';
+import { readPayops } from '@/lib/payops-db';
+import { payopsConfigured, PayopsError } from '@/lib/payops-access';
 import { payopsEligible } from '@/lib/payops';
 import { readDriverAccounting } from '@/lib/oak-driver-accounting-db';
 import { IncomeInputError } from '@/lib/oak-income-db';
 
 export const dynamic = 'force-dynamic';
-const headers = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
+const headers = { 'Cache-Control': 'private, no-store' };
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   if (params.get('check') === '1') {
-    return NextResponse.json({ configured: payopsConfigured(transportSite()) }, { headers });
+    return NextResponse.json({ configured: payopsConfigured() }, { headers });
   }
   try {
-    const data = await readPayops(transportSite(), request.headers.get('authorization'), params.get('period'));
+    const data = await readPayops(transportSite(), request, params.get('period'));
     const id = params.get('preview');
     if (id) {
       const sheet = data.statements.find(record => record.id === id);
@@ -27,6 +28,7 @@ export async function GET(request: Request) {
   } catch (error) {
     const status = error instanceof PayopsError ? error.status : error instanceof IncomeInputError ? 409 : 502;
     const message = error instanceof PayopsError || error instanceof IncomeInputError ? error.message : '工资核算读取失败，请检查数据源和只读权限';
-    return NextResponse.json({ error: message }, { status, headers });
+    const workspace = error instanceof PayopsError ? error.workspace : undefined;
+    return NextResponse.json({ error: message, workspace }, { status, headers });
   }
 }

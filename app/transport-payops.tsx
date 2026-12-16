@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Database, ExternalLink, LockKeyhole, RefreshCw, X } from 'lucide-react';
+import { ChevronDown, Database, ExternalLink, RefreshCw, X } from 'lucide-react';
 import { payopsEligible, payopsStatuses, payopsTotal, type PayopsReport, type PayopsStatement } from '@/lib/payops';
 import { IncomeDialog, incomeMoney, json } from './oak-income-controls';
 import { useTransport } from './transport-context';
@@ -31,68 +31,65 @@ function Preview({ report, close }: {report: PayopsReport; close: () => void}) {
 function PayrollDialog({ close }: {close: () => void}) {
   const { api, site } = useTransport();
   const [report, setReport] = useState<PayopsReport>();
-  const [configured, setConfigured] = useState<boolean>();
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const access = useRef('');
+  const pending = useRef<AbortController>();
   const [expanded, setExpanded] = useState('');
-  useEffect(() => {
+  const clearPreview = useCallback(() => setReport(data => data?.preview ? { ...data, preview: undefined } : data), []);
+  const read = useCallback(async (period = '', preview = '') => {
+    pending.current?.abort();
     const controller = new AbortController();
-    fetch(api + 'payops?check=1', { cache:'no-store', signal:controller.signal })
-      .then(json<{configured:boolean}>)
-      .then(data=>setConfigured(data.configured))
-      .catch(()=>{ if (!controller.signal.aborted) setError('无法检查 PayOps 连接，请稍后重试'); });
-    return () => controller.abort();
-  }, [api]);
-  const clearPreview = () => setReport(data => data?.preview ? { ...data, preview: undefined } : data);
-  async function read(period = '', preview = '') {
-    if (busy) return;
+    pending.current = controller;
+    const { signal } = controller;
     setBusy(true);
     setError('');
     clearPreview();
     const params = new URLSearchParams({ period, preview });
     try {
       const response = await fetch(api + 'payops?' + params, {
-        headers: { Authorization: 'Bearer ' + access.current }, cache: 'no-store', redirect: 'error'
+        signal, cache: 'no-store', redirect: 'error'
       });
-      if (response.status === 401 || response.status === 403) {
-        access.current = '';
-        setReport(undefined);
+      if (signal.aborted) return;
+      if ([401, 403, 503].includes(response.status)) setReport(undefined);
+      if (response.status === 403) {
+        const { workspace, error } = await response.json();
+        if (signal.aborted) return;
+        if (!workspace || new URL(workspace).origin === window.location.origin) {
+          throw new Error(error || '无法打开受保护的工资页面');
+        }
+        window.location.assign(workspace);
+        return;
       }
       const data = await json<PayopsReport>(response);
-      setReport(data);
-      if (report?.period?.dateFrom !== data.period?.dateFrom) {
-        setSearch(''); setStatus(''); setExpanded('');
-      }
+      if (!signal.aborted) setReport(data);
     } catch (err) {
-      setError((err as Error).message);
-    } finally { setBusy(false); }
-  }
-  function connect(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    access.current = String(new FormData(event.currentTarget).get('access') || '').trim();
+      if (!signal.aborted) setError(err instanceof TypeError || err instanceof SyntaxError
+        ? '无法读取 PayOps 工资单，请稍后重试' : (err as Error).message);
+    } finally { if (!signal.aborted) setBusy(false); }
+  }, [api, clearPreview]);
+  useEffect(() => {
     void read();
-  }
+    return () => pending.current?.abort();
+  }, [read]);
   const start = report?.period?.dateFrom ?? '';
+  useEffect(() => { setSearch(''); setStatus(''); setExpanded(''); }, [start]);
   const source = 'https://gg-payops.vercel.app/dashboard/payroll' + (report ? '?' + new URLSearchParams({dept:report.departmentId, period:start}) : '');
   const link = <a className={styles.link} href={source} target="_blank" rel="noreferrer">PayOps 原表 <ExternalLink size={13}/></a>;
   const rows = (report?.statements ?? []).filter(row => (!status || row.status === status) &&
     (row.name + ' ' + row.trucks).toLowerCase().includes(search.trim().toLowerCase()));
   const confirmed = rows.filter(row => row.status === 'DONE');
   const sum = (list: PayopsStatement[]) => incomeMoney(payopsTotal(list.map(row => row.amount)));
-  return <IncomeDialog title={site + ' · PayOps 司机工资'} busy={busy} wide={!!report} onClose={close}>
-    {!report ? <form className="oak-income-form" onSubmit={connect}>
+  return <IncomeDialog title={site + ' · PayOps 司机工资'} busy={false} wide={!!report} onClose={close}>
+    {!report ? <div className="oak-income-form" aria-busy={busy}>
       <div className="oak-income-fields">
-        {configured ? <label className="field">{site} 工资访问码
-          <input type="password" name="access" required maxLength={200} autoComplete="off" disabled={busy}/>
-        </label> : !error && <div role="status">{configured === false ? site + ' 尚未配置 PayOps 只读连接或工资访问码' : '检查连接配置…'}</div>}
+        {busy && <div role="status">正在读取最新工资单…</div>}
         {error && <div role="alert" className="error">{error}</div>}
       </div>
-      <footer className="oak-dialog-actions">{link}{configured && <button className="button primary" disabled={busy}>
-        <LockKeyhole size={15}/>{busy ? '读取中…' : '读取工资单'}</button>}</footer>
-    </form> : <div className={styles.panel} aria-busy={busy}>
+      <footer className="oak-dialog-actions">{link}{!busy && <button className="button ghost" onClick={()=>void read()}>
+        <RefreshCw size={15}/>重试</button>}</footer>
+    </div> : <div className={styles.panel} aria-busy={busy}>
       <div className={styles.toolbar}>
         <select aria-label="PayOps 工资周期" disabled={busy} value={start} onChange={e=>void read(e.target.value)}>
           {!report.periods.length && <option value="">暂无工资周期</option>}
@@ -146,9 +143,17 @@ function Statement({row, expanded, toggle, busy, preview}: {
 }
 
 export default function TransportPayops({ disabled }: {disabled: boolean}) {
+  const { site } = useTransport();
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('payops') !== '1') return;
+    url.searchParams.delete('payops');
+    window.history.replaceState(window.history.state, '', url);
+    setOpen(true);
+  }, []);
   return <>
     <button className="button ghost" disabled={disabled} onClick={()=>setOpen(true)}><Database size={15}/>PayOps 工资</button>
-    {open && createPortal(<PayrollDialog close={()=>setOpen(false)}/>,document.body)}
+    {open && createPortal(<PayrollDialog key={site} close={()=>setOpen(false)}/>,document.body)}
   </>;
 }
