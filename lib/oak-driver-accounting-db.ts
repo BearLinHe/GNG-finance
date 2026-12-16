@@ -12,6 +12,7 @@ import { readVehicleAmounts } from './oak-vehicle-amounts-db';
 import type { OakVehicle } from './oak-vehicles';
 import { savDriverNames, savTransportRange } from './sav-transport-fleet';
 import { isSavTransport, transportSite, withTransportClient } from './transport-db';
+import type { PayopsStatement } from './payops';
 
 const getVehicles = async (client: PoolClient) => (await client.query<OakVehicle>(`select id,vehicle_number as "vehicleNumber",driver_name as "driverName",aliases,version from oak_vehicles order by id`)).rows;
 const ledgerNames = async (client: PoolClient) => (await client.query<{ name: string }>(`select distinct driver_name as name from oak_driver_tasks
@@ -27,7 +28,7 @@ export async function getTimelines(client: PoolClient, vehicles: OakVehicle[]): 
   return isSavTransport() ? timelines : effectiveDriverTimelines(timelines, vehicles);
 }
 
-export async function readDriverAccounting(params: URLSearchParams) {
+export async function readDriverAccounting(params: URLSearchParams, preview?: { sheet: PayopsStatement; week: PayopsStatement[] }) {
   const sav = isSavTransport();
   let requestedRange: typeof davidTrialRange | undefined;
   if (params.has('dateFrom') || params.has('dateTo')) {
@@ -37,8 +38,13 @@ export async function readDriverAccounting(params: URLSearchParams) {
   return withTransportClient(async client => {
     const range = requestedRange ?? (sav ? await savTransportRange(client) : davidTrialRange);
     const vehicles = await getVehicles(client);
-    const { keyFor, drivers } = driverDirectory(vehicles, await getNames(client), transportSite());
-    const driverKey = params.get('driverKey') || (sav ? drivers[0]?.key ?? '' : davidDriverKey);
+    const names = await getNames(client);
+    if (preview) names.push(preview.sheet.name);
+    const { keyFor, drivers } = driverDirectory(vehicles, names, transportSite());
+    const driverKey = preview ? keyFor(preview.sheet.name) : params.get('driverKey') || (sav ? drivers[0]?.key ?? '' : davidDriverKey);
+    if (driverKey === null || (preview && preview.week.filter(row => keyFor(row.name) === driverKey).length !== 1)) {
+      throw new IncomeInputError('PayOps 司机姓名无法唯一匹配，不能试算');
+    }
     if (driverKey && !drivers.some(driver => driver.key === driverKey)) throw new IncomeInputError('未找到该司机');
     const timelines = await getTimelines(client, vehicles);
     const timeline = timelines.find(item => item.driverKey === driverKey) ?? { driverKey, version: 0, uses: [] };
@@ -71,7 +77,7 @@ export async function readDriverAccounting(params: URLSearchParams) {
     }
     const repair = await repairPromise;
     const invoices = repair.records.filter(r => r.dateFrom <= range.dateTo && r.dateTo >= range.dateFrom);
-    const profit = driverProfit({ site: transportSite(), range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, mileage });
+    const profit = driverProfit({ site: transportSite(), payops: preview?.sheet, range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, mileage });
     return { range, drivers, vehicles: vehicles.filter(vehicle => vehicle.vehicleNumber).map(({ id, vehicleNumber }) => ({ id, vehicleNumber })), timeline, profit };
   }, 'begin isolation level repeatable read read only', { initOak: false });
 }

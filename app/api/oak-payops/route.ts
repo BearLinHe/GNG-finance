@@ -1,0 +1,32 @@
+import { NextResponse } from 'next/server';
+import { transportSite } from '@/lib/transport-db';
+import { readPayops, payopsConfigured, PayopsError } from '@/lib/payops-db';
+import { payopsEligible } from '@/lib/payops';
+import { readDriverAccounting } from '@/lib/oak-driver-accounting-db';
+import { IncomeInputError } from '@/lib/oak-income-db';
+
+export const dynamic = 'force-dynamic';
+const headers = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
+
+export async function GET(request: Request) {
+  const params = new URL(request.url).searchParams;
+  if (params.get('check') === '1') {
+    return NextResponse.json({ configured: payopsConfigured(transportSite()) }, { headers });
+  }
+  try {
+    const data = await readPayops(transportSite(), request.headers.get('authorization'), params.get('period'));
+    const id = params.get('preview');
+    if (id) {
+      const sheet = data.statements.find(record => record.id === id);
+      if (!sheet || !payopsEligible(sheet)) throw new PayopsError('仅可试算司机已确认且没有后续修改的工资单', 409);
+      const range = new URLSearchParams({ dateFrom: sheet.dateFrom, dateTo: sheet.dateTo });
+      const { profit } = await readDriverAccounting(range, { sheet, week: data.statements });
+      data.preview = { id, profit };
+    }
+    return NextResponse.json(data, { headers });
+  } catch (error) {
+    const status = error instanceof PayopsError ? error.status : error instanceof IncomeInputError ? 409 : 502;
+    const message = error instanceof PayopsError || error instanceof IncomeInputError ? error.message : '工资核算读取失败，请检查数据源和只读权限';
+    return NextResponse.json({ error: message }, { status, headers });
+  }
+}

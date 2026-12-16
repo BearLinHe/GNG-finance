@@ -9,6 +9,7 @@ import type { RepairFeedStatus } from './oak-repair';
 import type { VehicleRange } from './oak-vehicle-accounting';
 import { oakVehicleSeeds, vehicleSubjectKey, type OakVehicle } from './oak-vehicles';
 import { workflowDate } from './oak-workflow';
+import { payopsEligible, type PayopsStatement } from './payops';
 
 export const davidDriverKey = 'davidgao';
 export const davidTrialRange = { dateFrom: '2026-08-01', dateTo: '2026-10-25' };
@@ -153,7 +154,7 @@ const davidInsurance = [
   { dateFrom: '2026-10-20', dateTo: '2026-10-25', amount: 2485.63 * 6 / 30, number: '3033', label: '财务核对 · 10 月账期，3033 号车 6/30 天' },
 ];
 
-export function driverProfit(input: { site?: 'OAK' | 'SAV'; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
+export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
   tasks: DriverTask[]; amounts: VehicleAmount[]; sources: IncomeActivitySource[]; keyFor: (name: string) => string | null;
   repairStatus: RepairFeedStatus; settlements?: ProfitSettlement[]; mileage?: Record<string, FuelMileageContext> }): DriverProfit {
   const { range, timeline, timelines, vehicles, tasks, amounts, sources, keyFor, settlements = [], mileage = {} } = input;
@@ -207,6 +208,29 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; range: VehicleRange;
     laborSources.push({ ...overlap(dates, range)!, label: `已确认周结算 #${item.id}`, amount: allocateVehicleAmount({ ...dates, amount: gross }, range).allocatedAmount });
     laborCover.push(dates);
   }
+  // A preview is for a whole PayOps week. Never combine a weekly total with
+  // overlapping local entries or infer a salary from the truck number.
+  const sheet = input.payops;
+  if (sheet) {
+    const trucks = new Set(sheet.trucks.split(',').map(code => code.trim()).filter(Boolean));
+    const possibleManual = amounts.some(entry => entry.category === 'labor' && !entry.payroll && overlap(entry, sheet)
+      && (periods.some(period => period.vehicleId === entry.vehicleId && overlap(period, entry))
+        || vehicles.some(v => v.id === entry.vehicleId && (belongs(v.driverName) || trucks.has(v.vehicleNumber ?? '')))));
+    if (!payopsEligible(sheet) || !belongs(sheet.name) || sheet.dateFrom !== range.dateFrom || sheet.dateTo !== range.dateTo) {
+      laborIssues.push('PayOps 工资单与司机、周期或确认状态不符');
+    } else if (laborCover.length || possibleManual) {
+      const [local] = laborSources;
+      if (possibleManual || laborSources.length !== 1 || local.amount !== sheet.amount ||
+          !laborCover.some(period => period.dateFrom === sheet.dateFrom && period.dateTo === sheet.dateTo)) {
+        laborIssues.push('本周已有本地工资或周结算，未重复计入 PayOps 工资');
+      } else {
+        local.label += ' · 与 PayOps 一致，仅计一次';
+      }
+    } else {
+      laborSources.push({ ...range, amount: sheet.amount, label: 'PayOps 工资单 #' + sheet.id });
+      laborCover.push(range);
+    }
+  }
   const missingWages = new Set(work.filter(task => !laborCover.some(period => inRange(task.workDate, period))).map(task => task.workDate));
   const labor = line(laborSources, [...laborIssues, ...(!laborSources.length ? ['暂无可归属到该司机的工资'] : []), ...(missingWages.size ? [`${missingWages.size} 个作业日缺少司机工资`] : [])]);
 
@@ -233,6 +257,7 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; range: VehicleRange;
   }
 
   const roles = new Set([...[...wages, ...manualWages].map(wage => wage.payeeType), ...work.map(taskPayeeType), ...confirmed.map(item => item.payeeType)].filter(Boolean));
+  if (sheet) roles.add(sheet.payeeType);
   const owner = roles.size === 1 && roles.has('owner');
   let needsInsurance = false;
   for (const period of periods) {
