@@ -1,6 +1,6 @@
 import { Pool, type PoolClient } from "pg";
 import {readFreightAppointments} from "./warehouse-freight-source";
-import {readDestinationMix,readNonAmazonPcts} from "./container-destination-db";
+import {readDestinationMix,readDestinationMetrics} from "./container-destination-db";
 import type { SourceContainerMatch } from "./domestic-profit";
 
 export type SourceContainer = {
@@ -245,8 +245,8 @@ export function readOakDestinationMix(id:number){
   return withReadonlySource(client=>readDestinationMix(client,id,"oak"));
 }
 
-export function readOakNonAmazonPcts(ids:number[]) {
-  return withReadonlySource(client => readNonAmazonPcts(client,ids,"oak"));
+export function readOakDestinationMetrics(ids:number[]) {
+  return withReadonlySource(client => readDestinationMetrics(client,ids,"oak"));
 }
 
 export async function freightSourceFacts(numbers:string[], refs:string[],legacyDays:string[]=[]) {

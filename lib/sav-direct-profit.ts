@@ -1,5 +1,6 @@
 import { estimateSavDirect, type SavDirectBase, type SavDirectEstimate, type SavDirectRate, type SavDirectTransfer } from "./sav-direct-price";
 import { applyProfitMetrics, type ProfitMetricQuery } from "./profit-metrics";
+import type { DestinationMetrics } from "./container-destination-mix";
 
 export type SavDirectBill = {id:number;invoice:string; type:string|null;currency:string|null; cents:number|null; status:string|null;settlement:"open"|"partial"|"closed"|null};
 export type SavDirectSource = {
@@ -10,8 +11,8 @@ export type SavDirectShare = {
   billCents:number; cents:number; sheet:string; row:number;
   sourceInvoice?:string|null; zeroInvoiceId?:number|null;
 };
-export type SavDirectRow = SavDirectSource & {
-  points:string[]; nonAmazonPct:number|null; quote:SavDirectEstimate; income:number|null;
+export type SavDirectRow = SavDirectSource & DestinationMetrics & {
+  points:string[]; quote:SavDirectEstimate; income:number|null;
   domesticCents:number|null; domesticBasis:string; domesticReview:boolean; expense:number|null; balance:number|null;
 };
 // Never silently ignore new bills, even if the current amount is zero.
@@ -27,7 +28,7 @@ function matchesShare(source:SavDirectSource, share:SavDirectShare) {
     bill.invoice?.trim().toUpperCase()===share.invoice && bill.currency==="USD" &&
     bill.cents===share.billCents && Number.isSafeInteger(share.cents);
 }
-export function directProfitRow(source:SavDirectSource, points:(string|null)[], rates:SavDirectRate[], nonAmazonPct:number|null,
+export function directProfitRow(source:SavDirectSource, points:(string|null)[], rates:SavDirectRate[], destinations:DestinationMetrics,
   transfers:SavDirectTransfer[]=[],base?:SavDirectBase,postcodes:string[]=[],share?:SavDirectShare):SavDirectRow {
   const {bills}=source;
   const income=bills.length && bills.every(b=>b.currency==="USD" && Number.isSafeInteger(b.cents))
@@ -43,11 +44,14 @@ export function directProfitRow(source:SavDirectSource, points:(string|null)[], 
   const balance=income!==null && baseCents!==null && domesticCents!==null ? income-baseCents-domesticCents : null;
   const labels=[...new Set(points.filter((p):p is string=>!!p))];
   if(!labels.length && "totalCents" in quote && quote.bookedBasis)labels.push(quote.point);
-  return {...source,points:labels,nonAmazonPct,income,quote,domesticCents,domesticBasis,
+  return {...source,points:labels,...destinations,income,quote,domesticCents,domesticBasis,
     domesticReview:!!share&&domesticCents===null,expense,balance};
 }
 export function filterDirectProfit(rows:SavDirectRow[], query:string, customer:string, metrics:ProfitMetricQuery) {
   const q=query.trim().toLowerCase(), c=customer.trim().toLowerCase();
   return applyProfitMetrics(rows.filter(r=>(!q||[r.container,...r.points].some(s=>s.toLowerCase().includes(q)))
-    && (!c||r.customer?.toLowerCase().includes(c))),metrics,r=>({nonAmazonPct:r.nonAmazonPct,netProfit:r.balance===null?null:r.balance/100}));
+    && (!c||r.customer?.toLowerCase().includes(c))),metrics,r=>({
+      nonAmazonPct:r.nonAmazonPct,completionPct:r.completionPct,dispatchedPallets:r.dispatchedPallets,
+      netProfit:r.balance===null?null:r.balance/100
+    }));
 }

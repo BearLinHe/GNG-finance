@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {nonAmazonPalletPercent,summarizeDestinations,type DestinationRow} from "../lib/container-destination-mix";
+import {destinationMetrics,nonAmazonPalletPercent,summarizeDestinations,type DestinationRow} from "../lib/container-destination-mix";
 const row=(v:Partial<DestinationRow>={}):DestinationRow=>({detail:true,header:false,locationId:"1",label:"A",locationType:"amazon",received:1,estimated:8,volume:0.5,...v});
+
+test("completion sums warehouse pallets before division and never double counts redelivery",()=>{
+  for (const site of ["oak","sav"] as const) {
+    const first = {...row({received:10}),completed:false,dispatched:13};
+    const second = {...row({locationId:"2",received:null,estimated:20}),completed:false,dispatched:5};
+    assert.deepEqual(destinationMetrics([first,second],site),
+      {totalPallets:30,dispatchedPallets:15,completionPct:200,nonAmazonPct:0});
+    assert.equal(destinationMetrics([first,{...second,completed:true}],site).completionPct,100);
+    assert.equal(destinationMetrics([{...first,dispatched:0}],site).dispatchedPallets,0);
+    assert.equal(destinationMetrics([{...first,dispatched:0}],site).completionPct,null);
+    assert.equal(destinationMetrics([first,{...second,estimated:null}],site).dispatchedPallets,null);
+    assert.equal(destinationMetrics([{...first,detail:false,header:true,completed:true}],site).completionPct,null);
+  }
+});
 
 test("one destination is counted once across details, while all pallets and CBM are retained",()=>{
   const mix=summarizeDestinations([row(),row({received:4}),row({locationId:"2",label:"B",locationType:"walmart",received:2,volume:3}),

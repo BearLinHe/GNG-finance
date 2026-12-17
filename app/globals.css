@@ -4319,10 +4319,11 @@ tr.selected td {
 .profit-filter-actions .icon-button { height: 36px; width: 36px; }
 .profit-filter-actions i { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
 .profit-advanced-filters:not([hidden]) {
-  display: grid; grid-column: 1/-1; grid-template-columns: repeat(3,minmax(0,1fr)) minmax(300px,2.5fr);
+  display: flex; flex-wrap: wrap; grid-column: 1/-1;
   align-items: end; gap: 10px; border-top: 1px solid var(--line); padding-top: 8px;
 }
-.profit-advanced-filters > [role="group"] { grid-column: auto; grid-template-columns: repeat(2,minmax(0,1fr)); border: 0; padding: 0; gap: 10px; }
+.profit-advanced-filters > .field { flex: 1 1 140px; }
+.profit-advanced-filters > [role="group"] { flex: 4 1 570px; min-width: 0; grid-template-columns: repeat(3,minmax(0,1fr)); border: 0; padding: 0; gap: 10px; }
 .profit-margin-overview { margin-bottom: 7px; }
 .profit-margin-overview > .profit-overview-item { position: relative; padding: 7px 12px; }
 .profit-margin-overview > :last-child > span { padding-right: 56px; }
@@ -4338,10 +4339,6 @@ tr.selected td {
 .profit-panel-actions,.profit-export-action { display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap; }
 .profit-export-action .button { min-height:28px;height:28px;padding-inline:8px;white-space:nowrap; }
 .profit-panel-actions .panel-context,.profit-export-action [role=alert] { font-size:12px; }
-@media (max-width:1000px) {
-  .profit-advanced-filters:not([hidden]) { grid-template-columns: repeat(3,minmax(0,1fr)); }
-  .profit-advanced-filters > [role="group"] { grid-column: 1/-1; }
-}
 @media (max-width:680px) {
   .app-shell:has(.container-profit-toolbar) .sidebar-toggle:not(.profit-mobile-nav-toggle),
   .app-shell:not(.mobile-profit-nav-open):has(.container-profit-toolbar) .side-nav,
@@ -4352,9 +4349,9 @@ tr.selected td {
   .profit-period-field select { text-overflow: ellipsis; }
   .profit-filter-actions { justify-self: end; }
   .profit-filter-actions .button { padding-inline: 8px; }
-  .profit-advanced-filters:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .profit-advanced-filters > .field:first-child { grid-column: 1/-1; }
-  .profit-advanced-filters > [role="group"] { grid-template-columns: repeat(auto-fit,minmax(min(100%,160px),1fr)); }
+  .profit-advanced-filters:not([hidden]) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .profit-advanced-filters > .field:is(:first-child,:has(#sav-direct-quote)) { grid-column: 1/-1; }
+  .profit-advanced-filters > [role="group"] { grid-template-columns: minmax(0,1fr); gap: 7px; }
   .profit-margin-overview { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .profit-margin-overview > :last-child { grid-column: 1/-1; }
 }

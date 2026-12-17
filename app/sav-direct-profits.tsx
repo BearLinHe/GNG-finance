@@ -3,7 +3,7 @@ import {useEffect,useMemo,useState} from "react";
 import type {ColumnDef} from "@tanstack/react-table";
 import {filterDirectProfit,type SavDirectRow as Row} from "@/lib/sav-direct-profit";
 import {savDrayCents,savMarkupPercent} from "@/lib/sav-direct-price";
-import {defaultProfitMetricQuery,hasProfitMetricQuery,type ProfitMetricQuery} from "@/lib/profit-metrics";
+import {defaultProfitMetricQuery,hasProfitMetricFilter,hasProfitMetricQuery,type ProfitMetricQuery} from "@/lib/profit-metrics";
 import {analyzeProfitMargins} from "@/lib/profit-margin";
 import type {ProfitExportRow} from "@/lib/container-profit-export";
 import {money} from "@/lib/money";
@@ -12,7 +12,7 @@ import {ProfitFilters,ProfitOverview,ProfitPagination} from "./container-profit-
 import {DestinationMixCell,DestinationMixDialog} from "./container-destination-mix";
 import ProfitDetailDrawer from "./profit-detail-drawer";
 import {sourceInvoiceStatusLabels as statusLabels} from "@/lib/profit-detail-display";
-import {ProfitMetricFilters,ProfitSortHeader} from "./profit-metric-controls";
+import {completionColumn,ProfitMetricFilters,ProfitSortHeader} from "./profit-metric-controls";
 import DataTable from "./workspace-data-table";
 import ProfitExportButton from "./profit-export-button";
 import {balanceTone} from "./sav-profit-list";
@@ -96,6 +96,7 @@ export default function SavDirectProfits({revision}:{revision:number}){
   const columns:ColumnDef<Row>[]=[
     {header:"海柜",cell:({row:{original:r}})=><DestinationMixCell site="sav" container={r.container} customer={r.customer} onOpen={()=>setMix(r)}/>},
     {id:"mix",header:()=><ProfitSortHeader site="sav" metric="nonAmazonPct" query={metrics} onChange={updateMetrics}/>,cell:({row:{original:r}})=>r.nonAmazonPct===null?"—":r.nonAmazonPct.toFixed(1)+"%"},
+    completionColumn<Row>(metrics,updateMetrics),
     {header:"业务信息",cell:({row:{original:r}})=><div className="profit-order-meta"><span className="profit-mode-tag">直送 · {r.points.join(" / ")||"目的仓待确认"}</span><small>提柜 {r.pickup||"—"}</small></div>},
     {header:"账单收入",cell:({row:{original:r}})=><div className="amount-cell income-amount"><strong>{usd(r.income)}</strong><span>{r.bills.length} 张有效账单</span></div>},
     {header:"直送基础成本",cell:({row:{original:r}})=><div className="amount-cell expense-amount"><strong>{"totalCents" in r.quote?usd(r.quote.totalCents):"待核价"}</strong><span>{quoteText(r)}</span></div>},
@@ -117,7 +118,7 @@ export default function SavDirectProfits({revision}:{revision:number}){
       <option value="">全部日期</option>{!period&&(from||to)&&<option value="custom" disabled>自定义日期</option>}
       {warehousePeriodOptions(periods??[]).map(p=><option key={p.start} value={p.start}>{p.start} 至 {p.end}</option>)}</select></>}
     from={from} to={to} onFrom={v=>resetPage(()=>setRange({from:v,to}))} onTo={v=>resetPage(()=>setRange({from,to:v}))}
-    advancedActive={Boolean(quoteScope||field!=="pickup"||(!period&&(from||to))||metrics.nonAmazonPct.value||metrics.netProfit.value)}
+    advancedActive={Boolean(quoteScope||field!=="pickup"||(!period&&(from||to))||hasProfitMetricFilter(metrics))}
     canClear={Boolean(quoteScope||from||to||query||customer||field!=="pickup"||hasProfitMetricQuery(metrics))}
     onClear={()=>{setQuoteScope("");setQuery("");setCustomer("");setField("pickup");setRange({from:"",to:""});setMetrics(defaultProfitMetricQuery);setPage(1);}}>
     <div className="field"><label htmlFor="sav-direct-quote">基础报价</label><select id="sav-direct-quote" value={quoteScope} onChange={e=>resetPage(()=>setQuoteScope(e.target.value))}>

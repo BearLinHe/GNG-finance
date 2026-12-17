@@ -6,8 +6,8 @@ import DataTable from "./workspace-data-table";
 import { DestinationMixCell, DestinationMixDialog } from "./container-destination-mix";
 import {useFinancePageFacts} from "./finance-page-context";
 import {filterSavProfits,savProfitScopes as scopes,type SavProfitScope as Scope,type SavProfitRow} from "@/lib/sav-profit-scope";
-import {defaultProfitMetricQuery,hasProfitMetricQuery,writeProfitMetricQuery,type ProfitMetricQuery} from "@/lib/profit-metrics";
-import {ProfitMetricFilters,ProfitSortHeader} from "./profit-metric-controls";
+import {defaultProfitMetricQuery,hasProfitMetricFilter,hasProfitMetricQuery,writeProfitMetricQuery,type ProfitMetricQuery} from "@/lib/profit-metrics";
+import {completionColumn,ProfitMetricFilters,ProfitSortHeader} from "./profit-metric-controls";
 import {analyzeProfitMargins} from "@/lib/profit-margin";
 import ProfitExportButton from "./profit-export-button";
 
@@ -21,6 +21,7 @@ const profitColumns=(openMix:(r:SavProfitRow)=>void,query:ProfitMetricQuery,onCh
   {header:"海柜",cell:({row:{original:r}})=><DestinationMixCell site="sav" container={r.container} customer={r.customer} onOpen={()=>openMix(r)}/>},
   {id:"nonAmazonPct",header:()=><ProfitSortHeader site="sav" metric="nonAmazonPct" query={query} onChange={onChange}/>,
     cell:({row:{original:r}})=>r.nonAmazonPct===null?"—":r.nonAmazonPct.toFixed(1)+"%"},
+  completionColumn<SavProfitRow>(query,onChange),
   {header:"业务信息",cell:({row:{original:r}})=><div className="profit-order-meta"><span className="profit-mode-tag">拆柜</span><small>提柜 {r.pickup?.slice(5)||"—"} · 本期拆柜 {r.unload?.slice(5)||"—"}</small></div>},
   {header:"账单收入",cell:({row:{original:r}})=><div className="amount-cell income-amount"><strong>{money(r.income)}</strong><span>{r.bills} 张有效账单</span></div>},
   {header:"匹配支出",cell:({row:{original:r}})=><div className="amount-cell expense-amount"><strong>{r.lineCount?money(r.expense):"未登记"}</strong><span>{r.lineCount} 条支出明细</span></div>},
@@ -67,7 +68,7 @@ export default function SavProfitList({data,period,changePeriod,onSelect,error}:
       from={scope==="freight"?p?.start||"":first} to={scope==="freight"?p?.end||"":last} min={p?.start} max={p?.end} disableDates={scope==="freight"}
       onFrom={v=>{setFrom(v);setPage(1);}} onTo={v=>{setTo(v);setPage(1);}}
       onClear={reset} canClear={Boolean(query||customer||scope!=="unload"||from!==null||to!==null||hasProfitMetricQuery(metrics))}
-      advancedActive={Boolean(scope!=="unload"||from!==null||to!==null||metrics.nonAmazonPct.value||metrics.netProfit.value)}>
+      advancedActive={Boolean(scope!=="unload"||from!==null||to!==null||hasProfitMetricFilter(metrics))}>
       <ProfitMetricFilters site="sav" query={metrics} onChange={updateMetrics}/>
     </ProfitFilters>
     {invalid&&<div className="error" role="alert">开始日期不能晚于结束日期</div>}

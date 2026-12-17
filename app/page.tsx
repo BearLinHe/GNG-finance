@@ -3,8 +3,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { type ColumnDef } from "@tanstack/react-table";
 import DataTable from "./workspace-data-table";
-import { ProfitMetricFilters, ProfitSortHeader } from "./profit-metric-controls";
-import { defaultProfitMetricQuery, hasProfitMetricQuery, writeProfitMetricQuery, type ProfitMetricQuery } from "@/lib/profit-metrics";
+import { completionColumn, ProfitMetricFilters, ProfitSortHeader } from "./profit-metric-controls";
+import { defaultProfitMetricQuery, hasProfitMetricFilter, hasProfitMetricQuery, writeProfitMetricQuery, type ProfitMetricQuery } from "@/lib/profit-metrics";
+import type { DestinationMetrics } from "@/lib/container-destination-mix";
 import { ProfitFilters, ProfitOverview, ProfitPagination } from "./container-profit-ui";
 import ProfitExportButton from "./profit-export-button";
 import {allProfitExportRows,type ProfitExportRow} from "@/lib/container-profit-export";
@@ -200,8 +201,7 @@ type ContainerProfitSummary = {
   expenseLines: MatchedExpenseLine[];
 };
 
-type ContainerProfitRow = InitialBillRow & {
-  nonAmazonPct: number | null;
+type ContainerProfitRow = InitialBillRow & DestinationMetrics & {
   directRejectionUnload: boolean;
   incomeAmount: number;
   expenses: ContainerProfitSummary["expenses"];
@@ -1205,6 +1205,7 @@ export default function Home() {
       header: () => <ProfitSortHeader metric="nonAmazonPct" query={profitMetrics} onChange={changeProfitMetrics}/>,
       cell: ({row}) => row.original.nonAmazonPct == null ? "—" : row.original.nonAmazonPct.toFixed(1) + "%"
     },
+    completionColumn<ContainerProfitRow>(profitMetrics, changeProfitMetrics),
     {
       header: "业务信息",
       cell: ({ row }) => (
@@ -1671,7 +1672,7 @@ export default function Home() {
             dateField={containerDateField} dateFields={initialDateFieldLabels} onDateField={v=>{setContainerDateField(v);setContainerRange({start:containerDateFrom,end:containerDateTo});setContainerPage(1);}}
             from={containerDateFrom} to={containerDateTo} onFrom={v=>{setContainerRange({start:v,end:containerDateTo});setContainerPage(1);}} onTo={v=>{setContainerRange({start:containerDateFrom,end:v});setContainerPage(1);}}
             canClear={Boolean(hasProfitMetricQuery(profitMetrics)||containerSearch||containerCustomerFilter||containerDateFrom||containerDateTo||containerDateField!=="pickupDate")}
-            advancedActive={Boolean(containerDateField!=="pickupDate"||(!pickupPeriod&&(containerDateFrom||containerDateTo))||profitMetrics.nonAmazonPct.value||profitMetrics.netProfit.value)}
+            advancedActive={Boolean(containerDateField!=="pickupDate"||(!pickupPeriod&&(containerDateFrom||containerDateTo))||hasProfitMetricFilter(profitMetrics))}
             onClear={()=>{setContainerSearch("");setContainerCustomerFilter("");setContainerDateField("pickupDate");setContainerRange({start:"",end:""});changeProfitMetrics(defaultProfitMetricQuery);}}
             period={<>
               <label htmlFor="profit-pickup-period">提柜核算周期</label>

@@ -1,8 +1,9 @@
 import { NextRequest,NextResponse } from "next/server";
 import { withSavReadonly } from "@/lib/sav-source-db";
 import { savBillingScope as where } from "@/lib/sav-order-scope";
-import { readNonAmazonPcts } from "@/lib/container-destination-db";
-import { applyProfitMetrics,readProfitMetricQuery } from "@/lib/profit-metrics";
+import { readDestinationMetrics } from "@/lib/container-destination-db";
+import { emptyDestinationMetrics } from "@/lib/container-destination-mix";
+import { applyProfitMetrics,needsDestinationMetrics,readProfitMetricQuery } from "@/lib/profit-metrics";
 import { estimateSavDirect } from "@/lib/sav-direct-price";
 import { readSavDirectPricing,readSavDirectRates,savDirectInputs } from "@/lib/sav-direct-price-db";
 export const dynamic="force-dynamic";
@@ -19,7 +20,7 @@ export async function GET(req:NextRequest){
     const metrics=readProfitMetricQuery(p);
     // A quoted base is not a posted expense or proof of a domestic share.
     if(profit&&metrics.netProfit.value!=="")return NextResponse.json({total:0,rows:[]});
-    const fullSearch=profit&&(metrics.nonAmazonPct.value!==""||metrics.sort==="nonAmazonPct");
+    const fullSearch=profit&&needsDestinationMetrics(metrics);
     const {rates,transfers}=profit?await readSavDirectPricing():{rates:[],transfers:[]};
     return NextResponse.json(await withSavReadonly(async c=>{
       const from=`from public.orders o left join public.customers cu on cu.id=o.customer_id where ${where} and o.operation_mode=$1 and
@@ -27,8 +28,9 @@ export async function GET(req:NextRequest){
       const offset=(page-1)*50;
       const candidates=(await c.query<{id:number;container:string;customer:string|null;pickup:string|null}>(`select o.order_id::int id,o.order_number container,cu.name customer,o.pickup_date::date::text pickup ${from}
         order by o.order_date desc nulls last,o.order_id desc ${fullSearch?"":"limit 50 offset $3"}`,fullSearch?[kind,q]:[kind,q,offset])).rows;
-      const percentages=profit?await readNonAmazonPcts(c,candidates.map(r=>r.id),"sav"):null;
-      const matches=fullSearch?applyProfitMetrics(candidates,metrics,row=>({netProfit:null,nonAmazonPct:percentages?.get(row.id)??null})):candidates;
+      const destinations=profit?await readDestinationMetrics(c,candidates.map(r=>r.id),"sav"):null;
+      const values=(id:number)=>destinations?.get(id)??emptyDestinationMetrics;
+      const matches=fullSearch?applyProfitMetrics(candidates,metrics,row=>({netProfit:null,...values(row.id)})):candidates;
       const visible=fullSearch?matches.slice(offset,offset+50):candidates;
       const inputs=profit?await savDirectInputs(c,visible.map(r=>r.id)):null;
       const total=fullSearch?matches.length:(await c.query("select count(*)::int total "+from,[kind,q])).rows[0].total;
@@ -38,7 +40,7 @@ export async function GET(req:NextRequest){
       const bills=new Map(invoices.rows.map(r=>[r.id,r.bills]));
       return {total,rows:visible.map(r=>{
         const input=inputs?.(r.id);
-        return {...r,bills:bills.get(r.id)??[],...(input?{nonAmazonPct:percentages?.get(r.id)??null,
+        return {...r,bills:bills.get(r.id)??[],...(input?{...values(r.id),
           directEstimate:estimateSavDirect(r.pickup,input.points,rates,r,transfers,input.base,input.postcodes)}:{})};
       })};
     }));

@@ -3,7 +3,8 @@ import {savExpenseLines,type SavLedger} from "./sav-warehouse-ledger";
 import {filterSavProfits,type SavProfitFilters,type SavProfitRow} from "./sav-profit-scope";
 import {summarizeCustomerProfits} from "./finance-customer-profit";
 import {AssistantInputError,type AssistantPage} from "./finance-assistant";
-import {readNonAmazonPcts} from "./container-destination-db";
+import {readDestinationMetrics} from "./container-destination-db";
+import {emptyDestinationMetrics} from "./container-destination-mix";
 import {withSavReadonly} from "./sav-source-db";
 import {readProfitMetricQuery} from "./profit-metrics";
 import {exportFreight} from "./container-profit-export";
@@ -32,14 +33,14 @@ export function savProfitOrderIds(l:SavLedger){
 export async function readSavProfitRows(l:SavLedger,ledgers:SavLedger[]):Promise<SavProfitRow[]>{
   const info=await readSavOrderInfo(savProfitOrderIds(l),l.start,l.end);
   const ids=info.map(o=>o.id);
-  const [bills,percentages]=await Promise.all([readSavBills(ids),withSavReadonly(c=>readNonAmazonPcts(c,ids,"sav"))]);
+  const [bills,destinations]=await Promise.all([readSavBills(ids),withSavReadonly(c=>readDestinationMetrics(c,ids,"sav"))]);
   const members=new Map(l.members.map(m=>[m.id,m])),common=new Set(ledgers.flatMap(other=>other.members.map(m=>m.id)));
   return info.map(({id,container,customer,pickup})=>{
     const inv=bills.filter(b=>b.id===id);
     const income=inv.length&&inv.every(b=>b.currency==="USD"&&b.cents!==null)?inv.reduce((s,b)=>s+b.cents!,0):null;
     const lines=savExpenseLines(ledgers,id),expense=lines.reduce((s,x)=>s+x.cents,0);
     return {id,container,customer,pickup,hasFreight:Object.values(l.freight).some(g=>Boolean(g.byOrder[id])),unload:members.get(id)?.unload||null,
-      income,expense,balance:income!==null&&common.has(id)?income-expense:null,nonAmazonPct:percentages.get(id)??null,
+      income,expense,balance:income!==null&&common.has(id)?income-expense:null,...(destinations.get(id)??emptyDestinationMetrics),
       freight:exportFreight(lines),bills:inv.length,lineCount:lines.length,billStatuses:[...new Set(inv.map(b=>b.status))]};
   });
 }

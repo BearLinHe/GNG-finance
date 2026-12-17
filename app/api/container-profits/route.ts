@@ -2,15 +2,16 @@ import { NextResponse } from "next/server";
 import { priceContainerRows } from "@/lib/container-profit-rows";
 import { oakExportRow, type OakExportSource } from "@/lib/container-profit-export";
 import { domesticLedgerScope } from "@/lib/domestic-profit-db";
-import { applyProfitMetrics, hasProfitMetricQuery, readProfitMetricQuery } from "@/lib/profit-metrics";
+import { applyProfitMetrics, hasProfitMetricQuery, needsDestinationMetrics, readProfitMetricQuery } from "@/lib/profit-metrics";
+import { emptyDestinationMetrics, type DestinationMetrics } from "@/lib/container-destination-mix";
 import { createAsyncReadCache } from "@/lib/async-read-cache";
-import { readOakNonAmazonPcts, searchContainerProfitCandidates, searchSourceContainerProfitRows } from "@/lib/source-db";
+import { readOakDestinationMetrics, searchContainerProfitCandidates, searchSourceContainerProfitRows } from "@/lib/source-db";
 import { listExpenseStandards } from "@/lib/system-db";
 
 export const dynamic = "force-dynamic";
 
 type ProfitResponse = {
-  rows: OakExportSource[];
+  rows: (OakExportSource & DestinationMetrics)[];
   totalCount: number;
   page: number;
   pageSize: number;
@@ -31,20 +32,20 @@ const profitGlobal = globalThis as typeof globalThis & {
 const responseCache: Map<string, { expiresAt: number; payload: ProfitResponse }> =
   profitGlobal.gngContainerProfitCache ?? (profitGlobal.gngContainerProfitCache = new Map());
 const CACHE_TTL_MS = 10 * 60 * 1000;
-type MetricRow = { sourceOrderId: number; netProfit: number | null; nonAmazonPct: number | null };
+type MetricRow = DestinationMetrics & { sourceOrderId: number; netProfit: number | null };
 const metricCache = createAsyncReadCache<MetricRow[]>({ ttlMs: CACHE_TTL_MS, maxEntries: 8 });
 
 async function priceMetrics(scope: Parameters<typeof searchContainerProfitCandidates>[0],
   standards: Awaited<ReturnType<typeof listExpenseStandards>>, needProfit: boolean, needPct: boolean, refresh: boolean) {
   const candidates = await searchContainerProfitCandidates(scope, needProfit);
-  const shares = needPct ? await readOakNonAmazonPcts(candidates.map(row => row.sourceOrderId)) : new Map();
+  const destinations = needPct ? await readOakDestinationMetrics(candidates.map(row => row.sourceOrderId)) : null;
   const metrics: MetricRow[] = [];
   // Discard each batch's detailed expense lines once its net values have been recorded.
   for (let offset = 0; offset < candidates.length; offset += 300) {
     const batch = candidates.slice(offset, offset + 300);
     const profits = needProfit ? await priceContainerRows(batch, standards, refresh && offset === 0) : null;
     batch.forEach(({sourceOrderId}, i) => metrics.push({
-      sourceOrderId, netProfit: profits?.[i].netProfit ?? null, nonAmazonPct: shares.get(sourceOrderId) ?? null
+      sourceOrderId, netProfit: profits?.[i].netProfit ?? null, ...(destinations?.get(sourceOrderId) ?? emptyDestinationMetrics)
     }));
   }
   return metrics;
@@ -79,15 +80,18 @@ export async function GET(request: Request) {
     }
 
     let sourceRows: Awaited<ReturnType<typeof searchSourceContainerProfitRows>>;
+    let pageMetrics: Map<number,DestinationMetrics> | undefined;
     let totalCount: number;
     if (hasProfitMetricQuery(metrics)) {
       const needProfit = metrics.sort === "netProfit" || metrics.netProfit.value !== "";
-      const needPct = metrics.sort === "nonAmazonPct" || metrics.nonAmazonPct.value !== "";
+      const needPct = needsDestinationMetrics(metrics);
       const index = await metricCache.read(JSON.stringify([scopeKey, needProfit, needPct]),
         () => priceMetrics(scope, expenseStandards, needProfit, needPct, forceRefresh), forceRefresh);
       const matches = applyProfitMetrics(index, metrics, row => row);
       totalCount = matches.length;
-      const pageIds = matches.slice((page - 1) * pageSize, page * pageSize).map(row => row.sourceOrderId);
+      const visible = matches.slice((page - 1) * pageSize, page * pageSize);
+      const pageIds = visible.map(row => row.sourceOrderId);
+      if (needPct) pageMetrics = new Map(visible.map(({sourceOrderId,netProfit,...values}) => [sourceOrderId,values]));
       const details = pageIds.length ? await searchSourceContainerProfitRows({
         ...scope, orderIds: pageIds, page: 1, pageSize
       }) : [];
@@ -97,11 +101,11 @@ export async function GET(request: Request) {
       sourceRows = await searchSourceContainerProfitRows({ ...scope, page, pageSize });
       totalCount = sourceRows[0]?.totalCount ?? 0;
     }
-    const [priced, shares] = await Promise.all([
+    const [priced, destinations] = await Promise.all([
       priceContainerRows(sourceRows, expenseStandards, forceRefresh),
-      readOakNonAmazonPcts(sourceRows.map(row => row.sourceOrderId))
+      pageMetrics ?? readOakDestinationMetrics(sourceRows.map(row => row.sourceOrderId))
     ]);
-    const rows = priced.map(row => ({ ...row, nonAmazonPct: shares.get(row.sourceOrderId) ?? null }));
+    const rows = priced.map(row => ({ ...row, ...(destinations.get(row.sourceOrderId) ?? emptyDestinationMetrics) }));
 
     const payload = {
       rows,

@@ -4,7 +4,8 @@ import {withSystemClient} from "@/lib/system-db";
 import {savBillingScope} from "@/lib/sav-order-scope";
 import {readSavDirectPricing, savDirectInputs} from "@/lib/sav-direct-price-db";
 import {directProfitRow, type SavDirectSource} from "@/lib/sav-direct-profit";
-import {readNonAmazonPcts} from "@/lib/container-destination-db";
+import {readDestinationMetrics} from "@/lib/container-destination-db";
+import {emptyDestinationMetrics} from "@/lib/container-destination-mix";
 
 export const dynamic="force-dynamic";
 const dateFields={pickup:"o.pickup_date",order:"o.order_date"} as const;
@@ -41,10 +42,10 @@ export async function GET(req:NextRequest){
         where ${savBillingScope} and o.operation_mode='direct_delivery'
         and ($1::date is null or ${col} >= $1::date) and ($2::date is null or ${col} < $2::date + 1)
         order by ${col} desc nulls last,o.order_id desc`,[from,to]);
-      const ids=orders.map(r=>r.id),inputs=await savDirectInputs(c,ids),pct=await readNonAmazonPcts(c,ids,"sav");
+      const ids=orders.map(r=>r.id),inputs=await savDirectInputs(c,ids),destinations=await readDestinationMetrics(c,ids,"sav");
       return orders.map(r=>{
         const {points,base,postcodes,share}=inputs(r.id);
-        return directProfitRow(r,points,rates,pct.get(r.id)??null,transfers,base,postcodes,share);
+        return directProfitRow(r,points,rates,destinations.get(r.id)??emptyDestinationMetrics,transfers,base,postcodes,share);
       });
     });
     return NextResponse.json({rows});
