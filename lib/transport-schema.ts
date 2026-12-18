@@ -11,6 +11,8 @@ export function appendTransportSchema(schemaQuery: (sql: string) => void) {
   `);
   schemaQuery("alter table oak_driver_imports add column if not exists period_from date");
   schemaQuery("alter table oak_driver_imports add column if not exists period_to date");
+  // The income list can retire a workbook without breaking historic accounting references.
+  schemaQuery("alter table oak_driver_imports add column if not exists income_archived_at timestamptz");
   schemaQuery(`
     create table if not exists oak_driver_tasks (
       id bigserial primary key,

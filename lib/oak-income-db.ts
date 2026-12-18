@@ -58,11 +58,12 @@ export async function readIncomeContext(client: PoolClient, selected: DriverTask
   const tasks = result.rows.map(taskFromRow);
   return { days: summarizeDriverTasks(tasks), reviews: await readIncomeReviews(client, tasks.map(task => task.id!)) };
 }
-export async function readRatedDriverTasks(client:PoolClient,range:{dateFrom:string;dateTo:string},vehicles:OakVehicle[],rules?:IncomeRule[]):Promise<DriverTask[]>{
+export async function readRatedDriverTasks(client:PoolClient,range:{dateFrom:string;dateTo:string;excludedImportIds?:number[]},vehicles:OakVehicle[],rules?:IncomeRule[]):Promise<DriverTask[]>{
   const tasks=(await client.query(`select t.id::text,t.import_id::int as "importId",t.driver_name as "driverName",t.sheet_name as "sheetName",
     t.work_date::text as "workDate",t.payee_type as "payeeType",t.section,t.source_row as "sourceRow",t.reference,t.nature,
     t.from_location as "fromLocation",t.to_location as "toLocation",t.miles::float8,t.notes,t.raw_cells as "rawCells",i.file_name as "fileName"
-    from oak_driver_tasks t join oak_driver_imports i on i.id=t.import_id where t.work_date between $1::date and $2::date order by t.work_date,t.id`,[range.dateFrom,range.dateTo])).rows as DriverTask[];
+    from oak_driver_tasks t join oak_driver_imports i on i.id=t.import_id where t.work_date between $1::date and $2::date
+      and t.import_id <> all($3::bigint[]) order by t.work_date,t.id`,[range.dateFrom,range.dateTo,range.excludedImportIds ?? []])).rows as DriverTask[];
   const reviews=await readIncomeReviews(client,tasks.map(task=>task.id!));
   const context=await readIncomeContext(client,tasks,reviews);
   const days=summarizeDriverTasks(tasks);

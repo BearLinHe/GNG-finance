@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildDriverIncomeRows,buildVehicleIncomeRows,summarizeVehicleIncome,incomeMapDays} from '../lib/oak-vehicle-income';
+import {buildDriverIncomeRows,buildVehicleIncomeRows,summarizeVehicleIncome,incomeMapDays,isArchivedIncomeWage} from '../lib/oak-vehicle-income';
 import {driverDirectory,effectiveDriverTimelines} from '../lib/oak-driver-accounting';
 import {incomeActivityGaps} from '../lib/oak-income-coverage';
 import {calculateDatedVehicleAccounting,type VehicleAmount} from '../lib/oak-vehicle-amounts';
@@ -12,6 +12,18 @@ const task=(id='1',date=range.dateFrom):DriverTask=>({id,importId:1,driverName:v
 const record=(category:VehicleAmount['category'],amount:number,dates=range):VehicleAmount=>({id:category,category,vehicleId:vehicle.id,amount,...dates,note:'confirmed',payeeType:category==='labor'?'driver':null,version:1,updatedAt:'2026-11-03',requestKey:`key-${category}`,sourceReviewId:null});
 const rule={id:1,name:'TCY1 company revenue',workLabel:'TCY1',amount:440,fromLocation:null,toLocation:null,billingBasis:'trip' as const,validFrom:null,validTo:null,active:true};
 const rated=(tasks:DriverTask[])=>priceDriverDays(summarizeDriverTasks(tasks),[rule],[]).flatMap(day=>day.tasks);
+test('retired weekly uploads suppress only their own income gap, not payroll or unrelated workbooks',()=>{
+ const archived=[{id:3,fileHash:'hash',fileName:'week.xlsx',...range}];
+ const payroll={fileName:'week.xlsx',fileHash:'revised',sheetName:'Original',candidate:{id:'x',label:'check',amount:700,cells:[]},originalAmount:700,confirmedAmount:700,warnings:[],note:''};
+ const wage={...record('labor',700),payroll};
+ assert.equal(isArchivedIncomeWage(wage,archived),true);
+ assert.equal(isArchivedIncomeWage({...wage,payroll:{...payroll,fileName:'renamed.xlsx',fileHash:'hash'}},archived),true);
+ assert.equal(isArchivedIncomeWage({...wage,dateFrom:'2026-11-07',dateTo:'2026-11-13'},archived),false);
+ assert.equal(isArchivedIncomeWage({...wage,payroll:{...payroll,fileName:'other.xlsx'}},archived),false);
+ assert.equal(isArchivedIncomeWage(record('income',600),archived),false);
+ assert.equal(isArchivedIncomeWage(wage,[]),false);
+ assert.equal(incomeActivityGaps([wage],[],range).length,1);
+});
 test('driver work revenue follows the person across 2109, 77 and 3033 regardless of vehicle overrides or missing assignments',()=>{
  const tasks=rated(['2026-08-31','2026-09-01','2026-10-20','2026-10-21'].map((d,i)=>({...task(String(i+1),d),driverName:['David Gao','David高','David Gao','刘嘉耀'][i]})));
  const rows=buildDriverIncomeRows(oakVehicleSeeds,tasks,[record('income',9000)],{dateFrom:'2026-08-01',dateTo:'2026-10-31'},[],'asc',driverDirectory(oakVehicleSeeds,[]),effectiveDriverTimelines([],oakVehicleSeeds));

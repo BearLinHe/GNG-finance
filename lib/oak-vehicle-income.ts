@@ -8,6 +8,17 @@ import {driverDirectory,type DriverTimeline,type DriverChoice} from './oak-drive
 export const vehicleIncomeStatuses=['auto','reviewed','pending','included','replaced','manual','unlinked'] as const;
 export type VehicleIncomeStatus=typeof vehicleIncomeStatuses[number];
 export type VehicleIncomeDateOrder='asc'|'desc';
+export type ArchivedIncomeWorkbook = {
+  id:number; fileHash:string; fileName:string; dateFrom:string|null; dateTo:string|null;
+};
+
+// A revised payroll file may have a different hash but the same workbook name and week.
+export function isArchivedIncomeWage(record:VehicleAmount, archived:ArchivedIncomeWorkbook[]) {
+  const payroll=record.payroll;
+  if(record.category!=='labor'||!payroll)return false;
+  return archived.some(batch=>batch.fileHash===payroll.fileHash ||
+    (batch.fileName===payroll.fileName && batch.dateFrom===record.dateFrom && batch.dateTo===record.dateTo));
+}
 export const vehicleIncomeStatusLabels:Record<VehicleIncomeStatus,string>={auto:'自动计价',reviewed:'人工核定',pending:'待审核',included:'已含整趟',replaced:'周期收入覆盖',manual:'周期核定',unlinked:'未关联车辆'};
 export type VehicleIncomeRow={id:string;vehicleId:string|null;driverKey?:string|null;driverName:string;vehicleNumber:string|null;dateFrom:string;dateTo:string;
   label:string;reference:string;fromLocation:string|null;toLocation:string|null;amount:number|null;originalAmount:number|null;
