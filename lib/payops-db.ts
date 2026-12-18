@@ -14,13 +14,18 @@ export function departmentCodes(site: Site): string[] {
   return [code];
 }
 
-async function queryReport(client: PoolClient, site: Site, start: string | null): Promise<PayopsReport> {
+type Department = {id: string; code: string};
+
+async function department(client: PoolClient, site: Site) {
   const departments = await client.query<{id: string; code: string}>(
     'select id::text, code from ops.departments where code = any($1::text[])', [departmentCodes(site)]);
   if (departments.rowCount !== 1) {
     throw new PayopsError(departments.rowCount ? 'PayOps 同时有 CA 和 OAK，请指定 OAK 部门代码' : `PayOps 未匹配 ${site} 部门`, 409);
   }
-  const {id, code} = departments.rows[0];
+  return departments.rows[0];
+}
+
+async function queryReport(client: PoolClient, {id, code}: Department, start: string | null): Promise<PayopsReport> {
   const periods = (await client.query<VehicleRange>(`
     select distinct s.period_start::text as "dateFrom", s.period_end::text as "dateTo"
     from pay.payroll_statements s join ops.drivers d on d.id=s.driver_id
@@ -51,7 +56,8 @@ async function queryReport(client: PoolClient, site: Site, start: string | null)
   return report;
 }
 
-export async function readPayops(site: Site, request: Request, start: string | null) {
+export async function withPayopsRead<T>(site: Site, request: Request, start: string | null,
+  read: (client: PoolClient, dept: Department, start: string | null) => Promise<T>) {
   await checkPayopsAccess(request, site);
   if (start && !/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new PayopsError('工资周期无效');
   if (!pool) {
@@ -67,10 +73,14 @@ export async function readPayops(site: Site, request: Request, start: string | n
     await client.query('begin isolation level repeatable read read only');
     const { rows } = await client.query<{transaction_read_only: string}>('show transaction_read_only');
     if (rows[0]?.transaction_read_only !== 'on') throw new PayopsError('PayOps 连接未启用只读，已停止查询', 503);
-    return await queryReport(client, site, start);
+    return await read(client, await department(client, site), start);
   } finally {
     try { await client.query('rollback'); }
     catch { discard = true; }
     client.release(discard);
   }
+}
+
+export function readPayops(site: Site, request: Request, start: string | null) {
+  return withPayopsRead(site, request, start, queryReport);
 }

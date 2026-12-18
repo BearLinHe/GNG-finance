@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { transportSite } from '@/lib/transport-db';
 import { readPayops } from '@/lib/payops-db';
+import { readPayopsWork } from '@/lib/payops-work-db';
 import { payopsConfigured, PayopsError } from '@/lib/payops-access';
 import { payopsEligible } from '@/lib/payops';
 import { readDriverAccounting } from '@/lib/oak-driver-accounting-db';
@@ -14,7 +15,9 @@ export async function GET(request: Request) {
   if (params.get('check') === '1') {
     return NextResponse.json({ configured: payopsConfigured() }, { headers });
   }
+  const work = params.get('view') === 'work';
   try {
+    if (work) return NextResponse.json(await readPayopsWork(request, params.get('period')), { headers });
     const data = await readPayops(transportSite(), request, params.get('period'));
     const id = params.get('preview');
     if (id) {
@@ -27,7 +30,8 @@ export async function GET(request: Request) {
     return NextResponse.json(data, { headers });
   } catch (error) {
     const status = error instanceof PayopsError ? error.status : error instanceof IncomeInputError ? 409 : 502;
-    const message = error instanceof PayopsError || error instanceof IncomeInputError ? error.message : '工资核算读取失败，请检查数据源和只读权限';
+    const message = error instanceof PayopsError || error instanceof IncomeInputError ? error.message :
+      work ? '读取每周工单或收入标准失败，请检查数据源和只读权限' : '工资核算读取失败，请检查数据源和只读权限';
     const workspace = error instanceof PayopsError ? error.workspace : undefined;
     return NextResponse.json({ error: message, workspace }, { status, headers });
   }

@@ -30,6 +30,7 @@ export async function checkPayopsAccess(request: Request, site: 'OAK' | 'SAV') {
         probe.headers.get('location')?.startsWith('https://vercel.com/sso-api?')) return;
   }
   if (host === VERCEL_URL) throw new PayopsError('未能确认 Vercel 站点保护，请检查部署设置后重试', 403);
-  const workspace = `https://${VERCEL_URL}/?module=${site.toLowerCase()}-transport&oakView=labor&payops=1`;
+  const work = new URL(request.url).searchParams.get('view') === 'work';
+  const workspace = `https://${VERCEL_URL}/?module=${site.toLowerCase()}-transport&${work ? 'oakView=income&payops=work' : 'oakView=labor&payops=1'}`;
   throw new PayopsError('请从受保护的财务站打开工资单', 403, workspace);
 }

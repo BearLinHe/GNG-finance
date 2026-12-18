@@ -93,6 +93,9 @@ test('public aliases hand off to the protected fleet view; no credentials are se
       protectedSite = false;
       await assert.rejects(checkPayopsAccess(request(alias), site), (e:unknown) => e instanceof PayopsError &&
         e.status === 403 && e.workspace === `https://${deployment}/?module=${site.toLowerCase()}-transport&oakView=labor&payops=1`);
+      const work = new Request('https://' + alias + '/?view=work', {headers:{host:alias}});
+      await assert.rejects(checkPayopsAccess(work, site), (e:unknown) => e instanceof PayopsError &&
+        e.status === 403 && e.workspace === `https://${deployment}/?module=${site.toLowerCase()}-transport&oakView=income&payops=work`);
       await assert.rejects(checkPayopsAccess(request(deployment), site), {status:403, workspace:undefined});
       protectedSite = true;
       await checkPayopsAccess(request(deployment), site);

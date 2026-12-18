@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Database, ExternalLink, RefreshCw, X } from 'lucide-react';
+import { ChevronDown, ClipboardList, Database, ExternalLink, RefreshCw, X } from 'lucide-react';
 import { payopsEligible, payopsStatuses, payopsTotal, type PayopsReport, type PayopsStatement } from '@/lib/payops';
 import { IncomeDialog, incomeMoney, json } from './oak-income-controls';
 import { useTransport } from './transport-context';
+import PayopsWorkDialog from './transport-payops-work';
 import styles from './transport-payops.module.css';
 
 const labels = { income:'作业收入', labor:'工资', fuel:'油费', insurance:'保险', maintenance:'维修费', other:'其他费用' } as const;
@@ -37,6 +38,7 @@ function PayrollDialog({ close }: {close: () => void}) {
   const [status, setStatus] = useState('');
   const pending = useRef<AbortController>();
   const [expanded, setExpanded] = useState('');
+  const [work, setWork] = useState(false);
   const clearPreview = useCallback(() => setReport(data => data?.preview ? { ...data, preview: undefined } : data), []);
   const read = useCallback(async (period = '', preview = '') => {
     pending.current?.abort();
@@ -81,6 +83,7 @@ function PayrollDialog({ close }: {close: () => void}) {
     (row.name + ' ' + row.trucks).toLowerCase().includes(search.trim().toLowerCase()));
   const confirmed = rows.filter(row => row.status === 'DONE');
   const sum = (list: PayopsStatement[]) => incomeMoney(payopsTotal(list.map(row => row.amount)));
+  if (work) return <PayopsWorkDialog initialWeek={start} close={()=>setWork(false)}/>;
   return <IncomeDialog title={site + ' · PayOps 司机工资'} busy={false} wide={!!report} onClose={close}>
     {!report ? <div className="oak-income-form" aria-busy={busy}>
       <div className="oak-income-fields">
@@ -100,6 +103,7 @@ function PayrollDialog({ close }: {close: () => void}) {
           <option value="">全部状态</option>{Object.entries(payopsStatuses).map(([value,label])=><option key={value} value={value}>{label}</option>)}
         </select>
         <button title="重新读取 PayOps" className="icon-button" disabled={busy} onClick={()=>void read(start)}><RefreshCw size={15}/></button>
+        <button className="button ghost" disabled={busy} onClick={()=>setWork(true)}><ClipboardList size={15}/>每周工单</button>
         {link}
       </div>
       {error && <div role="alert" className="error">{error}</div>}
@@ -142,18 +146,21 @@ function Statement({row, expanded, toggle, busy, preview}: {
   </>;
 }
 
-export default function TransportPayops({ disabled }: {disabled: boolean}) {
+export default function TransportPayops({ disabled, work = false }: {disabled: boolean; work?: boolean}) {
   const { site } = useTransport();
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (url.searchParams.get('payops') !== '1') return;
+    if (url.searchParams.get('payops') !== (work ? 'work' : '1')) return;
     url.searchParams.delete('payops');
     window.history.replaceState(window.history.state, '', url);
     setOpen(true);
-  }, []);
+  }, [work]);
   return <>
-    <button className="button ghost" disabled={disabled} onClick={()=>setOpen(true)}><Database size={15}/>PayOps 工资</button>
-    {open && createPortal(<PayrollDialog key={site} close={()=>setOpen(false)}/>,document.body)}
+    <button className="button ghost" disabled={disabled} onClick={()=>setOpen(true)}>
+      {work ? <><ClipboardList size={15}/>每周工单</> : <><Database size={15}/>PayOps 工资</>}
+    </button>
+    {open && createPortal(work ? <PayopsWorkDialog key={site} close={()=>setOpen(false)}/> :
+      <PayrollDialog key={site} close={()=>setOpen(false)}/>,document.body)}
   </>;
 }
