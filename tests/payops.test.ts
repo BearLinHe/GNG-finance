@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Pool } from 'pg';
 import { driverProfit, driverDirectory, type DriverTimeline } from '../lib/oak-driver-accounting';
 import { payopsAmount, payopsEligible, payopsTotal, type PayopsStatement } from '../lib/payops';
-import { departmentCodes } from '../lib/payops-db';
-import { checkPayopsAccess, payopsConfigured, PayopsError } from '../lib/payops-access';
+import { departmentCodes, readPayops } from '../lib/payops-db';
+import { checkPayrollAccess, payopsConfigured, PayopsError } from '../lib/payops-access';
+import { readPayopsWork } from '../lib/payops-work-db';
+import { runSavTransport } from '../lib/transport-db';
 import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
 import type { ProfitSettlement } from '../lib/oak-period-profit';
 
@@ -59,11 +62,12 @@ test('local payroll needs only a server connection and keeps OAK and SAV separat
   const request = new Request('http://localhost/api/oak-payops', {headers:{host:'localhost'}});
   try {
     assert.equal(payopsConfigured(), false);
-    await assert.rejects(checkPayopsAccess(request,'OAK'), {status:503, message:/只读数据库连接/});
+    await assert.rejects(readPayops('OAK',request,null), {status:503, message:/只读数据库连接/});
+    await assert.rejects(readPayopsWork(null), {status:503, message:/只读数据库连接/});
     process.env.PAYOPS_DATABASE_URL='postgresql://localhost/test';
     assert.equal(payopsConfigured(), true);
-    await checkPayopsAccess(request,'OAK');
-    await checkPayopsAccess(request,'SAV');
+    await checkPayrollAccess(request,'OAK');
+    await checkPayrollAccess(request,'SAV');
     assert.deepEqual(departmentCodes('SAV'),['SAV']);
     assert.deepEqual(departmentCodes('OAK'),['OAK','CA']);
     process.env.PAYOPS_OAK_DEPARTMENT='SAV';
@@ -71,7 +75,39 @@ test('local payroll needs only a server connection and keeps OAK and SAV separat
   } finally { process.env = before; }
 });
 
-test('public aliases hand off to the protected fleet view; no credentials are sent to the check', async t => {
+test('weekly work reads only trips for the selected department, without a Vercel handoff', async t => {
+  const before = process.env;
+  process.env = { NODE_ENV:'production', VERCEL:'1', PAYOPS_DATABASE_URL:'postgresql://localhost/test' };
+  const probe = t.mock.method(globalThis, 'fetch', async () => new Response());
+  const departments: string[][] = [];
+  const queries: string[] = [];
+  t.mock.method(Pool.prototype, 'connect', async () => ({
+    query: async (sql:string, args:unknown[]) => {
+      queries.push(sql);
+      if (sql === 'show transaction_read_only') return {rows:[{transaction_read_only:'on'}]};
+      if (sql.includes('ops.departments')) {
+        departments.push(args[0] as string[]);
+        return {rowCount:1, rows:[{id:'1'}]};
+      }
+      return {rows:[]};
+    },
+    release: () => {}
+  }));
+  try {
+    await assert.rejects(readPayopsWork('invalid'), {status:400});
+    const empty = {periods:[],period:null,drivers:[],hasStandards:false};
+    assert.deepEqual(await readPayopsWork(null), empty);
+    assert.deepEqual(await runSavTransport(()=>readPayopsWork(null)), empty);
+    assert.deepEqual(departments, [['OAK','CA'],['SAV']]);
+    assert.equal(queries.filter(q=>q.includes('pay.trips')).length, 2);
+    assert.equal(queries.filter(q=>q.includes('payroll_statements')).length, 0);
+    assert.equal(queries.filter(q=>q==='begin isolation level repeatable read read only').length, 2);
+    assert.equal(queries.filter(q=>q==='rollback').length, 2);
+    assert.equal(probe.mock.callCount(), 0);
+  } finally { process.env = before; }
+});
+
+test('payroll always requires protected access, even if the request claims to be for work', async t => {
   const before = process.env;
   const deployment = 'finance-test.vercel.app';
   const alias = 'finance.example.com';
@@ -91,19 +127,19 @@ test('public aliases hand off to the protected fleet view; no credentials are se
   try {
     for (const site of ['OAK','SAV'] as const) {
       protectedSite = false;
-      await assert.rejects(checkPayopsAccess(request(alias), site), (e:unknown) => e instanceof PayopsError &&
+      await assert.rejects(readPayops(site, request(alias), null), (e:unknown) => e instanceof PayopsError &&
         e.status === 403 && e.workspace === `https://${deployment}/?module=${site.toLowerCase()}-transport&oakView=labor&payops=1`);
       const work = new Request('https://' + alias + '/?view=work', {headers:{host:alias}});
-      await assert.rejects(checkPayopsAccess(work, site), (e:unknown) => e instanceof PayopsError &&
-        e.status === 403 && e.workspace === `https://${deployment}/?module=${site.toLowerCase()}-transport&oakView=income&payops=work`);
-      await assert.rejects(checkPayopsAccess(request(deployment), site), {status:403, workspace:undefined});
+      await assert.rejects(readPayops(site, work, null), (e:unknown) => e instanceof PayopsError &&
+        e.status === 403 && e.workspace === `https://${deployment}/?module=${site.toLowerCase()}-transport&oakView=labor&payops=1`);
+      await assert.rejects(checkPayrollAccess(request(deployment), site), {status:403, workspace:undefined});
       protectedSite = true;
-      await checkPayopsAccess(request(deployment), site);
+      await checkPayrollAccess(request(deployment), site);
       const path = site === 'OAK' ? 'oak-payops' : 'sav-transport/payops';
       assert.equal(calls.at(-1), `https://${deployment}/api/${path}?check=1`);
     }
     const count = calls.length;
-    await assert.rejects(checkPayopsAccess(request('other.example.com'), 'SAV'), {status:403});
+    await assert.rejects(checkPayrollAccess(request('other.example.com'), 'SAV'), {status:403});
     assert.equal(calls.length, count);
   } finally { process.env = before; }
 });

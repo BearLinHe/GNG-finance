@@ -41,13 +41,6 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
     const params = new URLSearchParams({view:'work', period:week});
     (async () => {
       const response = await fetch(api+'payops?'+params, {signal, cache:'no-store', redirect:'error'});
-      if (response.status === 403) {
-        const {workspace, error} = await response.json();
-        if (signal.aborted) return;
-        if (!workspace || new URL(workspace).origin === window.location.origin) throw Error(error || '无法打开每周工单');
-        window.location.assign(workspace);
-        return;
-      }
       const next = await json<WorkReport>(response);
       if (!signal.aborted) setReport(next);
     })().catch(err => {

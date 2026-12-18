@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from 'pg';
-import { checkPayopsAccess, PayopsError } from './payops-access';
+import { checkPayrollAccess, payopsConfigured, PayopsError } from './payops-access';
 import { payopsAmount, payopsStatuses, type PayopsReport, type PayopsStatement } from './payops';
 import type { VehicleRange } from './oak-vehicle-accounting';
 
@@ -56,10 +56,10 @@ async function queryReport(client: PoolClient, {id, code}: Department, start: st
   return report;
 }
 
-export async function withPayopsRead<T>(site: Site, request: Request, start: string | null,
+export async function withPayopsRead<T>(site: Site, start: string | null,
   read: (client: PoolClient, dept: Department, start: string | null) => Promise<T>) {
-  await checkPayopsAccess(request, site);
-  if (start && !/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new PayopsError('工资周期无效');
+  if (!payopsConfigured()) throw new PayopsError(`${site} 尚未配置 PayOps 只读数据库连接`, 503);
+  if (start && !/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new PayopsError('周期无效');
   if (!pool) {
     const config = { connectionString: process.env.PAYOPS_DATABASE_URL, max: 2, idleTimeoutMillis: 10000,
       options: '-c default_transaction_read_only=on', enableChannelBinding: true,
@@ -81,6 +81,8 @@ export async function withPayopsRead<T>(site: Site, request: Request, start: str
   }
 }
 
-export function readPayops(site: Site, request: Request, start: string | null) {
-  return withPayopsRead(site, request, start, queryReport);
+export async function readPayops(site: Site, request: Request, start: string | null) {
+  // Gate the payroll query itself, regardless of the URL's view or preview parameters.
+  await checkPayrollAccess(request, site);
+  return withPayopsRead(site, start, queryReport);
 }

@@ -31,9 +31,9 @@ async function freightReferences(client: PoolClient, site: 'OAK' | 'SAV', range:
   return result.rows;
 }
 
-export async function readPayopsWork(request: Request, start: string | null): Promise<WorkReport> {
+export async function readPayopsWork(start: string | null): Promise<WorkReport> {
   const site = transportSite();
-  const {periods, period, legs} = await withPayopsRead(site, request, start, async (client, dept) => {
+  const {periods, period, legs} = await withPayopsRead(site, start, async (client, dept) => {
     // Saturday through Friday, based on actual work even if payroll was moved to another week.
     const {rows: periods} = await client.query<VehicleRange>(`
       select week_start::text as "dateFrom", (week_start + 6)::text as "dateTo" from (

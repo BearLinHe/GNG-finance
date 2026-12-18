@@ -8,7 +8,7 @@ import { readDriverAccounting } from '@/lib/oak-driver-accounting-db';
 import { IncomeInputError } from '@/lib/oak-income-db';
 
 export const dynamic = 'force-dynamic';
-const headers = { 'Cache-Control': 'private, no-store' };
+const headers = { 'Cache-Control': 'private, no-store', 'Cross-Origin-Resource-Policy': 'same-origin' };
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
@@ -17,7 +17,10 @@ export async function GET(request: Request) {
   }
   const work = params.get('view') === 'work';
   try {
-    if (work) return NextResponse.json(await readPayopsWork(request, params.get('period')), { headers });
+    if (work) {
+      if (params.has('preview')) throw new PayopsError('每周工单不支持工资试算');
+      return NextResponse.json(await readPayopsWork(params.get('period')), { headers });
+    }
     const data = await readPayops(transportSite(), request, params.get('period'));
     const id = params.get('preview');
     if (id) {

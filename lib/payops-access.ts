@@ -10,8 +10,7 @@ export function payopsConfigured() {
 
 // Standard Vercel protection can cover the deployment URL but not the public
 // production alias. Probe the non-data endpoint without the visitor's cookies.
-export async function checkPayopsAccess(request: Request, site: 'OAK' | 'SAV') {
-  if (!payopsConfigured()) throw new PayopsError(`${site} 尚未配置 PayOps 只读数据库连接`, 503);
+export async function checkPayrollAccess(request: Request, site: 'OAK' | 'SAV') {
   const { VERCEL, VERCEL_URL, VERCEL_PROJECT_PRODUCTION_URL } = process.env;
   const host = request.headers.get('host');
   if (VERCEL !== '1') {
@@ -30,7 +29,6 @@ export async function checkPayopsAccess(request: Request, site: 'OAK' | 'SAV') {
         probe.headers.get('location')?.startsWith('https://vercel.com/sso-api?')) return;
   }
   if (host === VERCEL_URL) throw new PayopsError('未能确认 Vercel 站点保护，请检查部署设置后重试', 403);
-  const work = new URL(request.url).searchParams.get('view') === 'work';
-  const workspace = `https://${VERCEL_URL}/?module=${site.toLowerCase()}-transport&${work ? 'oakView=income&payops=work' : 'oakView=labor&payops=1'}`;
+  const workspace = `https://${VERCEL_URL}/?module=${site.toLowerCase()}-transport&oakView=labor&payops=1`;
   throw new PayopsError('请从受保护的财务站打开工资单', 403, workspace);
 }
