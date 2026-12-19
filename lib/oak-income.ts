@@ -226,6 +226,13 @@ function priceR001Trip([anchor, ...legs]: RatedTask[], rule: IncomeRule) {
   } satisfies Partial<TaskIncome>);
 }
 
+export function matchesIncomeRule(rule: IncomeRule, task: DriverTask, workLabel: string) {
+  return rule.active && normalizeIncomeWork(rule.workLabel) === normalizeIncomeWork(workLabel)
+    && (!rule.fromLocation || normalizeIncomeText(rule.fromLocation) === normalizeIncomeText(task.fromLocation))
+    && (!rule.toLocation || normalizeIncomeText(rule.toLocation) === normalizeIncomeText(task.toLocation))
+    && (!rule.validFrom || task.workDate >= rule.validFrom) && (!rule.validTo || task.workDate <= rule.validTo);
+}
+
 export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews: IncomeReview[], vehicles: OakVehicle[] = [], site: "OAK" | "SAV" = "OAK"): DriverDay[] {
   const byReview = new Map(reviews.map(review => [review.taskId, review]));
   const tasks = days.flatMap(day => day.tasks).map(task => {
@@ -242,10 +249,7 @@ export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews:
     } else if (!workLabel) {
       income.basis = "原表未注明作业类型，需核对作业";
     } else {
-      const matches = rules.filter(rule => rule.active && normalizeIncomeWork(rule.workLabel) === normalizeIncomeWork(workLabel)
-        && (!rule.fromLocation || normalizeIncomeText(rule.fromLocation) === normalizeIncomeText(task.fromLocation))
-        && (!rule.toLocation || normalizeIncomeText(rule.toLocation) === normalizeIncomeText(task.toLocation))
-        && (!rule.validFrom || task.workDate >= rule.validFrom) && (!rule.validTo || task.workDate <= rule.validTo));
+      const matches = rules.filter(rule => matchesIncomeRule(rule, task, workLabel));
       const specificity = (rule: IncomeRule) => Number(Boolean(rule.fromLocation)) + Number(Boolean(rule.toLocation));
       const bestScore = Math.max(-1, ...matches.map(specificity));
       const best = matches.filter(rule => specificity(rule) === bestScore);

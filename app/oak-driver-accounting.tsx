@@ -179,7 +179,7 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
         if (selected) setQuery({ ...query, ...selected });
       }}>
         <option value="" disabled>{initializing && loading ? '读取中…' : '自定义日期'}</option>
-        {periods.map(p => <option key={p.dateFrom} value={p.dateFrom}>{p.dateFrom} 至 {p.dateTo}</option>)}
+        {[...periods].sort((a,b) => a.dateFrom.localeCompare(b.dateFrom)).map(p => <option key={p.dateFrom} value={p.dateFrom}>{p.dateFrom} 至 {p.dateTo}</option>)}
       </select></label>
       <label>核算开始<input type="date" required max={query.dateTo || undefined} value={query.dateFrom} onChange={e => setQuery({ ...query, dateFrom: e.target.value })}/></label>
       <label>核算结束<input type="date" required min={query.dateFrom || undefined} value={query.dateTo} onChange={e => setQuery({ ...query, dateTo: e.target.value })}/></label>

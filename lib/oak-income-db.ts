@@ -80,7 +80,7 @@ export async function listIncomeRules() {
   return withTransportClient(async client => {
     const rules = await readIncomeRules(client);
     const labels = await client.query(`select distinct btrim(nature) as label from oak_driver_tasks where nullif(btrim(nature), '') is not null order by label`);
-    return { rules, workLabels: [...new Set([...labels.rows.map(row => String(row.label)), "提柜", "还柜", "空车", "带车架", "挪柜"])] };
+    return { rules, workLabels: [...new Set([...labels.rows.map(row => String(row.label)), "送仓", "提货", "提柜", "还柜", "带空柜", "空车", "带车架", "挪柜"])] };
   });
 }
 export async function saveIncomeRule(id: string | null, value: unknown) {

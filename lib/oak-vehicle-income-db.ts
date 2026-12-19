@@ -26,14 +26,16 @@ export async function listVehicleIncome(params:URLSearchParams):Promise<VehicleI
     const bounds=(await client.query(`select min(date_from)::text as "dateFrom",max(date_to)::text as "dateTo" from (
       select min(work_date) as date_from,max(work_date) as date_to from oak_driver_tasks t
       join oak_driver_imports i on t.import_id=i.id where i.income_archived_at is null
-      union all select min(date_from),max(date_to) from oak_vehicle_amounts where category='income' and voided_at is null) a`)).rows[0];
+      union all select min(date_from),max(date_to) from oak_vehicle_amounts where category='income' and voided_at is null
+      union all select min(week_start),max(week_start)+6 from oak_payops_work_postings where $1::boolean) a`,[!!roster])).rows[0];
     const today=new Intl.DateTimeFormat('en-CA',{timeZone:transportTimeZone(),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const scope=range||{dateFrom:bounds.dateFrom||today,dateTo:bounds.dateTo||today};
-    const {tasks,amounts,sources}=await readActiveDriverLedger(client,vehicles,scope);
     const directory=roster?payopsDriverDirectory(vehicles,roster,transportSite()):null;
+    const {tasks,amounts,sources}=await readActiveDriverLedger(client,vehicles,scope,directory?.keyFor);
     const key=params.get('driverKey')||'';
     const selected=directory?.drivers.find(d=>d.key===key);
     // Keep the map on an old task accessible without adding its driver to the current roster.
-    const mapTasks=params.get('days')==='1'&&directory?tasks.filter(t=>directory.keyFor(t.driverName)===key):[];
+    const mapTasks=params.get('days')==='1'&&directory?tasks.filter(t=>t.postedWork
+      ? t.postedWork.driverId===directory.driverIds.get(key) : directory.keyFor(t.driverName)===key):[];
     if(key&&!selected&&!mapTasks.length)throw new IncomeInputError('未找到该司机');
     let rows=directory?buildDriverIncomeRows(vehicles,tasks,amounts,scope,sources,dateOrder,directory,await getTimelines(client,vehicles)).filter(r=>!key||r.driverKey===key)
       :buildVehicleIncomeRows(vehicles,tasks,amounts,scope,sources,dateOrder).filter(row=>!vehicleId||row.vehicleId===vehicleId);

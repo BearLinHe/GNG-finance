@@ -5,7 +5,7 @@ import type {VehicleRange} from './oak-vehicle-accounting';
 import {incomeActivityGaps,type IncomeActivitySource} from './oak-income-coverage';
 import {driverDirectory,type DriverTimeline,type DriverChoice} from './oak-driver-accounting';
 
-export const vehicleIncomeStatuses=['auto','reviewed','pending','included','replaced','manual','unlinked'] as const;
+export const vehicleIncomeStatuses=['auto','reviewed','posted','pending','included','replaced','manual','unlinked'] as const;
 export type VehicleIncomeStatus=typeof vehicleIncomeStatuses[number];
 export type VehicleIncomeDateOrder='asc'|'desc';
 export type ArchivedIncomeWorkbook = {
@@ -19,7 +19,7 @@ export function isArchivedIncomeWage(record:Pick<VehicleAmount,'category'|'payro
   return archived.some(batch=>batch.fileHash===payroll.fileHash ||
     (batch.fileName===payroll.fileName && batch.dateFrom===record.dateFrom && batch.dateTo===record.dateTo));
 }
-export const vehicleIncomeStatusLabels:Record<VehicleIncomeStatus,string>={auto:'自动计价',reviewed:'人工核定',pending:'待审核',included:'已含整趟',replaced:'周期收入覆盖',manual:'周期核定',unlinked:'未关联车辆'};
+export const vehicleIncomeStatusLabels:Record<VehicleIncomeStatus,string>={auto:'自动计价',reviewed:'人工核定',posted:'已入账',pending:'待审核',included:'已含整趟',replaced:'周期收入覆盖',manual:'周期核定',unlinked:'未关联车辆'};
 export type VehicleIncomeRow={id:string;vehicleId:string|null;driverKey?:string|null;driverName:string;vehicleNumber:string|null;dateFrom:string;dateTo:string;
   label:string;reference:string;fromLocation:string|null;toLocation:string|null;amount:number|null;originalAmount:number|null;
   status:VehicleIncomeStatus;basis:string;task?:DriverTask;day?:DriverDay;record?:VehicleAmount;activityGap?:boolean;payrollPeriod?:VehicleRange};
@@ -57,12 +57,20 @@ export function buildVehicleIncomeRows(vehicles:OakVehicle[],tasks:DriverTask[],
   return rows.sort((a,b)=>(dateOrder==='asc'?1:-1)*a.dateFrom.localeCompare(b.dateFrom)
     ||a.driverName.localeCompare(b.driverName,'zh-CN')||a.id.localeCompare(b.id,undefined,{numeric:true}));
 }
-export function buildDriverIncomeRows(vehicles:OakVehicle[],tasks:DriverTask[],records:VehicleAmount[],range:VehicleRange,sources:IncomeActivitySource[],dateOrder:VehicleIncomeDateOrder,directory:ReturnType<typeof driverDirectory>,timelines:DriverTimeline[]){
+export function buildDriverIncomeRows(vehicles:OakVehicle[],tasks:DriverTask[],records:VehicleAmount[],range:VehicleRange,sources:IncomeActivitySource[],dateOrder:VehicleIncomeDateOrder,directory:ReturnType<typeof driverDirectory> & {driverIds?:Map<string,string>},timelines:DriverTimeline[]){
   const wages=records.filter(r=>r.category==='labor');
   const wageNames=new Map(wages.map(r=>['gap-'+r.id,r.payroll?.sheetName]));
   const profiles=new Map(directory.drivers.map(d=>[d.key,d.name]));
   const fleet=new Map(vehicles.map(v=>[v.id,v]));
+  const driverKeys=new Map(Array.from(directory.driverIds ?? [], ([key,id])=>[id,key]));
   return buildVehicleIncomeRows(vehicles,tasks,wages,range,sources,dateOrder).map(row=>{
+    if(row.task?.postedWork){
+      const {driverId,truck}=row.task.postedWork;
+      const income=row.task.income!;
+      const status:VehicleIncomeStatus=income.status==='included'?'included':'posted';
+      return {...row,driverKey:driverKeys.get(driverId)??null,driverName:row.task.driverName,
+        vehicleId:null,vehicleNumber:truck,status,amount:income.amount,basis:income.basis};
+    }
     const source=row.task?.driverName??wageNames.get(row.id)??'';
     const key=directory.keyFor(source),name=key&&profiles.get(key)||source;
     const uses=timelines.find(t=>t.driverKey===key)?.uses.filter(u=>(!u.dateFrom||u.dateFrom<=row.dateFrom)&&(!u.dateTo||u.dateTo>=row.dateTo));

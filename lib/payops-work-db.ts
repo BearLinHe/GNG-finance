@@ -1,10 +1,13 @@
 import type { PoolClient } from 'pg';
-import { readIncomeRules } from './oak-income-db';
+import { incomeId, IncomeInputError, readIncomeRules } from './oak-income-db';
+import { incomeAmount, incomeText } from './oak-income';
+import { settlementWeek, workflowDate } from './oak-workflow';
+import { driverDirectory } from './oak-driver-accounting';
 import type { VehicleRange } from './oak-vehicle-accounting';
 import type { OakVehicle } from './oak-vehicles';
 import { PayopsError } from './payops-access';
 import { queryPayopsDrivers, withPayopsRead } from './payops-db';
-import { weeklyDriverWork, type WorkFreight, type WorkLeg, type WorkReport } from './payops-work';
+import { weeklyDriverWork, withPostedWork, type WorkFreight, type WorkLeg, type WorkPosting, type WorkPrice, type WorkReport } from './payops-work';
 import { transportSite, withTransportClient } from './transport-db';
 import { truck } from './warehouse-freight-plan';
 
@@ -81,6 +84,27 @@ export async function readDriverWorkScope(requested?: VehicleRange) {
   }
 }
 
+export async function readWorkPrices(client: PoolClient, legs: WorkLeg[]) {
+  if (!legs.length || !(await client.query("select to_regclass('oak_payops_work_prices') is not null as present")).rows[0]?.present) return [];
+  return (await client.query<WorkPrice>(`select trip_id::text as id, source_key as "sourceKey", amount::float8, note, version
+    from oak_payops_work_prices where trip_id=any($1::bigint[])`, [legs.map(l => l.id)])).rows;
+}
+
+export async function readWorkPostings(client: PoolClient, range: VehicleRange) {
+  if (!(await client.query("select to_regclass('oak_payops_work_postings') is not null as present")).rows[0]?.present) return [];
+  return (await client.query<WorkPosting>(`select week_start::text as "weekStart", snapshot, confirmed_at::text as "confirmedAt"
+    from oak_payops_work_postings where week_start between $1::date - 6 and $2::date order by week_start, driver_id`,
+    [range.dateFrom, range.dateTo])).rows;
+}
+
+async function workContext(client: PoolClient, legs: WorkLeg[]) {
+  const rules = await readIncomeRules(client);
+  const prices = await readWorkPrices(client, legs);
+  const fleet = (await client.query<OakVehicle>(`
+    select id, vehicle_number as "vehicleNumber", driver_name as "driverName", aliases, version from oak_vehicles`)).rows;
+  return {rules, prices, fleet};
+}
+
 export async function readPayopsWork(start: string | null): Promise<WorkReport> {
   const site = transportSite();
   const {periods, period, legs} = await withPayopsRead(site, start, async (client, dept) => {
@@ -92,13 +116,73 @@ export async function readPayopsWork(start: string | null): Promise<WorkReport> 
     return {periods, period, legs};
   });
   if (!period) return { periods, period, drivers:[], hasStandards:false };
-  const {rules, fleet, freight} = await withTransportClient(async client => ({
-    rules: await readIncomeRules(client),
+  const {rules, fleet, prices, postings, freight} = await withTransportClient(async client => ({
+    ...await workContext(client, legs),
     freight: await freightReferences(client,site,period,legs),
-    fleet: (await client.query<OakVehicle>(`
-      select id, vehicle_number as "vehicleNumber", driver_name as "driverName", aliases, version from oak_vehicles`)).rows
+    postings: await readWorkPostings(client,period),
   }), 'begin isolation level repeatable read read only', {initOak:false});
   const hasStandards = rules.some(r => r.active && (!r.validFrom || r.validFrom <= period.dateTo)
     && (!r.validTo || r.validTo >= period.dateFrom));
-  return {periods, period, drivers:weeklyDriverWork(legs, site, rules, fleet, freight), hasStandards};
+  const drivers = withPostedWork(weeklyDriverWork(legs, site, rules, fleet, freight, prices), postings);
+  return {periods, period, drivers, hasStandards};
+}
+
+function parseChange(value: unknown, confirm: boolean) {
+  try {
+    if (!value || typeof value !== 'object') throw new Error('工单信息无效');
+    const body = value as Record<string, unknown>;
+    const dateFrom = workflowDate(body.week);
+    const week = settlementWeek(dateFrom);
+    if (week.start !== dateFrom) throw new Error('工作周需从周六开始');
+    if (typeof body.pricingKey !== 'string' || !/^[a-f0-9]{64}$/.test(body.pricingKey)) throw new Error('请刷新工单后重试');
+    const edit = confirm ? null : { id:incomeId(body.id), amount:body.amount === null ? null : incomeAmount(body.amount),
+      note:body.amount === null ? '' : incomeText(body.note, 1000) || '' };
+    return { period:{dateFrom, dateTo:week.end}, driverId:incomeId(body.driverId), pricingKey:body.pricingKey, edit };
+  } catch (e) { throw new IncomeInputError(e instanceof Error ? e.message : '工单信息无效'); }
+}
+
+export async function changeWorkIncome(value: unknown, confirm: boolean) {
+  const {period, driverId, pricingKey, edit} = parseChange(value, confirm);
+  const site = transportSite();
+  const legs = await withPayopsRead(site, period.dateFrom, async (client, dept) =>
+    (await workLegs(client, dept.id, period)).filter(l => l.driverId === driverId));
+  if (!legs.length) throw new IncomeInputError('该司机本周没有工单，请刷新');
+
+  return withTransportClient(async client => {
+    // Serialize edits, posting and rate changes in Finance, never in PayOps.
+    await client.query('select pg_advisory_xact_lock(19431, 1)');
+    if (!edit) await client.query('select pg_advisory_xact_lock(19431, 2)');
+    const ids = legs.map(l => l.id);
+    const posted = await client.query(`select 1 from oak_payops_work_postings
+      where (week_start=$1 and driver_id=$2) or trip_ids && $3::bigint[] limit 1`, [period.dateFrom,driverId,ids]);
+    if (posted.rowCount) throw new PayopsError('本周或其中的路段已入账，请刷新', 409);
+    const {rules, prices, fleet} = await workContext(client, legs);
+    const [driver] = weeklyDriverWork(legs, site, rules, fleet, [], prices);
+    if (driver.pricingKey !== pricingKey) throw new PayopsError('工单或计价已变更，请刷新后重新核对', 409);
+    if (edit) {
+      const line = driver.lines.find(l => l.id === edit.id);
+      if (!line || line.status === 'included') throw new IncomeInputError('该路段不存在或已含在整趟收入内');
+      if (edit.amount === null && line.manualNote === undefined) throw new IncomeInputError('该路段没有手动计价');
+      await client.query(`insert into oak_payops_work_prices(trip_id, source_key, amount, note, version)
+        values($1,$2,$3,$4,1) on conflict(trip_id) do update set source_key=excluded.source_key,
+        amount=excluded.amount, note=excluded.note, version=oak_payops_work_prices.version+1, updated_at=now()`,
+        [edit.id, line.sourceKey, edit.amount, edit.note]);
+    } else {
+      if (driver.income.pendingCount || !driver.income.pricedCount) throw new IncomeInputError('请先完成该司机本周全部路段的计价');
+      const {keyFor} = driverDirectory(fleet, [], site);
+      const key = keyFor(driver.name);
+      const excel = await client.query<{name:string}>(`select distinct t.driver_name as name from oak_driver_tasks t
+        join oak_driver_imports i on i.id=t.import_id where i.income_archived_at is null
+        and t.work_date between $1 and $2`, [period.dateFrom, period.dateTo]);
+      if (excel.rows.some(r => r.name === driver.name || (key && keyFor(r.name) === key))) {
+        throw new IncomeInputError('该司机本周已有 Excel 作业，请先核对，避免重复入账');
+      }
+      await client.query(`insert into oak_payops_work_postings(week_start,driver_id,trip_ids,snapshot)
+        values($1,$2,$3::bigint[],$4::jsonb)`, [period.dateFrom,driverId,ids,JSON.stringify(driver)]);
+    }
+    await client.query(`insert into oak_workflow_audit(entity_kind,entity_id,event,details)
+      values('payops_work',$1,$2,$3::jsonb)`, [driverId, !edit ? 'confirm' : edit.amount === null ? 'restore' : 'price',
+      JSON.stringify({period,pricingKey,edit,income:driver.income})]);
+    return {success:true};
+  }, 'begin');
 }

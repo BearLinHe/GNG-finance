@@ -63,6 +63,15 @@ export function appendTransportSchema(schemaQuery: (sql: string) => void) {
     )
   `);
   schemaQuery("create index if not exists idx_oak_income_reviews_anchor on oak_task_income_reviews(included_task_id)");
+  schemaQuery(`create table if not exists oak_payops_work_prices (
+    trip_id bigint primary key, source_key text not null, amount numeric(12,2) check(amount >= 0),
+    note varchar(1000) not null, version integer not null, updated_at timestamptz not null default now()
+  )`);
+  schemaQuery(`create table if not exists oak_payops_work_postings (
+    week_start date not null, driver_id bigint not null, trip_ids bigint[] not null,
+    snapshot jsonb not null, confirmed_at timestamptz not null default now(),
+    primary key (week_start, driver_id)
+  )`);
   schemaQuery(`create table if not exists oak_weekly_settlements (
     id bigserial primary key, subject varchar(120) not null, week_start date not null, week_end date not null,
     payee_name varchar(150) not null, payee_type varchar(20) not null check(payee_type in ('driver','owner')),

@@ -45,12 +45,14 @@ export function IncomeDialog({ title, busy, onClose, children, wide = false }: {
 
 type RuleForm = { id: number | null; name: string; workLabel: string; fromLocation: string; toLocation: string; amount: string; billingBasis: "segment" | "trip"; validFrom: string; validTo: string; active: boolean };
 const newRule = (): RuleForm => ({ id: null, name: "", workLabel: "", fromLocation: "", toLocation: "", amount: "", billingBasis: "segment", validFrom: "", validTo: "", active: true });
-export function OakIncomeRules({ onChange, embedded = false }: { onChange: () => void; embedded?: boolean }) {
+export function OakIncomeRules({ onChange, embedded = false, initialRule }: {
+  onChange: () => void; embedded?: boolean; initialRule?: Partial<RuleForm>;
+}) {
   const { api, site } = useTransport();
   const [data, setData] = useState<{ rules: IncomeRule[]; workLabels: string[] }>({ rules: [], workLabels: [] });
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false);
   const [error, setError] = useState(""); const [formError, setFormError] = useState("");
-  const [form, setForm] = useState<RuleForm | null>(null); const [search, setSearch] = useState("");
+  const [form, setForm] = useState<RuleForm | null>(() => initialRule ? {...newRule(), ...initialRule} : null); const [search, setSearch] = useState("");
   async function load() { setLoading(true); try { setData(await json(await fetch(`${api}income-rules`, { cache: "no-store" }))); setError(""); } catch (e) { setError(e instanceof Error ? e.message : "读取收入标准失败"); } finally { setLoading(false); } }
   useEffect(() => { void load(); }, []);
   function edit(value: RuleForm) { setFormError(""); setForm(value); }
@@ -58,7 +60,7 @@ export function OakIncomeRules({ onChange, embedded = false }: { onChange: () =>
     if (!form) return; setBusy(true); setFormError("");
     try {
       await json(await fetch(`${api}income-rules${form.id ? `/${form.id}` : ""}`, { method: form.id ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) }));
-      setForm(null); await load(); onChange();
+      setForm(null); onChange(); await load();
     } catch (e) { setFormError(e instanceof Error ? e.message : "保存失败"); } finally { setBusy(false); }
   }
   async function remove(rule: IncomeRule) {

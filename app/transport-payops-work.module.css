@@ -10,8 +10,9 @@
 .driverWeek + .scroll { max-height:340px; }
 .toolbar,.totals { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid var(--line); }
 .toolbar :is(input,select) { min-width:0; max-width:100%; height:34px; padding:6px 10px; border:1px solid var(--line); border-radius:5px; background:white; color:inherit; font:inherit; }
-.toolbar input { flex:1; }
-.totals { color:var(--muted); gap:8px 26px; background:#f6f9fc; }
+.toolbar input { flex:1 1 150px; }
+.panel[aria-busy=true] .scroll { opacity:.6; }
+.totals { color:var(--muted); gap:8px 16px; background:#f6f9fc; }
 .totals b { color:var(--text); font-size:15px; margin-left:4px; }
 .totals span:last-child { margin-left:auto; }
 .panel .amount { color:#087564; }
@@ -24,10 +25,18 @@
 .summary > tbody > tr[data-open=true] { background:#eff6ff; }
 .summary > tbody > tr[data-open=false]:hover { background:#f7faff; }
 .summary > tbody > tr > td:not([colspan]) { white-space:normal; overflow-wrap:anywhere; }
-.summary > tbody > tr > td:nth-child(3) { white-space:normal; line-height:1.65; width:34%; }
+.summary > tbody > tr > td:nth-child(3) { white-space:normal; line-height:1.65; width:28%; }
 .summary > :is(thead,tbody) > tr > :is(td,th):is(:nth-child(4),:nth-child(6)),.details :is(td,th):is(:nth-child(5),:nth-child(6)) { text-align:right; }
 .summary button { display:inline-flex; align-items:center; max-width:100%; gap:6px; border:0; padding:5px 0; background:none; color:var(--text); font:inherit; font-weight:600; text-align:left; cursor:pointer; }
 .summary button:hover { color:var(--blue); }
+.summary .post button { color:var(--blue); white-space:nowrap; }
+.summary .post button:disabled { color:var(--muted); opacity:.6; cursor:not-allowed; }
+.summary .price { color:inherit; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.price svg { color:var(--muted); flex-shrink:0; }
+.action { line-height:1.6; overflow-wrap:anywhere; }
+.action small { display:block; color:var(--muted); margin-top:4px; }
+.action .amount { color:#087564; font-size:19px; }
+.actions { flex-wrap:wrap; }
 .summary button[aria-expanded=true] svg { transform:rotate(180deg); }
 .summary small { display:block; font-weight:400; color:var(--muted); font-size:11px; margin-top:4px; }
 .panel .expanded { padding:0 8px 8px; background:#eff6ff; }
@@ -38,6 +47,7 @@
 @media(max-width:760px) {
   .toolbar,.totals { padding:9px; gap:6px; }
   .toolbar select:first-child { width:100%; }
+  .toolbar input { flex-basis:100%; }
   .totals span:last-child { flex-basis:100%; }
   .panel :is(td,th) { font-size:12px; padding:8px 6px; }
   .panel .mobile { display:block; }
@@ -47,6 +57,9 @@
   .summary > :is(thead,tbody) > tr { display:grid; grid-template-columns:26% 41% 33%; }
   .summary > tbody > tr > td:nth-child(3) { width:auto; }
   .summary .expanded { grid-column:1/-1; }
+  .summary .post { grid-column:1/-1; text-align:right; padding-block:0 5px; }
+  .summary > thead > tr > th:last-child { display:none; }
+  .summary > tbody > tr[data-open] > td:not(.post) { border-bottom:0; }
   .summary > :is(thead,tbody) > tr > :is(:nth-child(2),:nth-child(4),:nth-child(5)) { display:none; }
   .details thead { display:none; }
   .details tr { display:grid; grid-template-columns:1fr 1fr 1fr; background:white; padding:6px 3px; border-bottom:1px solid var(--line); }

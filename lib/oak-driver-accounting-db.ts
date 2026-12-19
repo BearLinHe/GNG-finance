@@ -13,8 +13,8 @@ import type { OakVehicle } from './oak-vehicles';
 import { isSavTransport, transportSite, transportTimeZone, withTransportClient } from './transport-db';
 import type { PayopsStatement } from './payops';
 import { readPayopsDrivers } from './payops-db';
-import { readDriverWorkScope } from './payops-work-db';
-import { weeklyDriverWork } from './payops-work';
+import { readDriverWorkScope, readWorkPrices } from './payops-work-db';
+import { weeklyDriverWork, withPostedWork } from './payops-work';
 
 const getVehicles = async (client: PoolClient) => (await client.query<OakVehicle>(`select id,vehicle_number as "vehicleNumber",driver_name as "driverName",aliases,version from oak_vehicles order by id`)).rows;
 export async function getTimelines(client: PoolClient, vehicles: OakVehicle[]): Promise<DriverTimeline[]> {
@@ -45,12 +45,14 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     const timelines = await getTimelines(client, vehicles);
     const timeline = timelines.find(item => item.driverKey === driverKey) ?? { driverKey, version: 0, uses: [] };
     const repairPromise = readRepairFeed(vehicles);
-    const { tasks, amounts, sources, archived, excludedImportIds, rules } = await readActiveDriverLedger(client, vehicles, range);
-    // Keep the PayOps estimate separate from posted income, even if the same trip appears in both.
-    const weekLegs = legs.filter(leg => leg.driverId === driverIds.get(driverKey));
-    const weekWork = weeklyDriverWork(weekLegs, transportSite(), rules, vehicles)[0] ?? null;
+    const { tasks, amounts, sources, archived, excludedImportIds, rules, postings } = await readActiveDriverLedger(client, vehicles, range, keyFor);
+    const postedDriverId = driverIds.get(driverKey);
+    const weekLegs = legs.filter(leg => leg.driverId === postedDriverId);
+    const live = weeklyDriverWork(weekLegs, transportSite(), rules, vehicles, [], await readWorkPrices(client, weekLegs));
+    const exactWeek = periods.some(p => p.dateFrom === range.dateFrom && p.dateTo === range.dateTo);
+    const weekWork = exactWeek ? withPostedWork(live, postings.filter(p => p.snapshot.id === postedDriverId))[0] ?? null : null;
     const archivedWork = await hasArchivedDriverWork(client, range, excludedImportIds, keyFor, driverKey);
-    const activeWork = tasks.some(task => keyFor(task.driverName) === driverKey);
+    const activeWork = tasks.some(task => task.postedWork ? task.postedWork.driverId === postedDriverId : keyFor(task.driverName) === driverKey);
     const settlements = (await client.query<ProfitSettlement>(`select s.id::text,s.subject,s.week_start::text as "weekStart",s.week_end::text as "weekEnd",
       s.payee_type as "payeeType",s.base_amount::float8 as "baseAmount",s.adjustments,s.status,'[]'::jsonb as "taskIds"
       from oak_weekly_settlements s where s.status='confirmed' and s.week_start<=$2::date and s.week_end>=$1::date`, [range.dateFrom, range.dateTo])).rows;
@@ -77,7 +79,7 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     }
     const repair = await repairPromise;
     const invoices = repair.records.filter(r => r.dateFrom <= range.dateTo && r.dateTo >= range.dateFrom);
-    const profit = driverProfit({ site: transportSite(), payops: preview?.sheet, archivedWork, range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, mileage });
+    const profit = driverProfit({ site: transportSite(), payops: preview?.sheet, postedDriverId, archivedWork, range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, mileage });
     return { range, periods, drivers, activeWork, archivedWork, weekWork, vehicles: vehicles.filter(vehicle => vehicle.vehicleNumber).map(({ id, vehicleNumber }) => ({ id, vehicleNumber })), timeline, profit };
   }, 'begin isolation level repeatable read read only', { initOak: false });
 }

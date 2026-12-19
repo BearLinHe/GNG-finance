@@ -12,6 +12,7 @@ import * as income from '../../oak-vehicle-income/route';
 import * as amounts from '../../oak-vehicle-amounts/route';
 import * as payroll from '../../oak-payroll-imports/route';
 import * as payops from '../../oak-payops/route';
+import * as work from '../../oak-payops-work/route';
 import * as payrollActivity from '../../oak-payroll-activity/route';
 import * as incomeImports from '../../oak-income-imports/route';
 import * as rules from '../../oak-income-rules/route';
@@ -42,7 +43,7 @@ const routes = new Map<string, Partial<Record<Method, Handler>>>([
   ['driver-activities', activities], ['driver-imports', imports], ['driver-imports/:id', batch],
   ['driver-locations', locations], ['vehicle-income', income], ['vehicle-amounts', amounts],
   ['payroll-imports', payroll], ['payroll-activity', payrollActivity], ['income-imports', incomeImports],
-  ['payops', payops],
+  ['payops', payops], ['payops-work', work],
   ['income-rules', rules], ['income-rules/:id', rule], ['task-income/:id', review],
   ['transport-jobs/:id', jobs], ['settlements', settlements], ['settlements/:id', settlement],
 ]);

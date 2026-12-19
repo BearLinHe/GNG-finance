@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { summarizeDriverTasks, type DriverTask } from './oak-driver-types';
-import { normalizeIncomeText, priceDriverDays, summarizeIncome, type IncomeRule, type IncomeSummary } from './oak-income';
+import { matchesIncomeRule, normalizeIncomeText, normalizeIncomeWork, priceDriverDays, summarizeIncome, type IncomeReview, type IncomeRule, type IncomeSummary } from './oak-income';
 import type { VehicleRange } from './oak-vehicle-accounting';
 import type { OakVehicle } from './oak-vehicles';
 
@@ -9,14 +10,18 @@ export type WorkLeg = {
   miles: number; deferred: boolean; repeatedDelivery?: boolean;
 };
 export type WorkFreight = VehicleRange & { reference: string; point: string; row: number; cents: number };
+export type WorkPrice = { id: string; sourceKey: string; version: number; amount: number | null; note: string };
 export type WorkLine = Omit<WorkLeg, 'driverId' | 'name' | 'operation' | 'label' | 'repeatedDelivery'> & {
   activity: string; amount: number | null; status: 'priced' | 'pending' | 'included' | 'conflict'; basis: string;
+  sourceKey: string; priceVersion: number; manualNote?: string;
   freight?: WorkFreight;
 };
 export type DriverWork = {
   id: string; name: string; days: number; miles: number; trucks: string[];
   activities: {label: string; count: number}[]; lines: WorkLine[]; income: IncomeSummary;
+  pricingKey: string; confirmedAt?: string; sourceChanged?: boolean;
 };
+export type WorkPosting = { weekStart: string; snapshot: DriverWork; confirmedAt: string };
 export type WorkReport = {
   periods: VehicleRange[]; period: VehicleRange | null; drivers: DriverWork[]; hasStandards: boolean;
 };
@@ -33,9 +38,33 @@ function activity(leg: WorkLeg) {
   return operations.get(leg.operation) || leg.label || leg.operation;
 }
 
-// A work sheet is a separate estimate. It must not be added to the Excel task ledger.
+// A trip can be corrected in PayOps after its income has been reviewed in Finance.
+export function workSourceKey(leg: WorkLeg) {
+  return createHash('sha256').update(JSON.stringify([leg.id, leg.driverId, leg.date, leg.truck,
+    leg.operation, leg.label, leg.reference, leg.from, leg.to, leg.miles])).digest('hex');
+}
+
+function matchDeliveryDestinations(tasks: DriverTask[], group: WorkLeg[], rules: IncomeRule[]) {
+  const direct = new Set(tasks.filter(t => t.nature?.endsWith(' 直送'))
+    .map(t => t.workDate + ':' + normalizeIncomeWork(t.nature)));
+  const fallback = new Set<string>();
+  for (const [i, task] of tasks.entries()) {
+    const destination = normalizeIncomeText(task.toLocation);
+    if (task.nature !== '送仓' || group[i].operation !== 'DEL' || !/^[A-Z]{2,4}\d{1,2}$/.test(destination)
+      || rules.some(r => matchesIncomeRule(r, task, '送仓'))) continue;
+    // Don't infer a second trip on top of a documented direct delivery that day.
+    const label = destination + ' 直送';
+    if (!rules.some(r => matchesIncomeRule(r, task, label)) || direct.has(task.workDate + ':' + destination)) continue;
+    task.nature = label;
+    fallback.add(group[i].id);
+  }
+  return fallback;
+}
+
+// Only a confirmed snapshot, never this live calculation, enters the income ledger.
 export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: IncomeRule[], fleet: OakVehicle[],
-  freight: WorkFreight[] = []): DriverWork[] {
+  freight: WorkFreight[] = [], prices: WorkPrice[] = []): DriverWork[] {
+  const saved = new Map(prices.map(price => [price.id, price]));
   const drivers = new Map<string, WorkLeg[]>();
   const appointments = new Map<string, WorkLeg | null>();
   for (const leg of legs) {
@@ -61,22 +90,49 @@ export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: In
       nature: site === 'OAK' && normalizeIncomeText(leg.reference) === 'R001' ? null : activity(leg),
       fromLocation: leg.from, toLocation: leg.to, miles: leg.miles, notes: null, rawCells: {},
     }));
-    const days = priceDriverDays(summarizeDriverTasks(tasks), rules, [], fleet, site);
+    const fallback = matchDeliveryDestinations(tasks, group, rules);
+    const keys = group.map(workSourceKey);
+    const reviews: IncomeReview[] = [];
+    group.forEach((leg, i) => {
+      const price = saved.get(leg.id);
+      if (price?.amount != null && price.sourceKey === keys[i]) {
+        reviews.push({ taskId:leg.id, mode:'manual', workLabel:null, amount:price.amount, includedTaskId:null, note:price.note });
+      }
+    });
+    const days = priceDriverDays(summarizeDriverTasks(tasks), rules, reviews, fleet, site);
     const rated = days.flatMap(d => d.tasks);
     const byId = new Map(rated.map(t => [t.id, t.income!]));
     const counts = new Map<string, number>();
-    const lines = group.map(leg => {
+    const lines = group.map((leg, i) => {
       const income = byId.get(leg.id)!;
-      const label = income.workLabel || activity(leg);
+      const label = fallback.has(leg.id) ? '送仓' : income.workLabel || activity(leg);
+      const price = saved.get(leg.id);
+      const stale = price?.amount != null && price.sourceKey !== keys[i];
       counts.set(label, (counts.get(label) ?? 0) + 1);
       const reference = income.status === 'pending' && income.ruleId === null ? candidates.get(leg.id) : null;
       return { id:leg.id, date:leg.date, truck:leg.truck, reference:leg.reference, from:leg.from, to:leg.to,
+        sourceKey:keys[i], priceVersion:price?.version ?? 0,
+        ...(income.review ? { manualNote:income.review.note } : {}),
         ...(reference ? {freight:reference} : {}),
-        miles:leg.miles, deferred:leg.deferred, activity:label, amount:income.amount, status:income.status, basis:income.basis };
+        miles:leg.miles, deferred:leg.deferred, activity:label, amount:income.amount, status:income.status,
+        basis:(stale ? '工单已变更，原手动价失效 · ' : '') + income.basis };
     });
-    return { id, name:group[0].name, days:days.length, miles:group.reduce((n,leg)=>n+Math.round(leg.miles*100),0)/100,
+    const pricingKey = createHash('sha256').update(JSON.stringify([site, group[0].name, lines.map(l =>
+      [l.sourceKey, l.priceVersion, l.status, l.amount, l.basis])])).digest('hex');
+    return { id, pricingKey, name:group[0].name, days:days.length, miles:group.reduce((n,leg)=>n+Math.round(leg.miles*100),0)/100,
       trucks:[...new Set(group.flatMap(leg => leg.truck ? [leg.truck] : []))],
       activities:Array.from(counts, ([label,count])=>({label,count})).sort((a,b)=>b.count-a.count),
       lines, income:summarizeIncome(rated) };
   });
+}
+
+export function withPostedWork(live: DriverWork[], postings: WorkPosting[]) {
+  const byDriver = new Map(live.map(d => [d.id, d]));
+  for (const {snapshot, confirmedAt} of postings) {
+    const current = byDriver.get(snapshot.id);
+    const sourceChanged = !current || current.lines.length !== snapshot.lines.length ||
+      current.lines.some((line, i) => line.sourceKey !== snapshot.lines[i].sourceKey);
+    byDriver.set(snapshot.id, { ...snapshot, confirmedAt, sourceChanged });
+  }
+  return [...byDriver.values()];
 }

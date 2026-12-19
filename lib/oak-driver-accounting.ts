@@ -184,12 +184,12 @@ const davidInsurance = [
   { dateFrom: '2026-10-20', dateTo: '2026-10-25', amount: 2485.63 * 6 / 30, number: '3033', label: '财务核对 · 10 月账期，3033 号车 6/30 天' },
 ];
 
-export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; archivedWork?: boolean; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
+export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; postedDriverId?: string; archivedWork?: boolean; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
   tasks: DriverTask[]; amounts: VehicleAmount[]; sources: IncomeActivitySource[]; keyFor: (name: string) => string | null;
   repairStatus: RepairFeedStatus; settlements?: ProfitSettlement[]; mileage?: Record<string, FuelMileageContext> }): DriverProfit {
   const { range, timeline, timelines, vehicles, tasks, amounts, sources, keyFor, settlements = [], mileage = {} } = input;
   const belongs = (name: string) => keyFor(name) === timeline.driverKey;
-  const work = tasks.filter(task => belongs(task.driverName) && inRange(task.workDate, range));
+  const work = tasks.filter(task => (task.postedWork ? task.postedWork.driverId === input.postedDriverId : belongs(task.driverName)) && inRange(task.workDate, range));
   const wages = amounts.filter(record => record.category === 'labor' && record.payroll && belongs(record.payroll.sheetName) && overlap(record, range));
   const gaps = incomeActivityGaps(wages, sources, range);
   const rated = summarizeIncome(work);
