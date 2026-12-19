@@ -1,5 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import type { PoolClient } from "pg";
+import { readActiveVehicleAmounts, readVehicleAmounts } from "../lib/oak-vehicle-amounts-db";
 import {allocateVehicleAmount,calculateDatedVehicleAccounting,validateVehicleAmount,type VehicleAmount} from "../lib/oak-vehicle-amounts";
 import {oakVehicleSeeds} from "../lib/oak-vehicles";
 import type {DriverTask} from "../lib/oak-driver-types";
@@ -7,6 +9,23 @@ import type {ProfitSettlement} from "../lib/oak-period-profit";
 const vehicle=oakVehicleSeeds[4];const range={dateFrom:"2026-10-03",dateTo:"2026-10-09"};
 const record=(category:VehicleAmount['category'],amount:number,dates={dateFrom:"2026-10-01",dateTo:"2026-10-31"}):VehicleAmount=>({id:category,vehicleId:vehicle.id,category,amount,...dates,note:"test",payeeType:category==='labor'?'driver':null,version:1,requestKey:`request-${category}`,sourceReviewId:null,updatedAt:"2026-11-02"});
 const task=(id="1",date="2026-10-03"):DriverTask=>({id,driverName:vehicle.driverName,sheetName:vehicle.driverName,section:"海柜",payeeType:"driver",sourceRow:3,workDate:date,reference:"QA",nature:"TCY1",fromLocation:"SFO",toLocation:"STK",miles:68,notes:null,rawCells:{},income:{status:"priced",source:"manual",workLabel:"TCY1",amount:1000,basis:"manual",billingBasis:"trip",ruleId:null,includedTaskId:null,review:null}});
+test("active wages exclude archived spreadsheets but keep manual entries and later weeks available", async () => {
+  const archive = { id: 8, fileHash: "original", fileName: "week.xlsx", ...range };
+  const imported = { ...record("labor", 900, range), payroll: { fileName: archive.fileName, fileHash: "revised" } };
+  const manual = record("labor", 120, range);
+  const later = { ...imported, id: "later", dateFrom: "2026-11-07", dateTo: "2026-11-13" };
+  const fuel = record("fuel", 250, range);
+  const rows = [imported, manual, later, fuel];
+  const client = {query: async (sql: string) => {
+    if (sql.includes("income_archived_at is not null")) return { rows: [archive] };
+    assert.match(sql, /from oak_vehicle_amounts/);
+    return { rows };
+  }} as unknown as PoolClient;
+  const active = await readActiveVehicleAmounts(client);
+  assert.deepEqual(active.amounts, [manual, later, fuel]);
+  assert.deepEqual(await readVehicleAmounts(client), rows);
+});
+
 test("non-fuel expense and revenue categories allocate the inclusive overlapping days",()=>{
  const result=allocateVehicleAmount(record('insurance',3100),range);assert.deepEqual(result,{allocatedAmount:700,overlapDays:7,totalDays:31});
  assert.equal(allocateVehicleAmount(record('insurance',3100),{dateFrom:"2026-09-01",dateTo:"2026-09-30"}).allocatedAmount,0);

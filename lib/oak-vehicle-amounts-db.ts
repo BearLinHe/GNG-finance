@@ -3,6 +3,7 @@ import { IncomeInputError } from "./oak-income-db";
 import { withTransportClient, transportTimeZone } from "./transport-db";
 import { readOakVehicles } from "./oak-vehicles-db";
 import { allocateVehicleAmount, amountCategories, validateVehicleAmount, type VehicleAmount, type VehicleAmountCategory } from "./oak-vehicle-amounts";
+import { isArchivedIncomeWage, type ArchivedIncomeWorkbook } from "./oak-vehicle-income";
 import { vehicleRange, type VehicleRange } from "./oak-vehicle-accounting";
 import { resolveDriverBatchPeriod } from "./oak-driver-batch";
 import {readRepairFeed} from './oak-repair-db';
@@ -14,6 +15,17 @@ export async function readVehicleAmounts(client: PoolClient, range?: VehicleRang
   return (await client.query(`select ${columns} from oak_vehicle_amounts where voided_at is null
     and ($1::date is null or date_from<=$2::date and date_to>=$1::date) order by date_from,id`, [range?.dateFrom || null, range?.dateTo || null])).rows;
 }
+
+// Archive visibility applies to current driver views, not payroll import duplicate checks.
+export async function readActiveVehicleAmounts(client: PoolClient, range?: VehicleRange) {
+  const { rows: archived } = await client.query<ArchivedIncomeWorkbook>(`
+    select id::int, file_hash as "fileHash", file_name as "fileName",
+      period_from::text as "dateFrom", period_to::text as "dateTo"
+    from oak_driver_imports where income_archived_at is not null`);
+  const amounts = (await readVehicleAmounts(client, range)).filter(record => !isArchivedIncomeWage(record, archived));
+  return { amounts, archived };
+}
+
 export async function listVehicleAmounts(params: URLSearchParams) {
   let category: VehicleAmountCategory; let range: VehicleRange | undefined; let page: number;
   try {
@@ -29,7 +41,8 @@ export async function listVehicleAmounts(params: URLSearchParams) {
     if (vehicleId && !vehicles.some(vehicle => vehicle.id === vehicleId)) throw new IncomeInputError("车辆不存在");
     const search = (params.get("search") || "").trim().toLocaleLowerCase();
     const repairFeed=category==='maintenance'?await readRepairFeed(vehicles):null;
-    const scopedRecords = [...await readVehicleAmounts(client, range),...(repairFeed?.records||[])].filter(record =>
+    const amounts = category === 'labor' ? (await readActiveVehicleAmounts(client, range)).amounts : await readVehicleAmounts(client, range);
+    const scopedRecords = [...amounts,...(repairFeed?.records||[])].filter(record =>
       record.category === category && (!range||record.dateFrom<=range.dateTo&&record.dateTo>=range.dateFrom) && (!vehicleId || record.vehicleId === vehicleId));
     const records = search ? scopedRecords.filter(record => {
       const vehicle=vehicles.find(vehicle => vehicle.id === record.vehicleId);
@@ -42,7 +55,9 @@ export async function listVehicleAmounts(params: URLSearchParams) {
     const allocated=records.map(record=>({...record,allocation:range?(category==='fuel'?allocateFuelAmount(record,range,fuelMileage?.[record.vehicleId]):allocateVehicleAmount(record,range)):null}));
     const pageRecords=allocated.slice(start,end).map(record=>category==='fuel'?{...record,workMileage:summarizeFuelWorkMileage(record,range,fuelMileage?.[record.vehicleId])}:record);
     const fuelSummary=category==='fuel'?summarizeFuelLedger(scopedRecords,await readRecordedVehicleMiles(client,vehicles,vehicleId,range)):undefined;
-    const imports = (await client.query(`select i.file_name,i.period_from::text,i.period_to::text,min(t.work_date)::text as first_date from oak_driver_imports i join oak_driver_tasks t on t.import_id=i.id group by i.id`)).rows;
+    const imports = (await client.query(`select i.file_name,i.period_from::text,i.period_to::text,min(t.work_date)::text as first_date
+      from oak_driver_imports i join oak_driver_tasks t on t.import_id=i.id
+      where i.income_archived_at is null group by i.id`)).rows;
     const latest = imports.map(item => item.period_from && item.period_to ? { from: item.period_from, to: item.period_to } : resolveDriverBatchPeriod(item.file_name, item.first_date)).sort((a,b) => b.to.localeCompare(a.to))[0];
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: transportTimeZone() }).format(new Date());
     return { vehicles, records:pageRecords,fuelMileage:range?fuelMileage:undefined,fuelSummary,
