@@ -1,11 +1,10 @@
 import { withTransportClient, transportTimeZone, transportSite } from './transport-db';
-import {IncomeInputError,readRatedDriverTasks} from './oak-income-db';
+import {IncomeInputError} from './oak-income-db';
+import {readActiveDriverLedger} from './active-driver-ledger';
 import {readOakVehicles} from './oak-vehicles-db';
-import {readVehicleAmounts} from './oak-vehicle-amounts-db';
 import {vehicleRange,type VehicleRange} from './oak-vehicle-accounting';
 import {vehicleForSubject} from './oak-vehicles';
-import {readIncomeActivitySources} from './oak-payroll-activity-db';
-import {buildDriverIncomeRows,buildVehicleIncomeRows,incomeMapDays,isArchivedIncomeWage,summarizeVehicleIncome,vehicleIncomeStatuses,type ArchivedIncomeWorkbook,type VehicleIncomeResponse} from './oak-vehicle-income';
+import {buildDriverIncomeRows,buildVehicleIncomeRows,incomeMapDays,summarizeVehicleIncome,vehicleIncomeStatuses,type VehicleIncomeResponse} from './oak-vehicle-income';
 import {payopsDriverDirectory} from './oak-driver-accounting';
 import {getTimelines} from './oak-driver-accounting-db';
 import {readPayopsDrivers} from './payops-db';
@@ -24,16 +23,12 @@ export async function listVehicleIncome(params:URLSearchParams):Promise<VehicleI
     await client.query('select pg_advisory_xact_lock_shared(19431,0)');
     const vehicles=await readOakVehicles(client),vehicleId=params.get('vehicleId')||'';
     if(vehicleId&&!vehicles.some(vehicle=>vehicle.id===vehicleId))throw new IncomeInputError('车辆不存在');
-    const archived=(await client.query<ArchivedIncomeWorkbook>(`select id::int,file_hash as "fileHash",file_name as "fileName",
-      period_from::text as "dateFrom",period_to::text as "dateTo" from oak_driver_imports where income_archived_at is not null`)).rows;
-    const excludedImportIds=archived.map(batch=>batch.id);
     const bounds=(await client.query(`select min(date_from)::text as "dateFrom",max(date_to)::text as "dateTo" from (
-      select min(work_date) as date_from,max(work_date) as date_to from oak_driver_tasks where import_id <> all($1::bigint[])
-      union all select min(date_from),max(date_to) from oak_vehicle_amounts where category='income' and voided_at is null) a`,[excludedImportIds])).rows[0];
+      select min(work_date) as date_from,max(work_date) as date_to from oak_driver_tasks t
+      join oak_driver_imports i on t.import_id=i.id where i.income_archived_at is null
+      union all select min(date_from),max(date_to) from oak_vehicle_amounts where category='income' and voided_at is null) a`)).rows[0];
     const today=new Intl.DateTimeFormat('en-CA',{timeZone:transportTimeZone(),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const scope=range||{dateFrom:bounds.dateFrom||today,dateTo:bounds.dateTo||today};
-    const tasks=await readRatedDriverTasks(client,{...scope,excludedImportIds},vehicles);
-    const amounts=(await readVehicleAmounts(client,scope)).filter(record=>!isArchivedIncomeWage(record,archived));
-    const sources=await readIncomeActivitySources(client,vehicles);
+    const {tasks,amounts,sources}=await readActiveDriverLedger(client,vehicles,scope);
     const directory=roster?payopsDriverDirectory(vehicles,roster,transportSite()):null;
     const key=params.get('driverKey')||'';
     const selected=directory?.drivers.find(d=>d.key===key);

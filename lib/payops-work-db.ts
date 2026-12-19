@@ -3,7 +3,7 @@ import { readIncomeRules } from './oak-income-db';
 import type { VehicleRange } from './oak-vehicle-accounting';
 import type { OakVehicle } from './oak-vehicles';
 import { PayopsError } from './payops-access';
-import { withPayopsRead } from './payops-db';
+import { queryPayopsDrivers, withPayopsRead } from './payops-db';
 import { weeklyDriverWork, type WorkFreight, type WorkLeg, type WorkReport } from './payops-work';
 import { transportSite, withTransportClient } from './transport-db';
 import { truck } from './warehouse-freight-plan';
@@ -31,20 +31,19 @@ async function freightReferences(client: PoolClient, site: 'OAK' | 'SAV', range:
   return result.rows;
 }
 
-export async function readPayopsWork(start: string | null): Promise<WorkReport> {
-  const site = transportSite();
-  const {periods, period, legs} = await withPayopsRead(site, start, async (client, dept) => {
-    // Saturday through Friday, based on actual work even if payroll was moved to another week.
-    const {rows: periods} = await client.query<VehicleRange>(`
+// Saturday through Friday, based on actual work even if payroll was moved to another week.
+async function workPeriods(client: PoolClient, departmentId: string) {
+  const {rows} = await client.query<VehicleRange>(`
       select week_start::text as "dateFrom", (week_start + 6)::text as "dateTo" from (
         select distinct t.trip_date - ((extract(dow from t.trip_date)::int+1)%7) as week_start
         from pay.trips t join ops.drivers d on d.id=t.driver_id
         where d.department_id=$1
-      ) weeks order by week_start desc`, [dept.id]);
-    const period = start ? periods.find(p => p.dateFrom === start) : periods[0];
-    if (!period && start) throw new PayopsError('该部门没有所选工作周的工单', 404);
-    if (!period) return {periods, period:null, legs:[]};
-    const {rows: legs} = await client.query<WorkLeg>(`
+      ) weeks order by week_start desc`, [departmentId]);
+  return rows;
+}
+
+async function workLegs(client: PoolClient, departmentId: string, period: VehicleRange) {
+  const {rows} = await client.query<WorkLeg>(`
       with repeated as (
         select trim(r.load_no) as ref from pay.trips r join ops.drivers rd on rd.id=r.driver_id
         where rd.department_id=$1 and r.operation='DEL' and trim(r.load_no) ~ '^[0-9]+$'
@@ -62,7 +61,34 @@ export async function readPayopsWork(start: string | null): Promise<WorkReport> 
       left join repeated on repeated.ref=trim(t.load_no)
       where d.department_id=$1 and t.trip_date between $2::date and $3::date
       order by d.full_name, t.driver_id, t.trip_date, t.sort_order nulls last, t.id`,
-      [dept.id, period.dateFrom, period.dateTo]);
+      [departmentId, period.dateFrom, period.dateTo]);
+  return rows;
+}
+
+export async function readDriverWorkScope(requested?: VehicleRange) {
+  const site = transportSite();
+  try {
+    return await withPayopsRead(site, null, async (client, dept) => {
+      const roster = await queryPayopsDrivers(client, dept);
+      const periods = await workPeriods(client, dept.id);
+      const period = requested ? periods.find(p => p.dateFrom === requested.dateFrom && p.dateTo === requested.dateTo) : periods[0];
+      const legs = period ? await workLegs(client, dept.id, period) : [];
+      return { roster, periods, legs };
+    });
+  } catch (error) {
+    if (error instanceof PayopsError) throw error;
+    throw new PayopsError(`${site} 的 PayOps 司机或工作周读取失败，请重试`, 503);
+  }
+}
+
+export async function readPayopsWork(start: string | null): Promise<WorkReport> {
+  const site = transportSite();
+  const {periods, period, legs} = await withPayopsRead(site, start, async (client, dept) => {
+    const periods = await workPeriods(client, dept.id);
+    const period = start ? periods.find(p => p.dateFrom === start) : periods[0];
+    if (!period && start) throw new PayopsError('该部门没有所选工作周的工单', 404);
+    if (!period) return {periods, period:null, legs:[]};
+    const legs = await workLegs(client, dept.id, period);
     return {periods, period, legs};
   });
   if (!period) return { periods, period, drivers:[], hasStandards:false };

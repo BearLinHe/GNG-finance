@@ -1,19 +1,20 @@
 import type { PoolClient } from 'pg';
-import { davidDriverKey, effectiveDriverTimelines, davidTrialRange, payopsDriverDirectory, driverProfit, hasSharedUse, validateDriverUses, type DriverTimeline } from './oak-driver-accounting';
+import { davidDriverKey, effectiveDriverTimelines, payopsDriverDirectory, driverProfit, hasSharedUse, validateDriverUses, type DriverTimeline, type DriverAccountingResponse } from './oak-driver-accounting';
 import { readRepairFeed } from './oak-repair-db';
 import { readFuelMileageData } from './oak-fuel-db';
 import type { FuelMileageContext } from './oak-fuel';
 import { incomeActivityGaps } from './oak-income-coverage';
-import { IncomeInputError, readRatedDriverTasks } from './oak-income-db';
-import { readIncomeActivitySources } from './oak-payroll-activity-db';
+import { IncomeInputError } from './oak-income-db';
+import { hasArchivedDriverWork, readActiveDriverLedger } from './active-driver-ledger';
 import type { ProfitSettlement } from './oak-period-profit';
-import { vehicleRange } from './oak-vehicle-accounting';
-import { readVehicleAmounts } from './oak-vehicle-amounts-db';
+import { vehicleRange, type VehicleRange } from './oak-vehicle-accounting';
+import { isArchivedIncomeWage } from './oak-vehicle-income';
 import type { OakVehicle } from './oak-vehicles';
-import { savTransportRange } from './sav-transport-fleet';
-import { isSavTransport, transportSite, withTransportClient } from './transport-db';
+import { isSavTransport, transportSite, transportTimeZone, withTransportClient } from './transport-db';
 import type { PayopsStatement } from './payops';
 import { readPayopsDrivers } from './payops-db';
+import { readDriverWorkScope } from './payops-work-db';
+import { weeklyDriverWork } from './payops-work';
 
 const getVehicles = async (client: PoolClient) => (await client.query<OakVehicle>(`select id,vehicle_number as "vehicleNumber",driver_name as "driverName",aliases,version from oak_vehicles order by id`)).rows;
 export async function getTimelines(client: PoolClient, vehicles: OakVehicle[]): Promise<DriverTimeline[]> {
@@ -22,19 +23,20 @@ export async function getTimelines(client: PoolClient, vehicles: OakVehicle[]): 
   return isSavTransport() ? timelines : effectiveDriverTimelines(timelines, vehicles);
 }
 
-export async function readDriverAccounting(params: URLSearchParams, preview?: { sheet: PayopsStatement; week: PayopsStatement[] }) {
+export async function readDriverAccounting(params: URLSearchParams, preview?: { sheet: PayopsStatement; week: PayopsStatement[] }): Promise<DriverAccountingResponse> {
   const sav = isSavTransport();
-  let requestedRange: typeof davidTrialRange | undefined;
+  let requestedRange: VehicleRange | undefined;
   if (params.has('dateFrom') || params.has('dateTo')) {
     try { requestedRange = vehicleRange(Object.fromEntries(params)); }
     catch (error) { throw new IncomeInputError((error as Error).message); }
   }
   // A protected payroll preview belongs to its historical week, including former drivers.
-  const roster = preview ? preview.week : await readPayopsDrivers(transportSite());
+  const { roster, periods, legs } = preview ? { roster: preview.week, periods: [], legs: [] } : await readDriverWorkScope(requestedRange);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: transportTimeZone() }).format(new Date());
+  const range = requestedRange ?? periods[0] ?? { dateFrom: today, dateTo: today };
   return withTransportClient(async client => {
-    const range = requestedRange ?? (sav ? await savTransportRange(client) : davidTrialRange);
     const vehicles = await getVehicles(client);
-    const { keyFor, drivers, defaultKey } = payopsDriverDirectory(vehicles, roster, transportSite());
+    const { keyFor, drivers, driverIds, defaultKey } = payopsDriverDirectory(vehicles, roster, transportSite(), new Set(legs.map(l => l.driverId)));
     const driverKey = preview ? keyFor(preview.sheet.name) : params.get('driverKey') || defaultKey;
     if (driverKey === null || (preview && preview.week.filter(row => keyFor(row.name) === driverKey).length !== 1)) {
       throw new IncomeInputError('PayOps 司机姓名无法唯一匹配，不能试算');
@@ -43,9 +45,12 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     const timelines = await getTimelines(client, vehicles);
     const timeline = timelines.find(item => item.driverKey === driverKey) ?? { driverKey, version: 0, uses: [] };
     const repairPromise = readRepairFeed(vehicles);
-    const tasks = await readRatedDriverTasks(client, range, vehicles);
-    const amounts = await readVehicleAmounts(client, range);
-    const sources = await readIncomeActivitySources(client, vehicles);
+    const { tasks, amounts, sources, archived, excludedImportIds, rules } = await readActiveDriverLedger(client, vehicles, range);
+    // Keep the PayOps estimate separate from posted income, even if the same trip appears in both.
+    const weekLegs = legs.filter(leg => leg.driverId === driverIds.get(driverKey));
+    const weekWork = weeklyDriverWork(weekLegs, transportSite(), rules, vehicles)[0] ?? null;
+    const archivedWork = await hasArchivedDriverWork(client, range, excludedImportIds, keyFor, driverKey);
+    const activeWork = tasks.some(task => keyFor(task.driverName) === driverKey);
     const settlements = (await client.query<ProfitSettlement>(`select s.id::text,s.subject,s.week_start::text as "weekStart",s.week_end::text as "weekEnd",
       s.payee_type as "payeeType",s.base_amount::float8 as "baseAmount",s.adjustments,s.status,'[]'::jsonb as "taskIds"
       from oak_weekly_settlements s where s.status='confirmed' and s.week_start<=$2::date and s.week_end>=$1::date`, [range.dateFrom, range.dateTo])).rows;
@@ -54,7 +59,7 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     if (fuel.length && (sav || driverKey !== davidDriverKey || range.dateFrom < '2026-08-01' || range.dateTo > '2026-10-31')) {
       const from = fuel.map(item => item.dateFrom).sort()[0];
       const to = fuel.map(item => item.dateTo).sort().at(-1)!;
-      const data = await readFuelMileageData(client, from, to);
+      const data = await readFuelMileageData(client, from, to, excludedImportIds);
       const get = (key: string) => mileage[key] ??= { days: [], coverage: [], gaps: [] };
       for (const day of data.days) {
         const key = keyFor(day.driverName);
@@ -64,15 +69,16 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
         const key = keyFor(source.driverName);
         if (key && source.dateFrom && source.dateTo) get(key).coverage.push({ dateFrom: source.dateFrom, dateTo: source.dateTo });
       }
-      for (const wage of incomeActivityGaps(data.wages, sources, { dateFrom: from, dateTo: to })) {
+      const wages = data.wages.filter(record => !isArchivedIncomeWage(record, archived));
+      for (const wage of incomeActivityGaps(wages, sources, { dateFrom: from, dateTo: to })) {
         const key = keyFor(wage.sheetName);
         if (key) get(key).gaps.push({ ...wage, reason: `尚未同步作业：${wage.fileName}` });
       }
     }
     const repair = await repairPromise;
     const invoices = repair.records.filter(r => r.dateFrom <= range.dateTo && r.dateTo >= range.dateFrom);
-    const profit = driverProfit({ site: transportSite(), payops: preview?.sheet, range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, mileage });
-    return { range, drivers, vehicles: vehicles.filter(vehicle => vehicle.vehicleNumber).map(({ id, vehicleNumber }) => ({ id, vehicleNumber })), timeline, profit };
+    const profit = driverProfit({ site: transportSite(), payops: preview?.sheet, archivedWork, range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, mileage });
+    return { range, periods, drivers, activeWork, archivedWork, weekWork, vehicles: vehicles.filter(vehicle => vehicle.vehicleNumber).map(({ id, vehicleNumber }) => ({ id, vehicleNumber })), timeline, profit };
   }, 'begin isolation level repeatable read read only', { initOak: false });
 }
 

@@ -1,25 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { PoolClient } from 'pg';
 import { readPayopsDrivers } from './payops-db';
-import { withTransportClient, isSavTransport, transportTimeZone } from './transport-db';
+import { withTransportClient, isSavTransport } from './transport-db';
 import { assertUniqueVehicleLinks, type OakVehicle } from './oak-vehicles';
 import { incomeText } from './oak-income';
 import { IncomeInputError } from './oak-income-db';
 import { workflowDate } from './oak-workflow';
 import { payopsDriverDirectory, type DriverUse } from './oak-driver-accounting';
-
-export async function savTransportRange(client: PoolClient) {
-  const { rows } = await client.query<{dateFrom:string; dateTo:string}>(`select start_day::text as "dateFrom", end_day::text as "dateTo" from (
-    select period_from start_day,period_to end_day from oak_driver_imports
-    union all select date_from,date_to from oak_vehicle_amounts where voided_at is null
-  ) periods where start_day<=end_day and end_day-start_day<366 order by end_day desc,start_day limit 1`);
-  if (rows[0]) return rows[0];
-  const now = new Intl.DateTimeFormat('en-CA', {timeZone:transportTimeZone()}).format(new Date());
-  const [year, month, day] = now.split('-').map(Number);
-  const startMonth = day < 26 ? month - 2 : month - 1;
-  const date = (m:number,d:number) => new Date(Date.UTC(year,m,d)).toISOString().slice(0,10);
-  return {dateFrom:date(startMonth,26), dateTo:date(startMonth+1,25)};
-}
 
 export async function registerSavVehicle(value: unknown) {
   if (!isSavTransport()) throw new Error('SAV 运输部账套未选择');

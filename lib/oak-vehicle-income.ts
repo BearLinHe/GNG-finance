@@ -13,7 +13,7 @@ export type ArchivedIncomeWorkbook = {
 };
 
 // A revised payroll file may have a different hash but the same workbook name and week.
-export function isArchivedIncomeWage(record:VehicleAmount, archived:ArchivedIncomeWorkbook[]) {
+export function isArchivedIncomeWage(record:Pick<VehicleAmount,'category'|'payroll'|'dateFrom'|'dateTo'>, archived:ArchivedIncomeWorkbook[]) {
   const payroll=record.payroll;
   if(record.category!=='labor'||!payroll)return false;
   return archived.some(batch=>batch.fileHash===payroll.fileHash ||

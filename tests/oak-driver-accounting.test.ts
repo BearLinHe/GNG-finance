@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { PoolClient } from 'pg';
+import { hasArchivedDriverWork, readActiveDriverLedger } from '../lib/active-driver-ledger';
 import { davidDriverKey, davidTimeline, davidTrialRange, driverDirectory, driverProfit, effectiveDriverTimelines, hasSharedUse, validateDriverUses } from '../lib/oak-driver-accounting';
 import type { RepairDetails } from '../lib/oak-repair';
 import type { DriverTask } from '../lib/oak-driver-types';
@@ -20,6 +22,32 @@ const payroll = (dates: ReturnType<typeof date>, sheetName = 'David Gao', vehicl
 } });
 const repairStatus = {configured:true, available:true, matchedVehicleIds:vehicles.map(v=>v.id), warnings:[], message:'维修库可用'};
 const base = { range: davidTrialRange, timeline, timelines: [timeline], vehicles, tasks: [], amounts: [], sources: [], keyFor, repairStatus };
+
+test('archived Excel work cannot reappear as David trial revenue or create missing payroll work', async () => {
+  const client = {query:async (sql:string, args:unknown[]) => {
+    if (sql.includes('income_archived_at is not null')) return {rows:[{id:42, fileHash:'sample'}]};
+    if (sql.includes('from oak_vehicle_amounts')) return {rows:[payroll(davidTrialRange)]};
+    if (sql.includes('select distinct driver_name as name')) {
+      assert.deepEqual(args,[[42],davidTrialRange.dateFrom,davidTrialRange.dateTo]);
+      return {rows:[{name:'David Gao'}]};
+    }
+    if (sql.includes('from oak_driver_tasks t')) {
+      assert.match(sql,/t.import_id <> all/);
+      assert.deepEqual(args[2],[42]);
+    }
+    if (sql.includes('from oak_driver_imports i join oak_driver_tasks')) assert.deepEqual(args,[[42]]);
+    return {rows:[]};
+  }} as unknown as PoolClient;
+  const ledger = await readActiveDriverLedger(client,vehicles,davidTrialRange);
+  assert.deepEqual(ledger.amounts,[]);
+  const archivedWork = await hasArchivedDriverWork(client,davidTrialRange,ledger.excludedImportIds,keyFor,davidDriverKey);
+  assert.equal(archivedWork,true);
+  assert.equal(await hasArchivedDriverWork(client,davidTrialRange,ledger.excludedImportIds,keyFor,'other'),false);
+  const result = driverProfit({...base,...ledger,archivedWork});
+  assert.equal(result.income.subtotal,null);
+  assert.equal(result.net,null);
+  assert.match(result.income.pending.join(''),/已归档/);
+});
 
 test('confirmed 877 assignment inherits existing monthly bills and yields to an explicit timeline', () => {
   const timelines = effectiveDriverTimelines([], vehicles), fixed = timelines.find(t=>t.driverKey==='张晓澄')!;
@@ -97,6 +125,10 @@ test('handoff apportions one vehicle shared bill by verified miles for fuel and 
   assert.equal(result.fuel.amount, 300);
   assert.equal(result.insurance.amount, 300);
   assert.equal(result.net, 700);
+  const mixed = driverProfit({ ...input, mileage, archivedWork: true });
+  assert.equal(mixed.income.subtotal, 2000);
+  assert.equal(mixed.income.amount, null);
+  assert.equal(mixed.net, null);
   const repaired = driverProfit({...input,mileage,amounts:[...monthly,amount('maintenance','877',85,date('2026-11-09'))]});
   assert.equal(repaired.maintenance.amount,85);
   assert.equal(repaired.net,615);

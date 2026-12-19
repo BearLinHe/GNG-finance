@@ -22,6 +22,18 @@ function Details({driver}: {driver: DriverWork}) {
   </table>;
 }
 
+export function DriverWeekSummary({ driver }: { driver: DriverWork }) {
+  return <details className={styles.panel}>
+    <summary className={styles.driverWeek}>
+      <span><ChevronDown size={15} aria-hidden/>PayOps 周工单</span>
+      <span>出车 {driver.days} 天</span><span>工单 {driver.lines.length} 段</span>
+      {!!driver.income.pendingCount && <span className={styles.pending}>待计价 {driver.income.pendingCount} 段</span>}
+      <span>试算收入（未入账）<b>{driver.income.pricedCount ? incomeMoney(driver.income.amount) : '待计价'}</b></span>
+    </summary>
+    <div className={styles.scroll}><Details driver={driver}/></div>
+  </details>;
+}
+
 export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>void; initialWeek?:string}) {
   const { api, site } = useTransport();
   const [week, setWeek] = useState(initialWeek);

@@ -10,6 +10,7 @@ import type { VehicleRange } from './oak-vehicle-accounting';
 import { oakVehicleSeeds, vehicleSubjectKey, type OakVehicle } from './oak-vehicles';
 import { workflowDate } from './oak-workflow';
 import { payopsEligible, type PayopsStatement } from './payops';
+import type { DriverWork } from './payops-work';
 
 export const davidDriverKey = 'davidgao';
 export const davidTrialRange = { dateFrom: '2026-08-01', dateTo: '2026-10-25' };
@@ -20,7 +21,11 @@ export type DriverUsePeriod = VehicleRange & { vehicleId: string | null; shared?
 type Source = VehicleRange & { amount: number; label: string; vehicleId?: string };
 type Line = { amount: number | null; subtotal: number | null; pending: string[]; sources: Source[] };
 export type DriverProfit = { income: Line; labor: Line; fuel: Line; insurance: Line; maintenance: Line; other?: Line; net: number | null; periods: DriverUsePeriod[] };
-export type DriverAccountingResponse = { range?: VehicleRange; drivers: DriverChoice[]; vehicles: Pick<OakVehicle, 'id' | 'vehicleNumber'>[]; timeline: DriverTimeline; profit: DriverProfit };
+export type DriverAccountingResponse = {
+  range: VehicleRange; periods: VehicleRange[]; drivers: DriverChoice[];
+  vehicles: Pick<OakVehicle, 'id' | 'vehicleNumber'>[]; timeline: DriverTimeline; profit: DriverProfit;
+  activeWork: boolean; archivedWork: boolean; weekWork: DriverWork | null;
+};
 
 export function driverDirectory(vehicles: OakVehicle[], names: string[], site: "OAK" | "SAV" = "OAK") {
   const aliases = new Map<string, Set<string>>();
@@ -53,7 +58,7 @@ export function driverDirectory(vehicles: OakVehicle[], names: string[], site: "
   return { keyFor, drivers: [...profiles.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')) };
 }
 
-export function payopsDriverDirectory(vehicles: OakVehicle[], roster: Pick<PayopsStatement, 'driverId' | 'name'>[], site: 'OAK' | 'SAV') {
+export function payopsDriverDirectory(vehicles: OakVehicle[], roster: Pick<PayopsStatement, 'driverId' | 'name'>[], site: 'OAK' | 'SAV', working = new Set<string>()) {
   // Old names may identify a ledger entry, never membership in a department.
   const history = driverDirectory(vehicles, [], site);
   const keyFor = (name: string) => {
@@ -68,12 +73,14 @@ export function payopsDriverDirectory(vehicles: OakVehicle[], roster: Pick<Payop
     names.set(name, (names.get(name) ?? 0) + 1);
   }
   // Numeric names and aliases shared by multiple people cannot own name-only Excel history.
-  const drivers = matches.map(({ driverId, name, key }) => ({
-    key: key && keys.get(key) === 1 ? key : `payops:${driverId}`,
-    name: names.get(name) === 1 ? name : `${name} (#${driverId})`
-  })).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-  const defaultKey = site === 'OAK' && drivers.some(d => d.key === davidDriverKey) ? davidDriverKey : drivers[0]?.key ?? '';
-  return { keyFor, drivers, defaultKey };
+  const driverIds = new Map<string, string>();
+  const drivers = matches.map(({ driverId, name, key }) => {
+    const driverKey = key && keys.get(key) === 1 ? key : `payops:${driverId}`;
+    driverIds.set(driverKey, driverId);
+    return { key: driverKey, name: names.get(name) === 1 ? name : `${name} (#${driverId})` };
+  }).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  const defaultKey = drivers.find(d => working.has(driverIds.get(d.key)!))?.key ?? drivers[0]?.key ?? '';
+  return { keyFor, drivers, driverIds, defaultKey };
 }
 
 export function davidTimeline(vehicles: OakVehicle[]): DriverTimeline {
@@ -177,7 +184,7 @@ const davidInsurance = [
   { dateFrom: '2026-10-20', dateTo: '2026-10-25', amount: 2485.63 * 6 / 30, number: '3033', label: '财务核对 · 10 月账期，3033 号车 6/30 天' },
 ];
 
-export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
+export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; archivedWork?: boolean; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
   tasks: DriverTask[]; amounts: VehicleAmount[]; sources: IncomeActivitySource[]; keyFor: (name: string) => string | null;
   repairStatus: RepairFeedStatus; settlements?: ProfitSettlement[]; mileage?: Record<string, FuelMileageContext> }): DriverProfit {
   const { range, timeline, timelines, vehicles, tasks, amounts, sources, keyFor, settlements = [], mileage = {} } = input;
@@ -187,7 +194,8 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
   const gaps = incomeActivityGaps(wages, sources, range);
   const rated = summarizeIncome(work);
   const incomeIssues = [...(rated.pendingCount ? [`${rated.pendingCount} 段作业待计价`] : []), ...(gaps.length ? [`${gaps.length} 张工资周表的作业待同步`] : [])];
-  if (!work.length && !incomeIssues.length) incomeIssues.push('区间内没有已导入的作业');
+  if (input.archivedWork) incomeIssues.push('区间内有已归档的 Excel 作业，未计入收入，不计算整段净盈亏');
+  if (!work.length && !incomeIssues.length) incomeIssues.push('区间内没有有效的已入账作业');
   const income = line(rated.pricedCount ? [{ ...range, amount: rated.amount, label: `${rated.pricedCount} 段已计价作业` }] : [], incomeIssues, !!work.length && !rated.pendingCount);
   const laborSources = wages.map(record => ({ ...overlap(record, range)!, label: `${record.payroll!.fileName} · ${record.payroll!.sheetName}`, amount: allocateVehicleAmount(record, range).allocatedAmount }));
   const laborCover: VehicleRange[] = [...wages];

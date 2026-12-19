@@ -5,7 +5,7 @@ import { driverProfit, driverDirectory, payopsDriverDirectory, type DriverTimeli
 import { payopsAmount, payopsEligible, payopsTotal, type PayopsStatement } from '../lib/payops';
 import { departmentCodes, readPayops, readPayopsDrivers } from '../lib/payops-db';
 import { checkPayrollAccess, payopsConfigured, PayopsError } from '../lib/payops-access';
-import { readPayopsWork } from '../lib/payops-work-db';
+import { readDriverWorkScope, readPayopsWork } from '../lib/payops-work-db';
 import { runSavTransport, transportSite } from '../lib/transport-db';
 import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
 import type { ProfitSettlement } from '../lib/oak-period-profit';
@@ -77,8 +77,10 @@ test('local payroll needs only a server connection and keeps OAK and SAV separat
 
 test('only current PayOps names are selectable; old vehicle aliases can still identify history', () => {
   const roster = [{driverId:'4',name:'David Gao'}, {driverId:'5',name:'0608'}];
-  const oak = payopsDriverDirectory([vehicle], roster, 'OAK');
+  const oak = payopsDriverDirectory([vehicle], roster, 'OAK', new Set(['4']));
   assert.equal(oak.defaultKey, 'davidgao');
+  assert.equal(payopsDriverDirectory([vehicle], roster, 'OAK', new Set(['5'])).defaultKey, 'payops:5');
+  assert.equal(oak.driverIds.get('davidgao'), '4');
   assert.equal(oak.keyFor('David高'), oak.defaultKey);
   assert.deepEqual(oak.drivers, [{key:'payops:5',name:'0608'}, {key:'davidgao',name:'David Gao'}]);
   assert.equal(oak.keyFor('0608'), null);
@@ -132,6 +134,34 @@ test('driver roster uses the current department in read-only mode, without trips
     assert.equal(queries.filter(q=>q.includes('pay.')).length, 0);
     assert.equal(queries.filter(q=>q==='begin isolation level repeatable read read only').length, 3);
     assert.equal(queries.filter(q=>q==='rollback').length, 3);
+  } finally { process.env = before; }
+});
+
+test('driver P&L follows department work weeks and never loads an unrelated week for a custom range', async t => {
+  const before = process.env;
+  process.env = { NODE_ENV:'test', PAYOPS_DATABASE_URL:'postgresql://localhost/test' };
+  const previous = {dateFrom:'2026-11-28',dateTo:'2026-12-04'};
+  const requests: unknown[][] = [];
+  t.mock.method(Pool.prototype, 'connect', async () => ({
+    query: async (sql:string, args:unknown[]) => {
+      if (sql === 'show transaction_read_only') return {rows:[{transaction_read_only:'on'}]};
+      if (sql.includes('ops.departments')) return {rowCount:1, rows:[{id:(args[0] as string[])[0]}]};
+      if (sql.includes('order by week_start desc')) return {rows:[range,previous]};
+      if (sql.includes('truck_snapshot')) {
+        requests.push(args);
+        return {rows:[{driverId:'5'}]};
+      }
+      return {rows:[]};
+    }, release: () => {}
+  }));
+  try {
+    const latest = await readDriverWorkScope();
+    assert.deepEqual(latest.periods[0],range);
+    assert.equal(latest.legs.length,1);
+    await runSavTransport(()=>readDriverWorkScope(previous));
+    const custom = await readDriverWorkScope({...range,dateTo:'2026-12-10'});
+    assert.deepEqual(custom.legs,[]);
+    assert.deepEqual(requests,[['OAK',range.dateFrom,range.dateTo],['SAV',previous.dateFrom,previous.dateTo]]);
   } finally { process.env = before; }
 });
 

@@ -41,7 +41,7 @@ export function taskFromRow(row: Record<string, unknown>): DriverTask {
     sourceRow: Number(row.source_row), driverName: String(row.driver_name), workDate: String(row.date_text), reference: text(row.reference),
     nature: text(row.nature), fromLocation: text(row.from_location), toLocation: text(row.to_location), miles: row.miles == null ? null : Number(row.miles), notes: text(row.notes), rawCells: (row.raw_cells || {}) as DriverTask["rawCells"] };
 }
-export async function readIncomeContext(client: PoolClient, selected: DriverTask[], reviews: IncomeReview[]) {
+export async function readIncomeContext(client: PoolClient, selected: DriverTask[], reviews: IncomeReview[], excludedImportIds: number[] = []) {
   const ids = selected.map(task => task.id!);
   const loaded = new Set(ids);
   const missing = [...new Set(reviews.map(review => review.includedTaskId).filter((id): id is string => Boolean(id) && !loaded.has(id!)))];
@@ -54,7 +54,7 @@ export async function readIncomeContext(client: PoolClient, selected: DriverTask
     select t.*, t.work_date::text as date_text from oak_driver_tasks t
     where (exists(select 1 from oak_driver_tasks a where a.id=any($1::bigint[]) and t.import_id=a.import_id and t.driver_name=a.driver_name and t.work_date=a.work_date)
       or exists(select 1 from trip_sheets s where (t.import_id,t.sheet_name,t.section,t.driver_name)=(s.import_id,s.sheet_name,s.section,s.driver_name)))
-      and not(t.id=any($2::bigint[])) order by t.id`, [missing, ids, tripTaskIds]);
+      and not(t.id=any($2::bigint[])) and t.import_id <> all($4::bigint[]) order by t.id`, [missing, ids, tripTaskIds, excludedImportIds]);
   const tasks = result.rows.map(taskFromRow);
   return { days: summarizeDriverTasks(tasks), reviews: await readIncomeReviews(client, tasks.map(task => task.id!)) };
 }
@@ -65,7 +65,7 @@ export async function readRatedDriverTasks(client:PoolClient,range:{dateFrom:str
     from oak_driver_tasks t join oak_driver_imports i on i.id=t.import_id where t.work_date between $1::date and $2::date
       and t.import_id <> all($3::bigint[]) order by t.work_date,t.id`,[range.dateFrom,range.dateTo,range.excludedImportIds ?? []])).rows as DriverTask[];
   const reviews=await readIncomeReviews(client,tasks.map(task=>task.id!));
-  const context=await readIncomeContext(client,tasks,reviews);
+  const context=await readIncomeContext(client,tasks,reviews,range.excludedImportIds);
   const days=summarizeDriverTasks(tasks);
   return priceDriverDays([...days,...context.days],rules||await readIncomeRules(client),[...reviews,...context.reviews],vehicles, transportSite()).slice(0,days.length).flatMap(day=>day.tasks);
 }

@@ -138,10 +138,11 @@ export async function reconcilePayrollActivityBatch(wageId: string, selection?: 
   });
 }
 
-export async function readIncomeActivitySources(client: PoolClient, vehicles: OakVehicle[]): Promise<IncomeActivitySource[]> {
+export async function readIncomeActivitySources(client: PoolClient, vehicles: OakVehicle[], excludedImportIds: number[] = []): Promise<IncomeActivitySource[]> {
   const { rows } = await client.query(`select i.file_hash as "fileHash",t.sheet_name as "sheetName",t.driver_name as "driverName",
     i.period_from::text as "dateFrom",i.period_to::text as "dateTo",jsonb_agg(t.id::text order by t.id) as "taskIds"
-    from oak_driver_imports i join oak_driver_tasks t on t.import_id=i.id group by i.id,t.sheet_name,t.driver_name`);
+    from oak_driver_imports i join oak_driver_tasks t on t.import_id=i.id
+    where i.id <> all($1::bigint[]) group by i.id,t.sheet_name,t.driver_name`, [excludedImportIds]);
   return rows.map(({driverName, ...source}) => {
     const vehicle = vehicleForSubject(vehicles, driverName);
     return {fileHash: source.fileHash, sheetNames: [source.sheetName], target: vehicle ? {...source, vehicleId: vehicle.id} : undefined};

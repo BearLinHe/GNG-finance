@@ -11,11 +11,12 @@ export async function readRecordedVehicleMiles(client:PoolClient,vehicles:OakVeh
  return sumRecordedVehicleMiles(vehicles,rows,vehicleId);
 }
 
-export async function readFuelMileageData(client:PoolClient,from:string,to:string){
+export async function readFuelMileageData(client:PoolClient,from:string,to:string,excludedImportIds:number[]=[]){
  const {rows}=await client.query<{days:Array<FuelMileageDay&{driverName:string}>;sources:FuelMileageSource[];wages:Pick<VehicleAmount,'id'|'category'|'vehicleId'|'dateFrom'|'dateTo'|'payroll'>[]}>(`with relevant as (
    select t.id,t.driver_name,t.sheet_name,t.work_date,t.miles,i.file_hash,i.file_name,i.period_from,i.period_to
    from oak_driver_tasks t join oak_driver_imports i on i.id=t.import_id
-   where (t.work_date between $1::date and $2::date) or (i.period_from<=$2::date and i.period_to>=$1::date)
+   where t.import_id <> all($3::bigint[]) and
+     (t.work_date between $1::date and $2::date or (i.period_from<=$2::date and i.period_to>=$1::date))
   ), daily as (
    select driver_name,work_date,case when count(*) filter(where miles is null or miles<0)>0 then null else sum(miles)::float8 end as miles
    from relevant where work_date between $1::date and $2::date group by driver_name,work_date
@@ -25,7 +26,7 @@ export async function readFuelMileageData(client:PoolClient,from:string,to:strin
    coalesce((select jsonb_agg(jsonb_build_object('driverName',driver_name,'workDate',work_date::text,'miles',miles)) from daily),'[]') as days,
    coalesce((select jsonb_agg(jsonb_build_object('driverName',driver_name,'sheetName',sheet_name,'fileHash',file_hash,'fileName',file_name,'dateFrom',period_from::text,'dateTo',period_to::text,'taskIds',task_ids)) from sources),'[]') as sources,
    coalesce((select jsonb_agg(jsonb_build_object('id',id::text,'category',category,'vehicleId',vehicle_id,'dateFrom',date_from::text,'dateTo',date_to::text,'payroll',payroll_source)) from oak_vehicle_amounts
-    where category='labor' and voided_at is null and payroll_source is not null and date_from<=$2::date and date_to>=$1::date),'[]') as wages`,[from,to]);
+    where category='labor' and voided_at is null and payroll_source is not null and date_from<=$2::date and date_to>=$1::date),'[]') as wages`,[from,to,excludedImportIds]);
  return rows[0];
 }
 

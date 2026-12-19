@@ -3,7 +3,8 @@
 import { useTransport } from './transport-context';
 import { ArrowLeftRight, Banknote, CalendarDays, ChevronRight, FileText, Fuel, Plus, Save, ShieldCheck, Trash2, Truck, Wallet, Wrench } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { davidTrialRange, type DriverAccountingResponse, type DriverProfit, type DriverTimeline, type DriverUse } from '@/lib/oak-driver-accounting';
+import type { DriverAccountingResponse, DriverProfit, DriverTimeline, DriverUse } from '@/lib/oak-driver-accounting';
+import { DriverWeekSummary } from './transport-payops-work';
 import { IncomeDialog, incomeMoney, json } from './oak-income-controls';
 import styles from './oak-driver-accounting.module.css';
 import { useFinancePageFacts } from './finance-page-context';
@@ -115,8 +116,10 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
   const { api, site } = useTransport();
   const sav = site === 'SAV';
   const [registering, setRegistering] = useState(false);
-  const [query, setQuery] = useState({ driverKey: '', ...(sav ? {dateFrom:'',dateTo:''} : davidTrialRange) });
-  const initializing = sav && !query.dateFrom && !query.dateTo;
+  const [query, setQuery] = useState({ driverKey: '', dateFrom: '', dateTo: '' });
+  const initializing = !query.dateFrom && !query.dateTo;
+  const [periods, setPeriods] = useState<DriverAccountingResponse['periods']>([]);
+  const period = periods.find(p => p.dateFrom === query.dateFrom && p.dateTo === query.dateTo);
   const [drivers, setDrivers] = useState<DriverAccountingResponse['drivers']>([]);
   const [settled, setSettled] = useState<{ query: typeof query; data?: DriverAccountingResponse; error?: string }>();
   const [editing, setEditing] = useState(false);
@@ -132,6 +135,7 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
         .then(json<DriverAccountingResponse>).then(data => {
           if (controller.signal.aborted) return;
           setDrivers(data.drivers);
+          setPeriods(data.periods);
           const resolved = initializing && data.range ? { ...data.range, driverKey: data.timeline.driverKey }
             : !query.driverKey && data.timeline.driverKey ? { ...query, driverKey: data.timeline.driverKey } : query;
           if (resolved !== query) setQuery(resolved);
@@ -170,6 +174,13 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
       <label>司机<select aria-label="司机" value={query.driverKey} disabled={!drivers.length} onChange={e => setQuery({ ...query, driverKey: e.target.value })}>
         {drivers.length ? drivers.map(item => <option key={item.key} value={item.key}>{item.name}</option>) : <option value="">{loading ? '读取中…' : error ? '读取失败' : '暂无司机'}</option>}
       </select></label>
+      <label>PayOps 工作周<select value={period?.dateFrom ?? ''} disabled={!periods.length} onChange={event => {
+        const selected = periods.find(p => p.dateFrom === event.target.value);
+        if (selected) setQuery({ ...query, ...selected });
+      }}>
+        <option value="" disabled>{initializing && loading ? '读取中…' : '自定义日期'}</option>
+        {periods.map(p => <option key={p.dateFrom} value={p.dateFrom}>{p.dateFrom} 至 {p.dateTo}</option>)}
+      </select></label>
       <label>核算开始<input type="date" required max={query.dateTo || undefined} value={query.dateFrom} onChange={e => setQuery({ ...query, dateFrom: e.target.value })}/></label>
       <label>核算结束<input type="date" required min={query.dateFrom || undefined} value={query.dateTo} onChange={e => setQuery({ ...query, dateTo: e.target.value })}/></label>
       {sav && <button className="button ghost" disabled={loading} onClick={() => setRegistering(true)}><Plus size={15}/>登记司机和车辆</button>}
@@ -178,10 +189,13 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
       onSaved={driverKey => { setRegistering(false); setQuery(q => ({ ...q, driverKey: driverKey ?? q.driverKey })); }}/>}
     {error ? <div className="error" role="alert">{error} {!rangeError && <button className="button ghost" onClick={refresh}>重试</button>}</div> : null}
     {result && !name ? <p className={styles.state}>PayOps 的 {site} 部门暂无在用司机</p> : result ? <>
+      {result.weekWork ? <DriverWeekSummary driver={result.weekWork}/> : period && <span className={styles.notice}>该司机本周无 PayOps 工单</span>}
       <div className={styles.overview} aria-label="司机盈亏汇总">
-        <section className={styles.balance} data-state={net==null?'pending':net<0?'loss':net>0?'profit':'even'}>
-          <div className={styles.balanceTitle}><h3>周期净盈亏</h3><span>{net==null?'待核对':net<0?'亏损':net>0?'盈利':'持平'}</span></div>
+        <section className={styles.balance} data-state={!result.activeWork?'even':net==null?'pending':net<0?'loss':net>0?'profit':'even'}>
+          <div className={styles.balanceTitle}><h3>周期净盈亏</h3><span>{!result.activeWork?'未核算':net==null?'待核对':net<0?'亏损':net>0?'盈利':'持平'}</span></div>
           <strong className={styles.net}>{net==null?'—':incomeMoney(net)}</strong>
+          {result.archivedWork ? <span className={styles.notice}>{result.activeWork ? '部分 Excel 作业已归档，无法核算整段盈亏' : 'Excel 作业已归档，本期无有效入账作业'}</span>
+            : !result.activeWork && <span className={styles.notice}>{result.weekWork ? '仅有 PayOps 工单试算，尚无入账作业' : '本期无有效入账作业'}</span>}
           <div className={styles.identity}><b>{name}</b><span><CalendarDays size={15}/>{query.dateFrom} 至 {query.dateTo}</span></div>
         </section>
         <section className={styles.breakdown}><h3>收支明细</h3><ul>{lines.map(c=><AmountLine key={c.key} category={c.key} label={c.label} line={result.profit[c.key]!} onOpen={()=>setDetail(c.key)}/>)}</ul></section>
