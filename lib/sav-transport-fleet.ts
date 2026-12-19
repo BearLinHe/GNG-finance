@@ -1,26 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { createAsyncReadCache } from './async-read-cache';
-import { withSavReadonly } from './sav-source-db';
+import { readPayopsDrivers } from './payops-db';
 import { withTransportClient, isSavTransport, transportTimeZone } from './transport-db';
-import { assertUniqueVehicleLinks, vehicleSubjectKey, type OakVehicle } from './oak-vehicles';
+import { assertUniqueVehicleLinks, type OakVehicle } from './oak-vehicles';
 import { incomeText } from './oak-income';
 import { IncomeInputError } from './oak-income-db';
 import { workflowDate } from './oak-workflow';
-import type { DriverUse } from './oak-driver-accounting';
-
-const roster = createAsyncReadCache<string[]>({ ttlMs: 300000, maxEntries: 1 });
-
-// Driver codes are suggestions, not a reliable truck assignment.
-export function savDriverNames() {
-  return roster.read('SAV', () => withSavReadonly(async client => {
-    const result = await client.query<{name: string}>(`select distinct trim(d.driver_code) as name
-      from drivers d join warehouses w on d.warehouse_id=w.warehouse_id
-      where w.warehouse_code='SAV' and d.status='active' and trim(d.driver_code) <> ''
-        and trim(d.driver_code) not in ('待定','外卖') and trim(d.driver_code) !~ '^[0-9]+$'`);
-    return result.rows.map(row => row.name);
-  })).catch(() => []); // Local ledgers and manual entry remain usable without CoreFlow.
-}
+import { payopsDriverDirectory, type DriverUse } from './oak-driver-accounting';
 
 export async function savTransportRange(client: PoolClient) {
   const { rows } = await client.query<{dateFrom:string; dateTo:string}>(`select start_day::text as "dateFrom", end_day::text as "dateTo" from (
@@ -37,21 +23,28 @@ export async function savTransportRange(client: PoolClient) {
 
 export async function registerSavVehicle(value: unknown) {
   if (!isSavTransport()) throw new Error('SAV 运输部账套未选择');
+  const body = value as Record<string,unknown>;
   let vehicle: OakVehicle, dateFrom: string | null;
   try {
-    const body = value as Record<string,unknown>;
     const vehicleOnly = body?.vehicleOnly === true;
-    const driverName = vehicleOnly ? '' : incomeText(body?.driverName, 120, true)!;
-    if (!vehicleOnly && /^\d*$/.test(vehicleSubjectKey(driverName))) throw new Error('请填写司机姓名，不能仅填写车号');
     dateFrom = vehicleOnly ? null : workflowDate(body.dateFrom);
-    vehicle = { id: 'sav-' + randomUUID(), vehicleNumber: incomeText(body.vehicleNumber,30,true)!.toUpperCase(), driverName, aliases: [], version: 1 };
+    vehicle = { id: 'sav-' + randomUUID(), vehicleNumber: incomeText(body.vehicleNumber,30,true)!.toUpperCase(), driverName: '', aliases: [], version: 1 };
   } catch (error) { throw new IncomeInputError((error as Error).message); }
+  const roster = dateFrom ? await readPayopsDrivers('SAV') : [];
   return withTransportClient(async client => {
     for (const lock of [3,19]) await client.query('select pg_advisory_xact_lock(19431,$1)',[lock]);
     const current = await client.query<OakVehicle>('select id,vehicle_number as "vehicleNumber",driver_name as "driverName",aliases,version from oak_vehicles');
+    let driverKey: string | null = null;
+    if (dateFrom) {
+      const { drivers } = payopsDriverDirectory(current.rows, roster, 'SAV');
+      const driver = drivers.find(d => body.driverKey != null ? d.key === body.driverKey : d.name === body.driverName);
+      if (!driver) throw new IncomeInputError('请选择 SAV 部门在用的 PayOps 司机');
+      driverKey = driver.key;
+      // Link ambiguous or numeric profiles by timeline only, not by a truck/name alias.
+      if (!driver.key.startsWith('payops:')) vehicle.driverName = driver.name;
+    }
     try { assertUniqueVehicleLinks([...current.rows, vehicle]); }
     catch (error) { throw new IncomeInputError((error as Error).message); }
-    const driverKey = dateFrom ? vehicleSubjectKey(vehicle.driverName) : null;
     await client.query('insert into oak_vehicles(id,vehicle_number,driver_name) values($1,$2,$3)',[vehicle.id,vehicle.vehicleNumber,vehicle.driverName]);
     if (driverKey && dateFrom) {
       const previous = (await client.query<{uses: DriverUse[]}>('select uses from oak_driver_vehicle_timelines where driver_key=$1',[driverKey])).rows[0]?.uses ?? [];

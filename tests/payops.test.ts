@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Pool } from 'pg';
-import { driverProfit, driverDirectory, type DriverTimeline } from '../lib/oak-driver-accounting';
+import { driverProfit, driverDirectory, payopsDriverDirectory, type DriverTimeline } from '../lib/oak-driver-accounting';
 import { payopsAmount, payopsEligible, payopsTotal, type PayopsStatement } from '../lib/payops';
-import { departmentCodes, readPayops } from '../lib/payops-db';
+import { departmentCodes, readPayops, readPayopsDrivers } from '../lib/payops-db';
 import { checkPayrollAccess, payopsConfigured, PayopsError } from '../lib/payops-access';
 import { readPayopsWork } from '../lib/payops-work-db';
-import { runSavTransport } from '../lib/transport-db';
+import { runSavTransport, transportSite } from '../lib/transport-db';
 import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
 import type { ProfitSettlement } from '../lib/oak-period-profit';
 
@@ -72,6 +72,66 @@ test('local payroll needs only a server connection and keeps OAK and SAV separat
     assert.deepEqual(departmentCodes('OAK'),['OAK','CA']);
     process.env.PAYOPS_OAK_DEPARTMENT='SAV';
     assert.throws(()=>departmentCodes('OAK'));
+  } finally { process.env = before; }
+});
+
+test('only current PayOps names are selectable; old vehicle aliases can still identify history', () => {
+  const roster = [{driverId:'4',name:'David Gao'}, {driverId:'5',name:'0608'}];
+  const oak = payopsDriverDirectory([vehicle], roster, 'OAK');
+  assert.equal(oak.defaultKey, 'davidgao');
+  assert.equal(oak.keyFor('David高'), oak.defaultKey);
+  assert.deepEqual(oak.drivers, [{key:'payops:5',name:'0608'}, {key:'davidgao',name:'David Gao'}]);
+  assert.equal(oak.keyFor('0608'), null);
+  assert.equal(oak.keyFor('payops:5'), null);
+  assert.equal(oak.keyFor(vehicle.driverName), 'testdriver');
+  const empty = payopsDriverDirectory([vehicle], [], 'OAK');
+  assert.deepEqual(empty.drivers, []);
+  assert.equal(empty.defaultKey, '');
+  const sav = payopsDriverDirectory([vehicle], [{driverId:'7',name:'Marco'}], 'SAV');
+  assert.deepEqual(sav.drivers, [{key:'marco',name:'Marco'}]);
+  assert.equal(sav.defaultKey, 'marco');
+});
+
+test('different PayOps people with the same name or alias do not share ledger entries', () => {
+  const directory = payopsDriverDirectory([], [
+    {driverId:'1',name:'Marco'}, {driverId:'2',name:'Marco'}, {driverId:'3',name:'肖雪冬'}
+  ], 'OAK');
+  assert.deepEqual(new Set(directory.drivers.map(d=>d.key)), new Set(['payops:1','payops:2','payops:3']));
+  assert.equal(new Set(directory.drivers.map(d=>d.name)).size, 3);
+  assert.ok(!directory.drivers.some(d=>d.key===directory.keyFor('Marco')));
+});
+
+test('driver roster uses the current department in read-only mode, without trips or payroll', async t => {
+  const before = process.env;
+  process.env = { NODE_ENV:'test', PAYOPS_DATABASE_URL:'postgresql://localhost/test' };
+  const queries: string[] = [];
+  let fail = false;
+  t.mock.method(Pool.prototype, 'connect', async () => ({
+    query: async (sql:string, args:unknown[]) => {
+      queries.push(sql);
+      if (sql === 'show transaction_read_only') return {rows:[{transaction_read_only:'on'}]};
+      if (sql.includes('ops.departments')) {
+        const id = (args[0] as string[]).includes('SAV') ? '12' : '11';
+        return {rowCount:1,rows:[{id}]};
+      }
+      if (sql.includes('from ops.drivers')) {
+        if (fail) throw new Error('private connection details');
+        return {rows:[{driverId:args[0], name:args[0]==='12'?'Sav Driver':'Oak Driver'}]};
+      }
+      return {rows:[]};
+    }, release: () => {}
+  }));
+  try {
+    const read = () => readPayopsDrivers(transportSite());
+    const [oak,sav] = await Promise.all([read(),runSavTransport(read)]);
+    assert.deepEqual(oak, [{driverId:'11',name:'Oak Driver'}]);
+    assert.deepEqual(sav, [{driverId:'12',name:'Sav Driver'}]);
+    fail = true;
+    await assert.rejects(runSavTransport(read), {status:503, message:'SAV 的 PayOps 司机名单读取失败，请重试'});
+    assert.equal(queries.filter(q=>q.includes("department_id=$1 and status='ACTIVE'")).length, 3);
+    assert.equal(queries.filter(q=>q.includes('pay.')).length, 0);
+    assert.equal(queries.filter(q=>q==='begin isolation level repeatable read read only').length, 3);
+    assert.equal(queries.filter(q=>q==='rollback').length, 3);
   } finally { process.env = before; }
 });
 

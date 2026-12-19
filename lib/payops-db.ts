@@ -86,3 +86,19 @@ export async function readPayops(site: Site, request: Request, start: string | n
   await checkPayrollAccess(request, site);
   return withPayopsRead(site, start, queryReport);
 }
+
+export async function readPayopsDrivers(site: Site) {
+  try {
+    return await withPayopsRead(site, null, async (client, dept) => {
+      const result = await client.query<Pick<PayopsStatement, 'driverId' | 'name'>>(`
+        select id::text as "driverId", trim(full_name) as name
+        from ops.drivers
+        where department_id=$1 and status='ACTIVE' and trim(full_name)<>''
+        order by full_name, id`, [dept.id]);
+      return result.rows;
+    });
+  } catch (error) {
+    if (error instanceof PayopsError) throw error;
+    throw new PayopsError(`${site} 的 PayOps 司机名单读取失败，请重试`, 503);
+  }
+}

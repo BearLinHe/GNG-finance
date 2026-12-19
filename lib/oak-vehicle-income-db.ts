@@ -6,8 +6,9 @@ import {vehicleRange,type VehicleRange} from './oak-vehicle-accounting';
 import {vehicleForSubject} from './oak-vehicles';
 import {readIncomeActivitySources} from './oak-payroll-activity-db';
 import {buildDriverIncomeRows,buildVehicleIncomeRows,incomeMapDays,isArchivedIncomeWage,summarizeVehicleIncome,vehicleIncomeStatuses,type ArchivedIncomeWorkbook,type VehicleIncomeResponse} from './oak-vehicle-income';
-import {driverDirectory} from './oak-driver-accounting';
-import {getNames,getTimelines} from './oak-driver-accounting-db';
+import {payopsDriverDirectory} from './oak-driver-accounting';
+import {getTimelines} from './oak-driver-accounting-db';
+import {readPayopsDrivers} from './payops-db';
 
 export async function listVehicleIncome(params:URLSearchParams):Promise<VehicleIncomeResponse>{
   let range:VehicleRange|undefined;try{
@@ -18,6 +19,7 @@ export async function listVehicleIncome(params:URLSearchParams):Promise<VehicleI
   const dateOrder=params.get('dateOrder')||'asc';
   if(dateOrder!=='asc'&&dateOrder!=='desc')throw new IncomeInputError('日期排序无效');
   if(!Number.isSafeInteger(page)||page<1||![100,200,300].includes(pageSize)||status!=='all'&&!vehicleIncomeStatuses.some(value=>value===status))throw new IncomeInputError('分页或状态无效');
+  const roster=params.get('scope')==='driver'?await readPayopsDrivers(transportSite()):null;
   return withTransportClient(async client=>{
     await client.query('select pg_advisory_xact_lock_shared(19431,0)');
     const vehicles=await readOakVehicles(client),vehicleId=params.get('vehicleId')||'';
@@ -32,9 +34,12 @@ export async function listVehicleIncome(params:URLSearchParams):Promise<VehicleI
     const tasks=await readRatedDriverTasks(client,{...scope,excludedImportIds},vehicles);
     const amounts=(await readVehicleAmounts(client,scope)).filter(record=>!isArchivedIncomeWage(record,archived));
     const sources=await readIncomeActivitySources(client,vehicles);
-    const directory=params.get('scope')==='driver'?driverDirectory(vehicles,await getNames(client),transportSite()):null;
+    const directory=roster?payopsDriverDirectory(vehicles,roster,transportSite()):null;
     const key=params.get('driverKey')||'';
-    if(key&&!directory?.drivers.some(d=>d.key===key))throw new IncomeInputError('未找到该司机');
+    const selected=directory?.drivers.find(d=>d.key===key);
+    // Keep the map on an old task accessible without adding its driver to the current roster.
+    const mapTasks=params.get('days')==='1'&&directory?tasks.filter(t=>directory.keyFor(t.driverName)===key):[];
+    if(key&&!selected&&!mapTasks.length)throw new IncomeInputError('未找到该司机');
     let rows=directory?buildDriverIncomeRows(vehicles,tasks,amounts,scope,sources,dateOrder,directory,await getTimelines(client,vehicles)).filter(r=>!key||r.driverKey===key)
       :buildVehicleIncomeRows(vehicles,tasks,amounts,scope,sources,dateOrder).filter(row=>!vehicleId||row.vehicleId===vehicleId);
     const search=(params.get('search')||'').trim().toLocaleLowerCase();
@@ -46,7 +51,7 @@ export async function listVehicleIncome(params:URLSearchParams):Promise<VehicleI
     if(directory)result.drivers=directory.drivers;
     if(params.get('days')==='1'&&directory){
       if(!key||!range||Date.parse(range.dateTo)-Date.parse(range.dateFrom)>30*86400000)throw new IncomeInputError('地图请选择一位司机及最多 31 天');
-      result.days=incomeMapDays(tasks.filter(t=>directory.keyFor(t.driverName)===key),{driverName:directory.drivers.find(d=>d.key===key)!.name});
+      result.days=incomeMapDays(mapTasks,{driverName:selected?.name??mapTasks[0].driverName});
     }else if(params.get('days')==='1'){
       if(!vehicleId||!range||Date.parse(range.dateTo)-Date.parse(range.dateFrom)>30*86400000)throw new IncomeInputError('地图请选择一辆车及最多 31 天');
       result.days=incomeMapDays(tasks.filter(task=>vehicleForSubject(vehicles,task.driverName)?.id===vehicleId),vehicles.find(vehicle=>vehicle.id===vehicleId)!);

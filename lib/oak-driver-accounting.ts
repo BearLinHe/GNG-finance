@@ -53,6 +53,29 @@ export function driverDirectory(vehicles: OakVehicle[], names: string[], site: "
   return { keyFor, drivers: [...profiles.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')) };
 }
 
+export function payopsDriverDirectory(vehicles: OakVehicle[], roster: Pick<PayopsStatement, 'driverId' | 'name'>[], site: 'OAK' | 'SAV') {
+  // Old names may identify a ledger entry, never membership in a department.
+  const history = driverDirectory(vehicles, [], site);
+  const keyFor = (name: string) => {
+    const key = history.keyFor(name);
+    return key?.startsWith('payops:') ? null : key;
+  };
+  const matches = roster.map(driver => ({ ...driver, key: keyFor(driver.name) }));
+  const keys = new Map<string, number>();
+  const names = new Map<string, number>();
+  for (const { key, name } of matches) {
+    if (key) keys.set(key, (keys.get(key) ?? 0) + 1);
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
+  // Numeric names and aliases shared by multiple people cannot own name-only Excel history.
+  const drivers = matches.map(({ driverId, name, key }) => ({
+    key: key && keys.get(key) === 1 ? key : `payops:${driverId}`,
+    name: names.get(name) === 1 ? name : `${name} (#${driverId})`
+  })).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  const defaultKey = site === 'OAK' && drivers.some(d => d.key === davidDriverKey) ? davidDriverKey : drivers[0]?.key ?? '';
+  return { keyFor, drivers, defaultKey };
+}
+
 export function davidTimeline(vehicles: OakVehicle[]): DriverTimeline {
   const dates = [davidTrialRange.dateFrom, '2026-09-01', '2026-10-20'];
   const ends = ['2026-08-31', '2026-10-19', null];

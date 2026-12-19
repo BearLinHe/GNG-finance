@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { runSavTransport } from '@/lib/transport-db';
 import { IncomeInputError, readIncomeBody } from '@/lib/oak-income-db';
 import { registerSavVehicle } from '@/lib/sav-transport-fleet';
+import { PayopsError } from '@/lib/payops-access';
 import * as drivers from '../../oak-driver-accounting/route';
 import * as activities from '../../oak-driver-activities/route';
 import * as imports from '../../oak-driver-imports/route';
@@ -27,6 +28,7 @@ async function addVehicle(request: Request) {
   try {
     return NextResponse.json(await registerSavVehicle(await readIncomeBody(request)));
   } catch (error) {
+    if (error instanceof PayopsError) return NextResponse.json({ error: error.message }, { status: error.status });
     const invalid = error instanceof IncomeInputError;
     return NextResponse.json({error: invalid ? error.message : '登记车辆失败'}, {status: invalid ? 400 : 500});
   }

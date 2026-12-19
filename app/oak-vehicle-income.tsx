@@ -58,7 +58,7 @@ export default forwardRef<VehicleAmountsHandle,Props>(function OakVehicleIncome(
       const days=result.days||[],codes=[...new Set(days.flatMap(day=>day.tasks.flatMap(task=>[task.fromLocation,task.toLocation])).filter((code):code is string=>Boolean(code)))];
       let locations:DriverLocations={};
       for(let index=0;index<codes.length;index+=300){const part=await json<{locations:DriverLocations}>(await fetch(`${api}driver-locations`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({codes:codes.slice(index,index+300).map(locationKey)})}));locations={...locations,...part.locations};}
-      setMapDate('');setMapData({name:result.drivers?.find(d=>d.key===id)?.name||'',days,locations,taskId:row?.task?.id});
+      setMapDate('');setMapData({name:result.drivers?.find(d=>d.key===id)?.name||row?.driverName||'',days,locations,taskId:row?.task?.id});
     }catch(e){setError((e as Error).message);}finally{setMapBusy(false);}
   }
   function exportCsv(){

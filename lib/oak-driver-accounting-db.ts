@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { davidDriverKey, effectiveDriverTimelines, davidTrialRange, driverDirectory, driverProfit, hasSharedUse, validateDriverUses, type DriverTimeline } from './oak-driver-accounting';
+import { davidDriverKey, effectiveDriverTimelines, davidTrialRange, payopsDriverDirectory, driverProfit, hasSharedUse, validateDriverUses, type DriverTimeline } from './oak-driver-accounting';
 import { readRepairFeed } from './oak-repair-db';
 import { readFuelMileageData } from './oak-fuel-db';
 import type { FuelMileageContext } from './oak-fuel';
@@ -10,18 +10,12 @@ import type { ProfitSettlement } from './oak-period-profit';
 import { vehicleRange } from './oak-vehicle-accounting';
 import { readVehicleAmounts } from './oak-vehicle-amounts-db';
 import type { OakVehicle } from './oak-vehicles';
-import { savDriverNames, savTransportRange } from './sav-transport-fleet';
+import { savTransportRange } from './sav-transport-fleet';
 import { isSavTransport, transportSite, withTransportClient } from './transport-db';
 import type { PayopsStatement } from './payops';
+import { readPayopsDrivers } from './payops-db';
 
 const getVehicles = async (client: PoolClient) => (await client.query<OakVehicle>(`select id,vehicle_number as "vehicleNumber",driver_name as "driverName",aliases,version from oak_vehicles order by id`)).rows;
-const ledgerNames = async (client: PoolClient) => (await client.query<{ name: string }>(`select distinct driver_name as name from oak_driver_tasks
-  union select distinct payroll_source->>'sheetName' from oak_vehicle_amounts where category='labor' and voided_at is null and payroll_source is not null
-  union select distinct subject from oak_weekly_settlements where status='confirmed'`)).rows.flatMap(row => row.name ? [row.name] : []);
-export async function getNames(client: PoolClient) {
-  const names = await ledgerNames(client);
-  return isSavTransport() ? [...names, ...await savDriverNames()] : names;
-}
 export async function getTimelines(client: PoolClient, vehicles: OakVehicle[]): Promise<DriverTimeline[]> {
   const exists = (await client.query<{ present: boolean }>(`select to_regclass('oak_driver_vehicle_timelines') is not null as present`)).rows[0].present;
   const timelines = exists ? (await client.query<DriverTimeline>(`select driver_key as "driverKey",version,uses from oak_driver_vehicle_timelines`)).rows : [];
@@ -35,13 +29,13 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     try { requestedRange = vehicleRange(Object.fromEntries(params)); }
     catch (error) { throw new IncomeInputError((error as Error).message); }
   }
+  // A protected payroll preview belongs to its historical week, including former drivers.
+  const roster = preview ? preview.week : await readPayopsDrivers(transportSite());
   return withTransportClient(async client => {
     const range = requestedRange ?? (sav ? await savTransportRange(client) : davidTrialRange);
     const vehicles = await getVehicles(client);
-    const names = await getNames(client);
-    if (preview) names.push(preview.sheet.name);
-    const { keyFor, drivers } = driverDirectory(vehicles, names, transportSite());
-    const driverKey = preview ? keyFor(preview.sheet.name) : params.get('driverKey') || (sav ? drivers[0]?.key ?? '' : davidDriverKey);
+    const { keyFor, drivers, defaultKey } = payopsDriverDirectory(vehicles, roster, transportSite());
+    const driverKey = preview ? keyFor(preview.sheet.name) : params.get('driverKey') || defaultKey;
     if (driverKey === null || (preview && preview.week.filter(row => keyFor(row.name) === driverKey).length !== 1)) {
       throw new IncomeInputError('PayOps 司机姓名无法唯一匹配，不能试算');
     }
@@ -86,10 +80,11 @@ export async function saveDriverTimeline(value: unknown) {
   if (!value || typeof value !== 'object') throw new IncomeInputError('换车记录无效');
   const { driverKey, version, uses } = value as Record<string, unknown>;
   if (typeof driverKey !== 'string' || !Number.isSafeInteger(version) || Number(version) < 0) throw new IncomeInputError('换车记录版本无效');
+  const roster = await readPayopsDrivers(transportSite());
   return withTransportClient(async client => {
     await client.query('select pg_advisory_xact_lock(19431, 19)');
     const vehicles = await getVehicles(client);
-    const { drivers } = driverDirectory(vehicles, await getNames(client), transportSite());
+    const { drivers } = payopsDriverDirectory(vehicles, roster, transportSite());
     if (!drivers.some(driver => driver.key === driverKey)) throw new IncomeInputError('未找到该司机');
     let valid;
     try { valid = validateDriverUses(uses, vehicles); }
