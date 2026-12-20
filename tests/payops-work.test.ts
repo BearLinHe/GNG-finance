@@ -163,6 +163,58 @@ const departure = {...mce, name:'David高', truck:'3033', from:'94587', to:'9501
 const stop = {...departure,id:'2',from:'95014',miles:0};
 const home = {...empty,id:'3',name:'David高',truck:'3033',from:'95014',to:'94587'};
 
+const r001Rate = {...dahuaRate, id:26, name:'大华 r001', workLabel:'R001', amount:1620};
+const r001 = [
+  {...departure,reference:'r001',to:'94804',miles:31},
+  {...stop,reference:'R001',from:'94804',to:'95823',miles:83.1},
+  {...stop,id:'3',reference:'R001',from:'95823',to:'95630',miles:33.7},
+  {...home,id:'4',from:'95630',miles:128},
+].map(l=>({...l,truck:'0527',name:'邓嘉毅Jay D'}));
+
+test('OAK R001 counts every complete 94587 loop once at its own trip rate, including a blank empty return',()=>{
+  const [driver]=weeklyDriverWork([...r001,...r001.map(l=>({...l,id:'1'+l.id}))],'OAK',[r001Rate,dahuaRate,emptyRate],[]);
+  assert.deepEqual(driver.income,{amount:3240,pricedCount:2,pendingCount:0,includedCount:6});
+  assert.deepEqual(driver.lines.map(l=>l.amount),[1620,0,0,0,1620,0,0,0]);
+  assert.deepEqual(driver.lines.slice(0,4).map(l=>l.activity),['送仓','送仓','送仓','带空柜']);
+  assert.match(driver.lines[0].basis,/R001.*1620.*94587.*4 段/);
+  assert.match(driver.lines[3].basis,/R001.*第 1 行/);
+  const manual={id:r001[0].id,sourceKey:workSourceKey(r001[0]),amount:1500,note:'已核',version:1};
+  assert.deepEqual(weeklyDriverWork(r001,'OAK',[r001Rate],[],[],[manual])[0].lines.map(l=>l.amount),[1500,0,0,0]);
+});
+
+test('R001 never inherits the R002 price or bills an incomplete route',()=>{
+  for(const rates of [[],[dahuaRate],[{...r001Rate,active:false}],[r001Rate,{...r001Rate,id:27}]]){
+    assert.equal(weeklyDriverWork(r001,'OAK',rates,[])[0].lines[0].amount,null);
+  }
+  assert.equal(weeklyDriverWork(r001.slice(0,-1),'OAK',[r001Rate],[])[0].income.amount,0);
+  assert.equal(weeklyDriverWork([...r001.slice(0,-1),{...r001[3],date:'2026-11-08'}],'OAK',[r001Rate],[])[0].income.amount,0);
+  assert.equal(weeklyDriverWork(r001,'SAV',[r001Rate],[])[0].income.amount,0);
+});
+
+test('only a continuous same-day R001 empty return may close the loop without a truck snapshot',()=>{
+  const end={...r001[3],truck:null};
+  const amount=(last:WorkLeg)=>weeklyDriverWork([...r001.slice(0,-1),last],'OAK',[r001Rate,emptyRate],[])[0].income.amount;
+  assert.equal(amount(end),1620);
+  for(const other of [{truck:'77'},{from:'94589'},{date:'2026-11-08'},{operation:'DEL'},{driverId:'2'}]){
+    assert.equal(amount({...end,...other}),0);
+  }
+});
+
+test('a matching owner copy of a driver R001 schedule cannot double the weekly income',()=>{
+  const owner=r001.map(l=>({...l,id:'2'+l.id,name:'O 韩涛',driverId:'7'}));
+  const week=[...owner,...r001];
+  const [copy,driver]=weeklyDriverWork(week,'OAK',[r001Rate],[]);
+  assert.equal(driver.income.amount,1620);
+  assert.equal(copy.income.amount,0);
+  assert.equal(copy.lines[0].status,'pending');
+  assert.match(copy.lines[0].basis,/重复/);
+  for(const row of [driver,copy]){
+    assert.deepEqual(weeklyDriverWork(week,'OAK',[r001Rate],[],[],[],row.id),[row]);
+  }
+  const other=owner.map(l=>({...l,truck:'877'}));
+  assert.equal(weeklyDriverWork([...other,...r001],'OAK',[r001Rate],[])[0].income.amount,1620);
+});
+
 test('OAK bills each 94587 loop once, including same-ZIP stops and the unnumbered empty return',()=>{
   const [driver]=weeklyDriverWork([departure,stop,home,
     {...departure,id:'4',to:'94804'},{...stop,id:'5',from:'94804',to:'94589'},{...home,id:'6',from:'94589'}],

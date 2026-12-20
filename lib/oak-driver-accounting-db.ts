@@ -48,7 +48,9 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     const { tasks, amounts, sources, archived, excludedImportIds, rules, postings } = await readActiveDriverLedger(client, vehicles, range, keyFor);
     const postedDriverId = driverIds.get(driverKey);
     const weekLegs = legs.filter(leg => leg.driverId === postedDriverId);
-    const live = weeklyDriverWork(weekLegs, transportSite(), rules, vehicles, [], await readWorkPrices(client, weekLegs));
+    const live = weekLegs.length
+      ? weeklyDriverWork(legs, transportSite(), rules, vehicles, [], await readWorkPrices(client, weekLegs), postedDriverId)
+      : [];
     const exactWeek = periods.some(p => p.dateFrom === range.dateFrom && p.dateTo === range.dateTo);
     const weekWork = exactWeek ? withPostedWork(live, postings.filter(p => p.snapshot.id === postedDriverId))[0] ?? null : null;
     const archivedWork = await hasArchivedDriverWork(client, range, excludedImportIds, keyFor, driverKey);

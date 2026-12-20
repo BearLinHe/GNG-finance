@@ -80,11 +80,11 @@ export function summarizeIncome(tasks: DriverTask[]): IncomeSummary {
 type RatedTask = DriverTask & { income: TaskIncome };
 
 const tripBase = "94587";
-const roundTripAmount = 960;
-export function fixedRoundTripCode(task: DriverTask): "R002" | "R003" | null {
+const defaultR002R003Amount = 960;
+export function fixedRoundTripCode(task: DriverTask): "R001" | "R002" | "R003" | null {
   const reference = normalizeIncomeText(task.reference);
   if (task.payopsLeg) {
-    if (reference === "R002" || reference === "R003") return reference;
+    if (reference === "R001" || reference === "R002" || reference === "R003") return reference;
     return null;
   }
   const driver = vehicleSubjectKey(task.driverName);
@@ -125,9 +125,15 @@ function priceFixedRoundTrips(tasks: RatedTask[], reviews: IncomeReview[], rules
       const from = normalizeIncomeText(leg.fromLocation), to = normalizeIncomeText(leg.toLocation);
       const marker = fixedRoundTripCode(leg);
       const previous = trip.at(-1);
+      const openCode = previous && fixedRoundTripCode(trip[0]);
+      // A separately entered empty return may have no truck snapshot.
+      const blankReturn = openCode === "R001" && !marker &&
+        leg.payopsLeg?.operation === "EMPTY" && !leg.payopsLeg.truck && !!previous?.payopsLeg?.truck &&
+        to === tripBase;
       if (previous && (leg.sourceRow !== previous.sourceRow + 1 || leg.workDate < previous.workDate ||
-        (leg.payopsLeg && leg.payopsLeg.truck !== previous.payopsLeg?.truck) ||
-        (marker && marker !== fixedRoundTripCode(trip[0])) ||
+        (openCode === "R001" && leg.workDate !== previous.workDate) ||
+        (leg.payopsLeg && leg.payopsLeg.truck !== previous.payopsLeg?.truck && !blankReturn) ||
+        (marker && marker !== openCode) ||
         from !== normalizeIncomeText(previous.toLocation))) trip = [];
       if (!from || !to || (marker && dayBatches.get(marker + ":" + leg.workDate)!.size > 1)) { trip = []; continue; }
       if (leg.payopsLeg && leg.payopsLeg.operation !== "DEL" &&
@@ -144,12 +150,12 @@ function priceFixedRoundTrips(tasks: RatedTask[], reviews: IncomeReview[], rules
       if (!anchor.income.review) {
         const standards = rules.filter(rule => normalizeIncomeWork(rule.workLabel) === code);
         const applicable = standards.filter(rule => rule.billingBasis === "trip" && matchesIncomeRule(rule, anchor, code));
-        if (standards.length && applicable.length !== 1) {
+        if ((code === "R001" || standards.length) && applicable.length !== 1) {
           anchor.income.basis = applicable.length ? `${code} 整趟标准冲突` : `${code} 未找到生效的整趟标准`;
           continue;
         }
         const rule = applicable[0];
-        const amount = rule?.amount ?? roundTripAmount;
+        const amount = rule?.amount ?? defaultR002R003Amount;
         Object.assign(anchor.income, {
           status: "priced", workLabel: anchor.payopsLeg ? anchor.nature : code, amount,
           source: "rule", ruleId: rule?.id ?? null, billingBasis: "trip",
@@ -193,7 +199,9 @@ function separatedSck8Returns(candidates: RatedTask[], tasks: RatedTask[], rule:
   return returns;
 }
 
-function priceR001Trips(tasks: RatedTask[], rules: IncomeRule[], vehicles: OakVehicle[]) {
+// Legacy Excel sheets use the vehicle alias and allow SFO departures. PayOps
+// has explicit truck numbers and uses the same 94587 loop for all Dahua codes.
+function priceExcelR001Trips(tasks: RatedTask[], rules: IncomeRule[], vehicles: OakVehicle[]) {
   if (!vehicles.some(vehicle => vehicle.vehicleNumber === "0527")) return;
   const standards = rules.filter(rule => rule.active && rule.billingBasis === "trip" && !rule.fromLocation && !rule.toLocation
     && normalizeIncomeWork(rule.workLabel) === "R001");
@@ -202,7 +210,7 @@ function priceR001Trips(tasks: RatedTask[], rules: IncomeRule[], vehicles: OakVe
   const sourcesByDay = new Map<string, Map<string, RatedTask[]>>();
   const subjects = new Map<string, boolean>();
   for (const task of tasks) {
-    if (!task.id || task.importId == null || normalizeIncomeText(task.reference) !== "R001") continue;
+    if (task.payopsLeg || !task.id || task.importId == null || normalizeIncomeText(task.reference) !== "R001") continue;
     if (!subjects.has(task.driverName)) subjects.set(task.driverName, vehicleForSubject(vehicles, task.driverName)?.vehicleNumber === "0527");
     if (!subjects.get(task.driverName)) continue;
     const sources = sourcesByDay.get(task.workDate) || new Map<string, RatedTask[]>();
@@ -315,7 +323,7 @@ export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews:
     basis: `已含在 ${departure.workDate} SCK8 整趟收入中 · 原表第 ${departure.sourceRow} 行`,
   } satisfies Partial<TaskIncome>);
   if (site === "OAK") {
-    priceR001Trips(tasks, rules, vehicles);
+    priceExcelR001Trips(tasks, rules, vehicles);
     priceFixedRoundTrips(tasks, reviews, rules);
   }
   for (const task of tasks) {

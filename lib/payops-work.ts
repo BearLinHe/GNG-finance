@@ -3,6 +3,7 @@ import { summarizeDriverTasks, type DriverTask } from './oak-driver-types';
 import { matchesIncomeRule, normalizeIncomeText, normalizeIncomeWork, priceDriverDays, summarizeIncome, type IncomeReview, type IncomeRule, type IncomeSummary } from './oak-income';
 import type { VehicleRange } from './oak-vehicle-accounting';
 import type { OakVehicle } from './oak-vehicles';
+import { payeeIdentity } from './oak-payee';
 
 export type WorkLeg = {
   id: string; driverId: string; name: string; date: string; truck: string | null;
@@ -61,9 +62,41 @@ function matchDeliveryDestinations(tasks: DriverTask[], group: WorkLeg[], rules:
   return fallback;
 }
 
+// PayOps may give the driver and the owner separate IDs for the same work.
+// Compare the full day (including returns without truck snapshots), not just a ZIP.
+function mirroredR001Legs(drivers: Map<string, WorkLeg[]>) {
+  const schedules = new Map<string, WorkLeg[][]>();
+  for (const group of drivers.values()) {
+    const days = new Map<string, WorkLeg[]>();
+    for (const leg of group) {
+      const day = days.get(leg.date) ?? [];
+      day.push(leg);
+      days.set(leg.date, day);
+    }
+    for (const day of days.values()) {
+      if (!day.some(l => l.truck && normalizeIncomeText(l.reference) === 'R001')) continue;
+      const key = JSON.stringify(day.map(l => [l.date, l.truck, l.operation, normalizeIncomeText(l.reference),
+        normalizeIncomeText(l.from), normalizeIncomeText(l.to), l.miles]));
+      const copies = schedules.get(key) ?? [];
+      copies.push(day);
+      schedules.set(key, copies);
+    }
+  }
+  const mirrored = new Set<string>();
+  for (const copies of schedules.values()) {
+    if (copies.length < 2) continue;
+    const driversOnly = copies.filter(day => payeeIdentity(day[0].name).type === 'driver');
+    for (const day of copies) {
+      if (driversOnly.length === 1 && driversOnly[0] === day) continue;
+      for (const leg of day) mirrored.add(leg.id);
+    }
+  }
+  return mirrored;
+}
+
 // Only a confirmed snapshot, never this live calculation, enters the income ledger.
 export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: IncomeRule[], fleet: OakVehicle[],
-  freight: WorkFreight[] = [], prices: WorkPrice[] = []): DriverWork[] {
+  freight: WorkFreight[] = [], prices: WorkPrice[] = [], onlyDriverId?: string): DriverWork[] {
   const saved = new Map(prices.map(price => [price.id, price]));
   const drivers = new Map<string, WorkLeg[]>();
   const appointments = new Map<string, WorkLeg | null>();
@@ -83,11 +116,13 @@ export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: In
     const match = item.point && normalizeIncomeText(leg.to) === normalizeIncomeText(item.point);
     candidates.set(leg.id, match && !candidates.has(leg.id) ? item : null);
   }
-  return Array.from(drivers, ([id, group]) => {
+  const mirrored = site === 'OAK' ? mirroredR001Legs(drivers) : new Set<string>();
+  const selected = [...drivers].filter(([id]) => onlyDriverId === undefined || id === onlyDriverId);
+  return selected.map(([id, group]) => {
     const tasks = group.map((leg, index): DriverTask => ({
       id: leg.id, importId: Number(id), sheetName: id, driverName: leg.name, section: 'PayOps', sourceRow: index + 1,
       workDate: leg.date, reference: leg.reference, payopsLeg:{ truck:leg.truck, operation:leg.operation },
-      nature: site === 'OAK' && normalizeIncomeText(leg.reference) === 'R001' ? null : activity(leg),
+      nature: activity(leg),
       fromLocation: leg.from, toLocation: leg.to, miles: leg.miles, notes: null, rawCells: {},
     }));
     const fallback = matchDeliveryDestinations(tasks, group, rules);
@@ -101,6 +136,15 @@ export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: In
     });
     const days = priceDriverDays(summarizeDriverTasks(tasks), rules, reviews, fleet, site);
     const rated = days.flatMap(d => d.tasks);
+    for (const task of rated) {
+      const income = task.income!;
+      if (mirrored.has(task.id!) && normalizeIncomeText(task.reference) === 'R001' &&
+        income.source === 'rule' && income.billingBasis === 'trip') {
+        income.status = 'pending';
+        income.amount = null;
+        income.basis = '大华 R001 · 同车同日工单重复，待确认收入归属';
+      }
+    }
     const byId = new Map(rated.map(t => [t.id, t.income!]));
     const counts = new Map<string, number>();
     const lines = group.map((leg, i) => {

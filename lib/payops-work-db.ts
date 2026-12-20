@@ -144,8 +144,8 @@ function parseChange(value: unknown, confirm: boolean) {
 export async function changeWorkIncome(value: unknown, confirm: boolean) {
   const {period, driverId, pricingKey, edit} = parseChange(value, confirm);
   const site = transportSite();
-  const legs = await withPayopsRead(site, period.dateFrom, async (client, dept) =>
-    (await workLegs(client, dept.id, period)).filter(l => l.driverId === driverId));
+  const week = await withPayopsRead(site, period.dateFrom, (client, dept) => workLegs(client, dept.id, period));
+  const legs = week.filter(l => l.driverId === driverId);
   if (!legs.length) throw new IncomeInputError('该司机本周没有工单，请刷新');
 
   return withTransportClient(async client => {
@@ -157,7 +157,7 @@ export async function changeWorkIncome(value: unknown, confirm: boolean) {
       where (week_start=$1 and driver_id=$2) or trip_ids && $3::bigint[] limit 1`, [period.dateFrom,driverId,ids]);
     if (posted.rowCount) throw new PayopsError('本周或其中的路段已入账，请刷新', 409);
     const {rules, prices, fleet} = await workContext(client, legs);
-    const [driver] = weeklyDriverWork(legs, site, rules, fleet, [], prices);
+    const [driver] = weeklyDriverWork(week, site, rules, fleet, [], prices, driverId);
     if (driver.pricingKey !== pricingKey) throw new PayopsError('工单或计价已变更，请刷新后重新核对', 409);
     if (edit) {
       const line = driver.lines.find(l => l.id === edit.id);
