@@ -44,7 +44,7 @@ test('a delivery cannot duplicate a documented direct trip; expired and ambiguou
   assert.equal(weeklyDriverWork([delivery,{...delivery,id:'2'}],'OAK',[rate],[])[0].income.pendingCount,2);
 });
 
-const mce = {...appointment, name:'0608', date:'2026-11-07', from:'HW', to:'MCE1', reference:'132002019985'};
+const mce = {...appointment, name:'刘志豪', truck:'0608', date:'2026-11-07', from:'HW', to:'MCE1', reference:'132002019985'};
 const empty = {...mce, id:'2', operation:'EMPTY', from:'MCE1', to:'HW', reference:''};
 const mceRate = {...rule, name:'亚马逊 MCE1', workLabel:'MCE1 直送', amount:506, billingBasis:'trip' as const};
 const emptyRate = {...rule, id:2, name:'带空柜', workLabel:'带空柜', amount:0};
@@ -83,8 +83,8 @@ test('manual zero wins until restored or the PayOps source changes; confirmed sn
 });
 
 test('posted income is identified by department driver id, clipped by trip date, and not added to a duplicate workbook',()=>{
-  const [snapshot]=weeklyDriverWork([mce,{...empty,date:'2026-11-08'}],'OAK',[mceRate,emptyRate],[]);
-  const directory=payopsDriverDirectory([],[{driverId:snapshot.id,name:'0608'}],'OAK');
+  const [snapshot]=weeklyDriverWork([{...mce,name:'0908'},{...empty,name:'0908',date:'2026-11-08'}],'OAK',[mceRate,emptyRate],[]);
+  const directory=payopsDriverDirectory([],[{driverId:snapshot.id,name:snapshot.name}],'OAK');
   const postings=[{weekStart:mce.date,snapshot,confirmedAt:'2026-11-14'}];
   const range={dateFrom:mce.date,dateTo:mce.date};
   const posted=mergePostedTasks([],postings,range,directory.keyFor);
@@ -103,7 +103,7 @@ test('posting rechecks the department, price, completeness, workbook and previou
   process.env={NODE_ENV:'test',PAYOPS_DATABASE_URL:'postgresql://localhost/test',SYSTEM_DATABASE_URL:'postgresql://localhost/test'};
   const [driver]=weeklyDriverWork([mce,empty],'OAK',[mceRate,emptyRate],[]);
   const body={week:mce.date,driverId:mce.driverId,pricingKey:driver.pricingKey,amount:99999};
-  let posted=false, overlap=false, pending=false;
+  let posted=false, overlap=false, pending=false, ownerPosted=false;
   const snapshots:unknown[]=[];
   const writes:string[]=[];
   t.mock.method(Pool.prototype,'connect',async()=>{
@@ -118,10 +118,10 @@ test('posting rechecks the department, price, completeness, workbook and previou
         if(sql.includes('ops.departments'))return {rowCount:1,rows:[{id:'11'}]};
         if(sql.includes('truck_snapshot')){
           assert.deepEqual(args,['11','2026-11-07','2026-11-13']);
-          return {rows:[mce,empty]};
+          return {rows:[mce,empty,{...mce,id:'3',driverId:'29',name:'0608'}]};
         }
       }
-      if(sql.startsWith('select 1 from oak_payops_work_postings'))return {rowCount:posted?1:0};
+      if(sql.includes('as locked from oak_payops_work_postings'))return {rows:posted?[{locked:true,name:mce.name}]:ownerPosted?[{locked:false,name:'0608'}]:[]};
       if(sql.includes('from oak_income_rules order by'))return {rows:pending?[emptyRate]:[mceRate,emptyRate]};
       if(sql.includes('select distinct t.driver_name'))return {rows:overlap?[{name:mce.name}]:[]};
       if(sql.startsWith('insert into oak_payops_work_postings')){
@@ -134,6 +134,12 @@ test('posting rechecks the department, price, completeness, workbook and previou
   });
   try{
     await assert.rejects(changeWorkIncome({...body,driverId:'9'},true),/没有工单/);
+    for(const confirm of [true,false]){
+      await assert.rejects(changeWorkIncome({...body,driverId:'29',id:'3'},confirm),/无需单独/);
+      ownerPosted=true;
+      await assert.rejects(changeWorkIncome({...body,id:mce.id},confirm),/0608 本周已入账/);
+      ownerPosted=false;
+    }
     await assert.rejects(changeWorkIncome({...body,pricingKey:'0'.repeat(64)},true),/已变更/);
     pending=true;
     const [incomplete]=weeklyDriverWork([mce,empty],'OAK',[emptyRate],[]);
@@ -201,7 +207,7 @@ test('only a continuous same-day R001 empty return may close the loop without a 
 });
 
 test('a matching owner copy of a driver R001 schedule cannot double the weekly income',()=>{
-  const owner=r001.map(l=>({...l,id:'2'+l.id,name:'O 韩涛',driverId:'7'}));
+  const owner=r001.map(l=>({...l,id:'2'+l.id,name:'O 其他车主',driverId:'7'}));
   const week=[...owner,...r001];
   const [copy,driver]=weeklyDriverWork(week,'OAK',[r001Rate],[]);
   assert.equal(driver.income.amount,1620);
@@ -209,10 +215,42 @@ test('a matching owner copy of a driver R001 schedule cannot double the weekly i
   assert.equal(copy.lines[0].status,'pending');
   assert.match(copy.lines[0].basis,/重复/);
   for(const row of [driver,copy]){
-    assert.deepEqual(weeklyDriverWork(week,'OAK',[r001Rate],[],[],[],row.id),[row]);
+    assert.deepEqual(weeklyDriverWork(week,'OAK',[r001Rate],[],[],[],{onlyDriverId:row.id}),[row]);
   }
   const other=owner.map(l=>({...l,truck:'877'}));
   assert.equal(weeklyDriverWork([...other,...r001],'OAK',[r001Rate],[])[0].income.amount,1620);
+});
+
+test('OAK split payroll copies keep their work but never add a second income or pending count',()=>{
+  for(const [name,trip] of [['O 韩涛',r001],['韩涛',r001],['0608',[mce,empty]]] as const){
+    const copy=trip.map(l=>({...l,id:'9'+l.id,driverId:'9',name,miles:l.miles+1}));
+    const rates=[r001Rate,mceRate,emptyRate];
+    const [secondary,primary]=weeklyDriverWork([...copy,...trip],'OAK',rates,[]);
+    assert.ok(secondary.postingExempt);
+    assert.equal(secondary.lines.length,trip.length);
+    assert.ok(secondary.lines.every(l=>l.status==='exempt' && l.amount===null));
+    assert.deepEqual(secondary.income,{amount:0,pricedCount:0,includedCount:0,pendingCount:0});
+    assert.equal(primary.income.amount,name==='0608'?506:1620);
+    assert.equal(primary.postingExempt,undefined);
+    assert.equal(weeklyDriverWork(copy,'SAV',rates,[])[0].postingExempt,undefined);
+  }
+});
+
+test('a locked 0608 week preserves its original price and excludes only Luke for that week',()=>{
+  const copy={...mce,id:'30',driverId:'29',name:'0608'};
+  const [snapshot]=weeklyDriverWork([copy],'SAV',[mceRate],[],[],[
+    {id:copy.id,version:1,sourceKey:workSourceKey(copy),amount:3158,note:'核定'}]);
+  const posting={weekStart:mce.date,snapshot,confirmedAt:'2026-11-14'};
+  const work=[copy,mce,{...mce,id:'31',driverId:'31',name:'代班司机'}];
+  const rows=weeklyDriverWork(work,'OAK',[mceRate],[],[],[],{postedNames:[snapshot.name]});
+  const [original,luke,other]=withPostedWork(rows,[posting]);
+  assert.equal(original.confirmedAt,posting.confirmedAt);
+  assert.equal(original.income.amount,3158);
+  assert.equal(original.lines[0].manualNote,'核定');
+  assert.match(luke.postingExempt!,/0608 本周已入账/);
+  assert.equal(luke.income.amount,0);
+  assert.equal(other.income.amount,506);
+  assert.equal(weeklyDriverWork([mce],'OAK',[mceRate],[])[0].income.amount,506);
 });
 
 test('OAK bills each 94587 loop once, including same-ZIP stops and the unnumbered empty return',()=>{

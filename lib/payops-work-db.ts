@@ -123,7 +123,8 @@ export async function readPayopsWork(start: string | null): Promise<WorkReport> 
   }), 'begin isolation level repeatable read read only', {initOak:false});
   const hasStandards = rules.some(r => r.active && (!r.validFrom || r.validFrom <= period.dateTo)
     && (!r.validTo || r.validTo >= period.dateFrom));
-  const drivers = withPostedWork(weeklyDriverWork(legs, site, rules, fleet, freight, prices), postings);
+  const drivers = withPostedWork(weeklyDriverWork(legs, site, rules, fleet, freight, prices,
+    {postedNames:postings.map(p => p.snapshot.name)}), postings);
   return {periods, period, drivers, hasStandards};
 }
 
@@ -153,11 +154,14 @@ export async function changeWorkIncome(value: unknown, confirm: boolean) {
     await client.query('select pg_advisory_xact_lock(19431, 1)');
     if (!edit) await client.query('select pg_advisory_xact_lock(19431, 2)');
     const ids = legs.map(l => l.id);
-    const posted = await client.query(`select 1 from oak_payops_work_postings
-      where (week_start=$1 and driver_id=$2) or trip_ids && $3::bigint[] limit 1`, [period.dateFrom,driverId,ids]);
-    if (posted.rowCount) throw new PayopsError('本周或其中的路段已入账，请刷新', 409);
+    const posted = await client.query<{locked:boolean; name:string}>(`select snapshot->>'name' as name,
+      (driver_id=$2 or trip_ids && $3::bigint[]) as locked from oak_payops_work_postings
+      where week_start=$1 or trip_ids && $3::bigint[]`, [period.dateFrom,driverId,ids]);
+    if (posted.rows.some(row => row.locked)) throw new PayopsError('本周或其中的路段已入账，请刷新', 409);
     const {rules, prices, fleet} = await workContext(client, legs);
-    const [driver] = weeklyDriverWork(week, site, rules, fleet, [], prices, driverId);
+    const [driver] = weeklyDriverWork(week, site, rules, fleet, [], prices,
+      {onlyDriverId:driverId, postedNames:posted.rows.map(row => row.name)});
+    if (driver.postingExempt) throw new IncomeInputError(driver.postingExempt + '，无需单独计价或入账');
     if (driver.pricingKey !== pricingKey) throw new PayopsError('工单或计价已变更，请刷新后重新核对', 409);
     if (edit) {
       const line = driver.lines.find(l => l.id === edit.id);

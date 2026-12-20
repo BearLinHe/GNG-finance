@@ -73,7 +73,7 @@ function Details({driver,edit}: {driver: DriverWork; edit?:(line:WorkLine)=>void
       <td>{line.date.slice(5)} · {line.truck || '未填车号'}{line.deferred && <small>跨周结薪</small>}</td>
       <td>{line.activity}</td><td>{line.reference || '—'}</td>
       <td>{line.from || '—'} → {line.to || '—'}</td><td>{line.miles.toLocaleString('en-US')}<span className={styles.mobile}> mi</span></td>
-      <td className={line.amount == null ? styles.pending : undefined}>{line.status === 'included' ? '已含整趟' :
+      <td className={!driver.postingExempt && line.amount == null ? styles.pending : undefined}>{driver.postingExempt ? '—' : line.status === 'included' ? '已含整趟' :
         edit && !driver.confirmedAt ? <button className={styles.price} title={'修改作业收入 · '+(line.reference || line.activity)}
           onClick={()=>edit(line)}>{line.status === 'conflict' ? '标准冲突' : line.amount == null ? '待计价' : incomeMoney(line.amount)}
           <Pencil size={12}/></button> : line.amount == null ? '待计价' : incomeMoney(line.amount)}</td>
@@ -88,7 +88,8 @@ export function DriverWeekSummary({ driver }: { driver: DriverWork }) {
       <span><ChevronDown size={15} aria-hidden/>PayOps 周工单</span>
       <span>出车 {driver.days} 天</span><span>工单 {driver.lines.length} 段</span>
       {!!driver.income.pendingCount && <span className={styles.pending}>待计价 {driver.income.pendingCount} 段</span>}
-      <span>{driver.confirmedAt ? '已入账收入' : '试算收入（未入账）'}<b>{driver.income.pricedCount ? incomeMoney(driver.income.amount) : '待计价'}</b></span>
+      {driver.postingExempt ? <span>无需入账 · {driver.postingExempt}</span> :
+        <span>{driver.confirmedAt ? '已入账收入' : '试算收入（未入账）'}<b>{driver.income.pricedCount ? incomeMoney(driver.income.amount) : '待计价'}</b></span>}
     </summary>
     <div className={styles.scroll}><Details driver={driver}/></div>
   </details>;
@@ -131,9 +132,11 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
   }, [api,week,revision]);
 
   const q = search.trim().toLowerCase();
-  const rows = (report?.drivers || []).filter(d => (!scope || (scope === 'pending' ? d.income.pendingCount :
-    scope === 'posted' ? d.confirmedAt : !d.confirmedAt && !d.income.pendingCount))
-    && (!q || [d.name,...d.trucks].some(v => v.toLowerCase().includes(q))));
+  const rows = (report?.drivers || []).filter(d => {
+    const status = d.confirmedAt ? 'posted' : d.postingExempt ? 'exempt' : d.income.pendingCount ? 'pending' : 'priced';
+    return (!scope || scope === status) && (!q || [d.name,...d.trucks].some(v => v.toLowerCase().includes(q)));
+  });
+  const counted = rows.filter(d => !d.postingExempt);
   const pending = rows.reduce((sum,d) => sum + d.income.pendingCount,0);
   const estimates = rows.filter(d => !d.confirmedAt && d.income.pricedCount);
   const posted = rows.filter(d => d.confirmedAt);
@@ -150,6 +153,7 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
         <input type="search" aria-label="搜索工单司机或车号" placeholder="司机或车号" value={search} onChange={e=>setSearch(e.target.value)}/>
         <select aria-label="工单计价状态" value={scope} onChange={e=>setScope(e.target.value)}>
           <option value="">全部司机</option><option value="pending">有待计价</option><option value="priced">待入账</option><option value="posted">已入账</option>
+          {site === 'OAK' && <option value="exempt">无需入账</option>}
         </select>
         <button className="button ghost" onClick={()=>setRules(true)}><Settings2 size={15}/>计费标准</button>
         <button className="icon-button" title="刷新每周工单" disabled={loading} onClick={()=>refresh(v=>v+1)}><RefreshCw size={15}/></button>
@@ -158,7 +162,8 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
         <div role="alert" className="error">{error}{week && <button className="button ghost" onClick={()=>setWeek('')}>最新工作周</button>}</div>
         : report && <>
         <div className={styles.totals}>
-          <span>司机 <b>{rows.length}</b></span><span>工单路段 <b>{rows.reduce((n,d)=>n+d.lines.length,0)}</b></span>
+          <span>核算司机 <b>{counted.length}</b></span><span>核算路段 <b>{counted.reduce((n,d)=>n+d.lines.length,0)}</b></span>
+          {rows.length > counted.length && <span>无需入账 <b>{rows.length - counted.length} 人</b></span>}
           <span>待计价 <b className={styles.pending}>{pending} 段</b></span>
           {freightTotal>0 && <span>运费参考（未计入） <b>{incomeMoney(freightTotal/100)}</b></span>}
           <span>未入账试算 <b>{estimates.length ? incomeMoney(payopsTotal(estimates.map(d=>d.income.amount))) : pending ? '待计价' : '—'}</b></span>
@@ -176,6 +181,10 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
                 <td>{d.activities.map(a=>a.label+' × '+a.count).join(' · ')}
                   <small className={styles.mobile}>{d.days} 天 · {d.miles.toLocaleString('en-US')} mi</small></td>
                 <td>{d.miles.toLocaleString('en-US')}</td>
+                {d.postingExempt ? <>
+                  <td>{d.postingExempt}</td><td>—</td>
+                  <td className={styles.post}>无需入账<small className={styles.mobile}>{d.postingExempt}</small></td>
+                </> : <>
                 <td>已计 {d.income.pricedCount} 段{d.income.includedCount>0 && <small>整趟已含 {d.income.includedCount} 段</small>}
                   {d.income.pendingCount>0 && <small className={styles.pending}>待计价 {d.income.pendingCount} 段</small>}</td>
                 <td>{d.income.pricedCount ? <b className={styles.amount}>{incomeMoney(d.income.amount)}</b> : <span className={styles.pending}>待计价</span>}
@@ -186,6 +195,7 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
                 </> : <button disabled={loading || !!d.income.pendingCount}
                   title={d.income.pendingCount ? '还有 '+d.income.pendingCount+' 段待计价' : '确认 '+d.name+' 本周作业收入'}
                   onClick={()=>setSelection({driver:d})}><Check size={14}/>确认入账</button>}</td>
+                </>}
               </tr>
               {expanded===d.id && <tr><td colSpan={7} className={styles.expanded}>
                 <Details driver={d} edit={loading ? undefined : line=>setSelection({driver:d,line})}/></td></tr>}

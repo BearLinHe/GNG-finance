@@ -13,14 +13,14 @@ export type WorkLeg = {
 export type WorkFreight = VehicleRange & { reference: string; point: string; row: number; cents: number };
 export type WorkPrice = { id: string; sourceKey: string; version: number; amount: number | null; note: string };
 export type WorkLine = Omit<WorkLeg, 'driverId' | 'name' | 'operation' | 'label' | 'repeatedDelivery'> & {
-  activity: string; amount: number | null; status: 'priced' | 'pending' | 'included' | 'conflict'; basis: string;
+  activity: string; amount: number | null; status: 'priced' | 'pending' | 'included' | 'conflict' | 'exempt'; basis: string;
   sourceKey: string; priceVersion: number; manualNote?: string;
   freight?: WorkFreight;
 };
 export type DriverWork = {
   id: string; name: string; days: number; miles: number; trucks: string[];
   activities: {label: string; count: number}[]; lines: WorkLine[]; income: IncomeSummary;
-  pricingKey: string; confirmedAt?: string; sourceChanged?: boolean;
+  pricingKey: string; confirmedAt?: string; sourceChanged?: boolean; postingExempt?: string;
 };
 export type WorkPosting = { weekStart: string; snapshot: DriverWork; confirmedAt: string };
 export type WorkReport = {
@@ -62,11 +62,29 @@ function matchDeliveryDestinations(tasks: DriverTask[], group: WorkLeg[], rules:
   return fallback;
 }
 
+// These are payroll subjects, not truck filters: a substitute driver's work still counts.
+const oakSplitPay = [
+  { payroll:'韩涛', driver:'Jay D', names:['邓嘉毅JAYD','邓嘉毅','JAYD'] },
+  { payroll:'0608', driver:'刘志豪', names:['刘志豪','LUKE刘志豪','刘志豪LUKE','LUKE'] },
+];
+
+const payrollSubject = (name: string) => normalizeIncomeText(payeeIdentity(name).payeeName || name);
+
+function postingExemption(name: string, postedNames: Set<string>) {
+  const subject = payrollSubject(name);
+  for (const pair of oakSplitPay) {
+    if (subject === pair.payroll) return '收入随 ' + pair.driver + ' 核算';
+    // A closed week on the payroll copy keeps its original amounts and manual prices.
+    if (pair.names.includes(subject) && postedNames.has(pair.payroll)) return pair.payroll + ' 本周已入账';
+  }
+}
+
 // PayOps may give the driver and the owner separate IDs for the same work.
 // Compare the full day (including returns without truck snapshots), not just a ZIP.
-function mirroredR001Legs(drivers: Map<string, WorkLeg[]>) {
+function mirroredR001Legs(drivers: Map<string, WorkLeg[]>, exempt: Map<string,string>) {
   const schedules = new Map<string, WorkLeg[][]>();
-  for (const group of drivers.values()) {
+  for (const [id,group] of drivers) {
+    if (exempt.has(id)) continue;
     const days = new Map<string, WorkLeg[]>();
     for (const leg of group) {
       const day = days.get(leg.date) ?? [];
@@ -96,13 +114,19 @@ function mirroredR001Legs(drivers: Map<string, WorkLeg[]>) {
 
 // Only a confirmed snapshot, never this live calculation, enters the income ledger.
 export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: IncomeRule[], fleet: OakVehicle[],
-  freight: WorkFreight[] = [], prices: WorkPrice[] = [], onlyDriverId?: string): DriverWork[] {
+  freight: WorkFreight[] = [], prices: WorkPrice[] = [], {onlyDriverId,postedNames=[]}: {onlyDriverId?:string; postedNames?:string[]} = {}): DriverWork[] {
   const saved = new Map(prices.map(price => [price.id, price]));
   const drivers = new Map<string, WorkLeg[]>();
+  const exempt = new Map<string,string>();
+  const posted = new Set(postedNames.map(payrollSubject));
   const appointments = new Map<string, WorkLeg | null>();
   for (const leg of legs) {
+    if (site === 'OAK' && !drivers.has(leg.driverId)) {
+      const reason = postingExemption(leg.name, posted);
+      if (reason) exempt.set(leg.driverId, reason);
+    }
     const ref = leg.reference.trim();
-    if (leg.operation === 'DEL' && /^\d+$/.test(ref)) {
+    if (!exempt.has(leg.driverId) && leg.operation === 'DEL' && /^\d+$/.test(ref)) {
       appointments.set(ref, leg.repeatedDelivery || appointments.has(ref) ? null : leg);
     }
     const group = drivers.get(leg.driverId);
@@ -116,16 +140,17 @@ export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: In
     const match = item.point && normalizeIncomeText(leg.to) === normalizeIncomeText(item.point);
     candidates.set(leg.id, match && !candidates.has(leg.id) ? item : null);
   }
-  const mirrored = site === 'OAK' ? mirroredR001Legs(drivers) : new Set<string>();
+  const mirrored = site === 'OAK' ? mirroredR001Legs(drivers, exempt) : new Set<string>();
   const selected = [...drivers].filter(([id]) => onlyDriverId === undefined || id === onlyDriverId);
   return selected.map(([id, group]) => {
+    const postingExempt = exempt.get(id);
     const tasks = group.map((leg, index): DriverTask => ({
       id: leg.id, importId: Number(id), sheetName: id, driverName: leg.name, section: 'PayOps', sourceRow: index + 1,
       workDate: leg.date, reference: leg.reference, payopsLeg:{ truck:leg.truck, operation:leg.operation },
       nature: activity(leg),
       fromLocation: leg.from, toLocation: leg.to, miles: leg.miles, notes: null, rawCells: {},
     }));
-    const fallback = matchDeliveryDestinations(tasks, group, rules);
+    const fallback = postingExempt ? new Set<string>() : matchDeliveryDestinations(tasks, group, rules);
     const keys = group.map(workSourceKey);
     const reviews: IncomeReview[] = [];
     group.forEach((leg, i) => {
@@ -134,8 +159,8 @@ export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: In
         reviews.push({ taskId:leg.id, mode:'manual', workLabel:null, amount:price.amount, includedTaskId:null, note:price.note });
       }
     });
-    const days = priceDriverDays(summarizeDriverTasks(tasks), rules, reviews, fleet, site);
-    const rated = days.flatMap(d => d.tasks);
+    const days = summarizeDriverTasks(tasks);
+    const rated = postingExempt ? [] : priceDriverDays(days, rules, reviews, fleet, site).flatMap(d => d.tasks);
     for (const task of rated) {
       const income = task.income!;
       if (mirrored.has(task.id!) && normalizeIncomeText(task.reference) === 'R001' &&
@@ -147,18 +172,21 @@ export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: In
     }
     const byId = new Map(rated.map(t => [t.id, t.income!]));
     const counts = new Map<string, number>();
-    const lines = group.map((leg, i) => {
-      const income = byId.get(leg.id)!;
-      const label = fallback.has(leg.id) ? '送仓' : income.workLabel || activity(leg);
+    const lines = group.map((leg, i): WorkLine => {
       const price = saved.get(leg.id);
-      const stale = price?.amount != null && price.sourceKey !== keys[i];
+      const base = { id:leg.id, date:leg.date, truck:leg.truck, reference:leg.reference, from:leg.from, to:leg.to,
+        sourceKey:keys[i], priceVersion:price?.version ?? 0, miles:leg.miles, deferred:leg.deferred };
+      const income = byId.get(leg.id);
+      const label = fallback.has(leg.id) ? '送仓' : income?.workLabel || activity(leg);
       counts.set(label, (counts.get(label) ?? 0) + 1);
+      if (postingExempt) return {...base, activity:label, amount:null, status:'exempt', basis:postingExempt};
+      if (!income) throw new Error('缺少工单计价结果');
+      const stale = price?.amount != null && price.sourceKey !== keys[i];
       const reference = income.status === 'pending' && income.ruleId === null ? candidates.get(leg.id) : null;
-      return { id:leg.id, date:leg.date, truck:leg.truck, reference:leg.reference, from:leg.from, to:leg.to,
-        sourceKey:keys[i], priceVersion:price?.version ?? 0,
+      return { ...base,
         ...(income.review ? { manualNote:income.review.note } : {}),
         ...(reference ? {freight:reference} : {}),
-        miles:leg.miles, deferred:leg.deferred, activity:label, amount:income.amount, status:income.status,
+        activity:label, amount:income.amount, status:income.status,
         basis:(stale ? '工单已变更，原手动价失效 · ' : '') + income.basis };
     });
     const pricingKey = createHash('sha256').update(JSON.stringify([site, group[0].name, lines.map(l =>
@@ -166,7 +194,7 @@ export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: In
     return { id, pricingKey, name:group[0].name, days:days.length, miles:group.reduce((n,leg)=>n+Math.round(leg.miles*100),0)/100,
       trucks:[...new Set(group.flatMap(leg => leg.truck ? [leg.truck] : []))],
       activities:Array.from(counts, ([label,count])=>({label,count})).sort((a,b)=>b.count-a.count),
-      lines, income:summarizeIncome(rated) };
+      lines, ...(postingExempt ? {postingExempt} : {}), income:summarizeIncome(rated) };
   });
 }
 

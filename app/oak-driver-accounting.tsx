@@ -195,7 +195,8 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
           <div className={styles.balanceTitle}><h3>周期净盈亏</h3><span>{!result.activeWork?'未核算':net==null?'待核对':net<0?'亏损':net>0?'盈利':'持平'}</span></div>
           <strong className={styles.net}>{net==null?'—':incomeMoney(net)}</strong>
           {result.archivedWork ? <span className={styles.notice}>{result.activeWork ? '部分 Excel 作业已归档，无法核算整段盈亏' : 'Excel 作业已归档，本期无有效入账作业'}</span>
-            : !result.activeWork && <span className={styles.notice}>{result.weekWork ? '仅有 PayOps 工单试算，尚无入账作业' : '本期无有效入账作业'}</span>}
+            : !result.activeWork && <span className={styles.notice}>{result.weekWork?.postingExempt ||
+              (result.weekWork ? '仅有 PayOps 工单试算，尚无入账作业' : '本期无有效入账作业')}</span>}
           <div className={styles.identity}><b>{name}</b><span><CalendarDays size={15}/>{query.dateFrom} 至 {query.dateTo}</span></div>
         </section>
         <section className={styles.breakdown}><h3>收支明细</h3><ul>{lines.map(c=><AmountLine key={c.key} category={c.key} label={c.label} line={result.profit[c.key]!} onOpen={()=>setDetail(c.key)}/>)}</ul></section>
