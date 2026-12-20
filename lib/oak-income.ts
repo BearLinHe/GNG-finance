@@ -6,6 +6,7 @@ export type IncomeRule = {
   amount: number; billingBasis: "segment" | "trip"; validFrom: string | null; validTo: string | null; active: boolean;
 };
 export type IncomeRuleInput = Omit<IncomeRule, "id">;
+export const destinationWorkLabel = "不限作业";
 export type IncomeReview = {
   taskId: string; mode: "label" | "manual" | "included"; workLabel: string | null;
   amount: number | null; includedTaskId: string | null; note: string;
@@ -55,8 +56,13 @@ export function validateIncomeRule(value: unknown): IncomeRuleInput {
   if (typeof body.active !== "boolean") throw new Error("启用状态无效");
   const validFrom = optionalDate(body.validFrom); const validTo = optionalDate(body.validTo);
   if (validFrom && validTo && validFrom > validTo) throw new Error("生效开始日期不能晚于结束日期");
-  return { name: incomeText(body.name, 120, true)!, workLabel: incomeText(body.workLabel, 120, true)!,
-    fromLocation: incomeText(body.fromLocation, 100), toLocation: incomeText(body.toLocation, 100),
+  const workLabel = incomeText(body.workLabel, 120, true)!;
+  const toLocation = incomeText(body.toLocation, 100);
+  if (normalizeIncomeWork(workLabel) === destinationWorkLabel && (!toLocation || body.billingBasis !== "segment")) {
+    throw new Error("不限作业的标准需指定终点，并按单段计价");
+  }
+  return { name: incomeText(body.name, 120, true)!, workLabel,
+    fromLocation: incomeText(body.fromLocation, 100), toLocation,
     amount: incomeAmount(body.amount), billingBasis: body.billingBasis, validFrom, validTo, active: body.active };
 }
 
@@ -261,7 +267,11 @@ function priceR001Trip([anchor, ...legs]: RatedTask[], rule: IncomeRule) {
 }
 
 export function matchesIncomeRule(rule: IncomeRule, task: DriverTask, workLabel: string) {
-  return rule.active && normalizeIncomeWork(rule.workLabel) === normalizeIncomeWork(workLabel)
+  const label = normalizeIncomeWork(rule.workLabel);
+  const matchesWork = label === destinationWorkLabel
+    ? Boolean(rule.toLocation) && rule.billingBasis === "segment"
+    : label === normalizeIncomeWork(workLabel);
+  return rule.active && matchesWork
     && (!rule.fromLocation || normalizeIncomeText(rule.fromLocation) === normalizeIncomeText(task.fromLocation))
     && (!rule.toLocation || normalizeIncomeText(rule.toLocation) === normalizeIncomeText(task.toLocation))
     && (!rule.validFrom || task.workDate >= rule.validFrom) && (!rule.validTo || task.workDate <= rule.validTo);
@@ -284,7 +294,8 @@ export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews:
       income.basis = "原表未注明作业类型，需核对作业";
     } else {
       const matches = rules.filter(rule => matchesIncomeRule(rule, task, workLabel));
-      const specificity = (rule: IncomeRule) => Number(Boolean(rule.fromLocation)) + Number(Boolean(rule.toLocation));
+      const specificity = (rule: IncomeRule) => 2 * (Number(Boolean(rule.fromLocation)) + Number(Boolean(rule.toLocation)))
+        + Number(normalizeIncomeWork(rule.workLabel) !== destinationWorkLabel);
       const bestScore = Math.max(-1, ...matches.map(specificity));
       const best = matches.filter(rule => specificity(rule) === bestScore);
       if (best.length > 1) { income.status = "conflict"; income.basis = "多条同优先级收入标准匹配，需核对"; }

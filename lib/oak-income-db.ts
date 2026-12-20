@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { withTransportClient, transportSite } from "./transport-db";
-import { fixedRoundTripCode, incomeAmount, incomeText, priceDriverDays, rulesOverlap, validateIncomeRule, type IncomeReview, type IncomeRule } from "./oak-income";
+import { destinationWorkLabel, fixedRoundTripCode, incomeAmount, incomeText, priceDriverDays, rulesOverlap, validateIncomeRule, type IncomeReview, type IncomeRule } from "./oak-income";
 import { summarizeDriverTasks, type DriverTask } from "./oak-driver-types";
 import type { PayeeType } from "./oak-payee";
 import { readOakVehicles } from "./oak-vehicles-db";
@@ -80,7 +80,7 @@ export async function listIncomeRules() {
   return withTransportClient(async client => {
     const rules = await readIncomeRules(client);
     const labels = await client.query(`select distinct btrim(nature) as label from oak_driver_tasks where nullif(btrim(nature), '') is not null order by label`);
-    return { rules, workLabels: [...new Set([...labels.rows.map(row => String(row.label)), "送仓", "提货", "提柜", "还柜", "带空柜", "空车", "带车架", "挪柜"])] };
+    return { rules, workLabels: [...new Set([...labels.rows.map(row => String(row.label)), "送仓", "提货", "提柜", "还柜", "带空柜", "空车", "带车架", "挪柜", destinationWorkLabel])] };
   });
 }
 export async function saveIncomeRule(id: string | null, value: unknown) {

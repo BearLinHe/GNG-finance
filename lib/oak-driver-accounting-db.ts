@@ -14,7 +14,7 @@ import { isSavTransport, transportSite, transportTimeZone, withTransportClient }
 import type { PayopsStatement } from './payops';
 import { readPayopsDrivers } from './payops-db';
 import { readDriverWorkScope, readWorkPrices } from './payops-work-db';
-import { weeklyDriverWork, withPostedWork } from './payops-work';
+import { postingExemption, weeklyDriverWork, withPostedWork } from './payops-work';
 
 const getVehicles = async (client: PoolClient) => (await client.query<OakVehicle>(`select id,vehicle_number as "vehicleNumber",driver_name as "driverName",aliases,version from oak_vehicles order by id`)).rows;
 export async function getTimelines(client: PoolClient, vehicles: OakVehicle[]): Promise<DriverTimeline[]> {
@@ -36,7 +36,9 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
   const range = requestedRange ?? periods[0] ?? { dateFrom: today, dateTo: today };
   return withTransportClient(async client => {
     const vehicles = await getVehicles(client);
-    const { keyFor, drivers, driverIds, defaultKey } = payopsDriverDirectory(vehicles, roster, transportSite(), new Set(legs.map(l => l.driverId)));
+    const site = transportSite();
+    const working = new Set(legs.filter(l => !postingExemption(site, l.name)).map(l => l.driverId));
+    const { keyFor, drivers, driverIds, defaultKey } = payopsDriverDirectory(vehicles, roster, site, working);
     const driverKey = preview ? keyFor(preview.sheet.name) : params.get('driverKey') || defaultKey;
     if (driverKey === null || (preview && preview.week.filter(row => keyFor(row.name) === driverKey).length !== 1)) {
       throw new IncomeInputError('PayOps 司机姓名无法唯一匹配，不能试算');
@@ -49,8 +51,7 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     const postedDriverId = driverIds.get(driverKey);
     const weekLegs = legs.filter(leg => leg.driverId === postedDriverId);
     const live = weekLegs.length
-      ? weeklyDriverWork(legs, transportSite(), rules, vehicles, [], await readWorkPrices(client, weekLegs),
-          {onlyDriverId:postedDriverId, postedNames:postings.map(p => p.snapshot.name)})
+      ? weeklyDriverWork(legs, site, rules, vehicles, [], await readWorkPrices(client, weekLegs), {onlyDriverId:postedDriverId})
       : [];
     const exactWeek = periods.some(p => p.dateFrom === range.dateFrom && p.dateTo === range.dateTo);
     const weekWork = exactWeek ? withPostedWork(live, postings.filter(p => p.snapshot.id === postedDriverId))[0] ?? null : null;

@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Pool} from 'pg';
-import {changeWorkIncome} from '../lib/payops-work-db';
+import {Pool, type PoolClient} from 'pg';
+import {changeWorkIncome,readWorkPostings} from '../lib/payops-work-db';
+import {workPendingCount,workPostingStatus} from '../lib/payops';
+import {runSavTransport} from '../lib/transport-db';
 import {weeklyDriverWork, withPostedWork, workSourceKey, type WorkLeg, type WorkFreight} from '../lib/payops-work';
 import {mergePostedTasks} from '../lib/active-driver-ledger';
 import {payopsDriverDirectory} from '../lib/oak-driver-accounting';
 import {buildDriverIncomeRows, summarizeVehicleIncome} from '../lib/oak-vehicle-income';
-import type {IncomeRule} from '../lib/oak-income';
+import {validateIncomeRule,type IncomeRule} from '../lib/oak-income';
 
 const rule: IncomeRule = {id:1, workLabel:'提柜', name:'提柜标准', amount:250, billingBasis:'segment',
   active:true, fromLocation:null, toLocation:null, validFrom:null, validTo:null};
@@ -48,6 +50,32 @@ const mce = {...appointment, name:'刘志豪', truck:'0608', date:'2026-11-07', 
 const empty = {...mce, id:'2', operation:'EMPTY', from:'MCE1', to:'HW', reference:''};
 const mceRate = {...rule, name:'亚马逊 MCE1', workLabel:'MCE1 直送', amount:506, billingBasis:'trip' as const};
 const emptyRate = {...rule, id:2, name:'带空柜', workLabel:'带空柜', amount:0};
+
+test('STK is zero per destination leg, not per appointment, origin or partial ZIP match',()=>{
+  const standard={...rule,id:40,name:'送达 STK',workLabel:'不限作业',toLocation:'STK',amount:0};
+  const inbound={...mce,to:'STK',reference:'131767019985'};
+  const [row]=weeklyDriverWork([inbound,{...inbound,id:'2',from:'STK',to:'MCE1'},
+    {...inbound,id:'3',operation:'PU',to:' stk '},{...inbound,id:'4',to:'STK1'}],'OAK',[standard,mceRate],[]);
+  assert.deepEqual(row.lines.map(l=>l.amount),[0,506,0,null]);
+  assert.equal(workPostingStatus(row),'pending');
+  const [zero]=weeklyDriverWork([inbound],'OAK',[standard],[]);
+  assert.equal(workPostingStatus(zero),'priced');
+  assert.equal(zero.income.amount,0);
+  for(const change of [{billingBasis:'trip'},{toLocation:null}]) {
+    assert.throws(()=>validateIncomeRule({...standard,...change}),/指定终点/);
+  }
+});
+
+test('an empty summary or any unpriced segment can never enable confirmation',()=>{
+  const [driver]=weeklyDriverWork([mce,empty],'OAK',[mceRate,emptyRate],[]);
+  assert.equal(workPostingStatus(driver),'priced');
+  assert.equal(workPostingStatus({...driver,income:{amount:0,pendingCount:0,pricedCount:0,includedCount:0}}),'pending');
+  for(const change of [{amount:null},{status:'pending' as const},{status:'conflict' as const}]){
+    const incomplete={...driver,lines:[{...driver.lines[0],...change},driver.lines[1]]};
+    assert.equal(workPendingCount(incomplete),1);
+    assert.equal(workPostingStatus(incomplete),'pending');
+  }
+});
 
 test('PayOps delivery matches the destination, not the origin, pickup or empty return',()=>{
   for (const site of ['OAK','SAV'] as const) {
@@ -103,7 +131,7 @@ test('posting rechecks the department, price, completeness, workbook and previou
   process.env={NODE_ENV:'test',PAYOPS_DATABASE_URL:'postgresql://localhost/test',SYSTEM_DATABASE_URL:'postgresql://localhost/test'};
   const [driver]=weeklyDriverWork([mce,empty],'OAK',[mceRate,emptyRate],[]);
   const body={week:mce.date,driverId:mce.driverId,pricingKey:driver.pricingKey,amount:99999};
-  let posted=false, overlap=false, pending=false, ownerPosted=false;
+  let posted=false, overlap=false, pending=false;
   const snapshots:unknown[]=[];
   const writes:string[]=[];
   t.mock.method(Pool.prototype,'connect',async()=>{
@@ -121,7 +149,7 @@ test('posting rechecks the department, price, completeness, workbook and previou
           return {rows:[mce,empty,{...mce,id:'3',driverId:'29',name:'0608'}]};
         }
       }
-      if(sql.includes('as locked from oak_payops_work_postings'))return {rows:posted?[{locked:true,name:mce.name}]:ownerPosted?[{locked:false,name:'0608'}]:[]};
+      if(sql.startsWith('select 1 from oak_payops_work_postings'))return {rowCount:posted?1:0};
       if(sql.includes('from oak_income_rules order by'))return {rows:pending?[emptyRate]:[mceRate,emptyRate]};
       if(sql.includes('select distinct t.driver_name'))return {rows:overlap?[{name:mce.name}]:[]};
       if(sql.startsWith('insert into oak_payops_work_postings')){
@@ -136,9 +164,6 @@ test('posting rechecks the department, price, completeness, workbook and previou
     await assert.rejects(changeWorkIncome({...body,driverId:'9'},true),/没有工单/);
     for(const confirm of [true,false]){
       await assert.rejects(changeWorkIncome({...body,driverId:'29',id:'3'},confirm),/无需单独/);
-      ownerPosted=true;
-      await assert.rejects(changeWorkIncome({...body,id:mce.id},confirm),/0608 本周已入账/);
-      ownerPosted=false;
     }
     await assert.rejects(changeWorkIncome({...body,pricingKey:'0'.repeat(64)},true),/已变更/);
     pending=true;
@@ -236,21 +261,31 @@ test('OAK split payroll copies keep their work but never add a second income or 
   }
 });
 
-test('a locked 0608 week preserves its original price and excludes only Luke for that week',()=>{
+test('a legacy 0608 snapshot remains auditable but cannot replace Luke or enter OAK work revenue',async()=>{
   const copy={...mce,id:'30',driverId:'29',name:'0608'};
   const [snapshot]=weeklyDriverWork([copy],'SAV',[mceRate],[],[],[
     {id:copy.id,version:1,sourceKey:workSourceKey(copy),amount:3158,note:'核定'}]);
   const posting={weekStart:mce.date,snapshot,confirmedAt:'2026-11-14'};
-  const work=[copy,mce,{...mce,id:'31',driverId:'31',name:'代班司机'}];
-  const rows=weeklyDriverWork(work,'OAK',[mceRate],[],[],[],{postedNames:[snapshot.name]});
-  const [original,luke,other]=withPostedWork(rows,[posting]);
-  assert.equal(original.confirmedAt,posting.confirmedAt);
-  assert.equal(original.income.amount,3158);
-  assert.equal(original.lines[0].manualNote,'核定');
-  assert.match(luke.postingExempt!,/0608 本周已入账/);
-  assert.equal(luke.income.amount,0);
-  assert.equal(other.income.amount,506);
-  assert.equal(weeklyDriverWork([mce],'OAK',[mceRate],[])[0].income.amount,506);
+  const [jay]=weeklyDriverWork(r001,'OAK',[r001Rate],[]);
+  const jayPosted={...posting,snapshot:jay};
+  const hanPosted={...posting,snapshot:{...snapshot,id:'7',name:'O 韩涛'}};
+  const archived=[posting,hanPosted,jayPosted];
+  const client={query:async(sql:string)=>({rows:sql.includes('to_regclass')?[{present:true}]:archived})} as unknown as PoolClient;
+  const range={dateFrom:mce.date,dateTo:'2026-11-13'};
+  const postings=await readWorkPostings(client,range);
+  assert.deepEqual(postings,[jayPosted]);
+  assert.deepEqual(await runSavTransport(()=>readWorkPostings(client,range)),archived);
+  assert.equal(mergePostedTasks([],postings,range,name=>name).length,r001.length);
+  const work=[copy,{...mce,driverId:'19'},{...empty,driverId:'19'}];
+  const rows=weeklyDriverWork(work,'OAK',[mceRate],[]);
+  const [original,luke]=withPostedWork(rows,[posting]);
+  assert.equal(workPostingStatus(original),'exempt');
+  assert.equal(original.confirmedAt,undefined);
+  assert.equal(snapshot.income.amount,3158);
+  assert.equal(snapshot.lines[0].manualNote,'核定');
+  assert.equal(workPostingStatus(luke),'pending');
+  assert.deepEqual(luke.lines.map(l=>l.amount),[506,null]);
+  assert.equal(workPostingStatus(weeklyDriverWork(work,'OAK',[mceRate,emptyRate],[])[1]),'priced');
 });
 
 test('OAK bills each 94587 loop once, including same-ZIP stops and the unnumbered empty return',()=>{

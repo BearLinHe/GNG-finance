@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useState } from 'react';
 import { Check, ChevronDown, Pencil, Plus, RefreshCw, RotateCcw, Save, Settings2 } from 'lucide-react';
-import { payopsTotal } from '@/lib/payops';
+import { payopsTotal, workPendingCount, workPostingStatus } from '@/lib/payops';
 import type { DriverWork, WorkLine, WorkReport } from '@/lib/payops-work';
 import { IncomeDialog, OakIncomeRules, incomeMoney, json } from './oak-income-controls';
 import { useTransport } from './transport-context';
@@ -20,7 +20,7 @@ function WorkAction({selection:{driver,line}, period, close, saved, newRule}: {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   async function submit(restore = false) {
-    if (busy) return;
+    if (busy || driver.postingExempt || driver.confirmedAt || (!line && workPostingStatus(driver) !== 'priced')) return;
     setBusy(true);
     setError('');
     try {
@@ -83,12 +83,13 @@ function Details({driver,edit}: {driver: DriverWork; edit?:(line:WorkLine)=>void
 }
 
 export function DriverWeekSummary({ driver }: { driver: DriverWork }) {
+  const pending = workPendingCount(driver);
   return <details className={styles.panel}>
     <summary className={styles.driverWeek}>
       <span><ChevronDown size={15} aria-hidden/>PayOps 周工单</span>
       <span>出车 {driver.days} 天</span><span>工单 {driver.lines.length} 段</span>
-      {!!driver.income.pendingCount && <span className={styles.pending}>待计价 {driver.income.pendingCount} 段</span>}
-      {driver.postingExempt ? <span>无需入账 · {driver.postingExempt}</span> :
+      {!!pending && <span className={styles.pending}>待计价 {pending} 段</span>}
+      {driver.postingExempt ? <span>无需核算 · {driver.postingExempt}</span> :
         <span>{driver.confirmedAt ? '已入账收入' : '试算收入（未入账）'}<b>{driver.income.pricedCount ? incomeMoney(driver.income.amount) : '待计价'}</b></span>}
     </summary>
     <div className={styles.scroll}><Details driver={driver}/></div>
@@ -132,12 +133,9 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
   }, [api,week,revision]);
 
   const q = search.trim().toLowerCase();
-  const rows = (report?.drivers || []).filter(d => {
-    const status = d.confirmedAt ? 'posted' : d.postingExempt ? 'exempt' : d.income.pendingCount ? 'pending' : 'priced';
-    return (!scope || scope === status) && (!q || [d.name,...d.trucks].some(v => v.toLowerCase().includes(q)));
-  });
-  const counted = rows.filter(d => !d.postingExempt);
-  const pending = rows.reduce((sum,d) => sum + d.income.pendingCount,0);
+  const rows = (report?.drivers || []).map(d => ({...d, status:workPostingStatus(d), pending:workPendingCount(d)}))
+    .filter(d => (scope ? scope === d.status : d.status !== 'exempt') && (!q || [d.name,...d.trucks].some(v => v.toLowerCase().includes(q))));
+  const pending = rows.reduce((sum,d) => sum + d.pending,0);
   const estimates = rows.filter(d => !d.confirmedAt && d.income.pricedCount);
   const posted = rows.filter(d => d.confirmedAt);
   const freight = new Map(rows.map(d => [d.id, d.lines.reduce((n,l)=>n+(l.freight?.cents ?? 0),0)]));
@@ -152,8 +150,8 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
         </select>
         <input type="search" aria-label="搜索工单司机或车号" placeholder="司机或车号" value={search} onChange={e=>setSearch(e.target.value)}/>
         <select aria-label="工单计价状态" value={scope} onChange={e=>setScope(e.target.value)}>
-          <option value="">全部司机</option><option value="pending">有待计价</option><option value="priced">待入账</option><option value="posted">已入账</option>
-          {site === 'OAK' && <option value="exempt">无需入账</option>}
+          <option value="">{site === 'OAK' ? '核算司机' : '全部司机'}</option><option value="pending">有待计价</option><option value="priced">待入账</option><option value="posted">已入账</option>
+          {site === 'OAK' && <option value="exempt">无需核算</option>}
         </select>
         <button className="button ghost" onClick={()=>setRules(true)}><Settings2 size={15}/>计费标准</button>
         <button className="icon-button" title="刷新每周工单" disabled={loading} onClick={()=>refresh(v=>v+1)}><RefreshCw size={15}/></button>
@@ -162,12 +160,13 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
         <div role="alert" className="error">{error}{week && <button className="button ghost" onClick={()=>setWeek('')}>最新工作周</button>}</div>
         : report && <>
         <div className={styles.totals}>
-          <span>核算司机 <b>{counted.length}</b></span><span>核算路段 <b>{counted.reduce((n,d)=>n+d.lines.length,0)}</b></span>
-          {rows.length > counted.length && <span>无需入账 <b>{rows.length - counted.length} 人</b></span>}
+          {scope === 'exempt' ? <span>无需核算 <b>{rows.length} 人</b></span> : <>
+          <span>核算司机 <b>{rows.length}</b></span><span>核算路段 <b>{rows.reduce((n,d)=>n+d.lines.length,0)}</b></span>
           <span>待计价 <b className={styles.pending}>{pending} 段</b></span>
           {freightTotal>0 && <span>运费参考（未计入） <b>{incomeMoney(freightTotal/100)}</b></span>}
           <span>未入账试算 <b>{estimates.length ? incomeMoney(payopsTotal(estimates.map(d=>d.income.amount))) : pending ? '待计价' : '—'}</b></span>
           <span>已入账 <b className={styles.amount}>{posted.length ? incomeMoney(payopsTotal(posted.map(d=>d.income.amount))) : '—'}</b></span>
+          </>}
         </div>
         {!report.hasStandards && report.period && <p className={styles.pending}>{site} 本周无生效的运输部收入标准</p>}
         <div className={styles.scroll}>
@@ -183,17 +182,17 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
                 <td>{d.miles.toLocaleString('en-US')}</td>
                 {d.postingExempt ? <>
                   <td>{d.postingExempt}</td><td>—</td>
-                  <td className={styles.post}>无需入账<small className={styles.mobile}>{d.postingExempt}</small></td>
+                  <td className={styles.post}>无需核算<small className={styles.mobile}>{d.postingExempt}</small></td>
                 </> : <>
                 <td>已计 {d.income.pricedCount} 段{d.income.includedCount>0 && <small>整趟已含 {d.income.includedCount} 段</small>}
-                  {d.income.pendingCount>0 && <small className={styles.pending}>待计价 {d.income.pendingCount} 段</small>}</td>
+                  {d.pending>0 && <small className={styles.pending}>待计价 {d.pending} 段</small>}</td>
                 <td>{d.income.pricedCount ? <b className={styles.amount}>{incomeMoney(d.income.amount)}</b> : <span className={styles.pending}>待计价</span>}
-                  {d.income.pendingCount>0 && <small className={styles.mobile}>待计 {d.income.pendingCount} 段</small>}
+                  {d.pending>0 && <small className={styles.mobile}>待计 {d.pending} 段</small>}
                   {!!freight.get(d.id) && <small>运费参考 {incomeMoney(freight.get(d.id)!/100)}</small>}</td>
                 <td className={styles.post}>{d.confirmedAt ? <>
                   <span className={styles.amount}>已入账</span>{d.sourceChanged && <small className={styles.pending}>原工单有变更</small>}
-                </> : <button disabled={loading || !!d.income.pendingCount}
-                  title={d.income.pendingCount ? '还有 '+d.income.pendingCount+' 段待计价' : '确认 '+d.name+' 本周作业收入'}
+                </> : d.status !== 'priced' ? <span className={styles.pending}>暂不可入账</span> :
+                  <button disabled={loading} title={'确认 '+d.name+' 本周作业收入'}
                   onClick={()=>setSelection({driver:d})}><Check size={14}/>确认入账</button>}</td>
                 </>}
               </tr>

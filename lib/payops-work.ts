@@ -63,20 +63,11 @@ function matchDeliveryDestinations(tasks: DriverTask[], group: WorkLeg[], rules:
 }
 
 // These are payroll subjects, not truck filters: a substitute driver's work still counts.
-const oakSplitPay = [
-  { payroll:'韩涛', driver:'Jay D', names:['邓嘉毅JAYD','邓嘉毅','JAYD'] },
-  { payroll:'0608', driver:'刘志豪', names:['刘志豪','LUKE刘志豪','刘志豪LUKE','LUKE'] },
-];
-
-const payrollSubject = (name: string) => normalizeIncomeText(payeeIdentity(name).payeeName || name);
-
-function postingExemption(name: string, postedNames: Set<string>) {
-  const subject = payrollSubject(name);
-  for (const pair of oakSplitPay) {
-    if (subject === pair.payroll) return '收入随 ' + pair.driver + ' 核算';
-    // A closed week on the payroll copy keeps its original amounts and manual prices.
-    if (pair.names.includes(subject) && postedNames.has(pair.payroll)) return pair.payroll + ' 本周已入账';
-  }
+export function postingExemption(site: 'OAK' | 'SAV', name: string) {
+  if (site !== 'OAK') return;
+  const subject = normalizeIncomeText(payeeIdentity(name).payeeName || name);
+  if (subject === '韩涛') return '收入随 Jay D 核算';
+  if (subject === '0608') return '收入随 刘志豪 核算';
 }
 
 // PayOps may give the driver and the owner separate IDs for the same work.
@@ -114,15 +105,14 @@ function mirroredR001Legs(drivers: Map<string, WorkLeg[]>, exempt: Map<string,st
 
 // Only a confirmed snapshot, never this live calculation, enters the income ledger.
 export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: IncomeRule[], fleet: OakVehicle[],
-  freight: WorkFreight[] = [], prices: WorkPrice[] = [], {onlyDriverId,postedNames=[]}: {onlyDriverId?:string; postedNames?:string[]} = {}): DriverWork[] {
+  freight: WorkFreight[] = [], prices: WorkPrice[] = [], {onlyDriverId}: {onlyDriverId?:string} = {}): DriverWork[] {
   const saved = new Map(prices.map(price => [price.id, price]));
   const drivers = new Map<string, WorkLeg[]>();
   const exempt = new Map<string,string>();
-  const posted = new Set(postedNames.map(payrollSubject));
   const appointments = new Map<string, WorkLeg | null>();
   for (const leg of legs) {
-    if (site === 'OAK' && !drivers.has(leg.driverId)) {
-      const reason = postingExemption(leg.name, posted);
+    if (!drivers.has(leg.driverId)) {
+      const reason = postingExemption(site, leg.name);
       if (reason) exempt.set(leg.driverId, reason);
     }
     const ref = leg.reference.trim();
@@ -202,6 +192,7 @@ export function withPostedWork(live: DriverWork[], postings: WorkPosting[]) {
   const byDriver = new Map(live.map(d => [d.id, d]));
   for (const {snapshot, confirmedAt} of postings) {
     const current = byDriver.get(snapshot.id);
+    if (current?.postingExempt) continue;
     const sourceChanged = !current || current.lines.length !== snapshot.lines.length ||
       current.lines.some((line, i) => line.sourceKey !== snapshot.lines[i].sourceKey);
     byDriver.set(snapshot.id, { ...snapshot, confirmedAt, sourceChanged });

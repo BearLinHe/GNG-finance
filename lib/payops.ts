@@ -1,5 +1,22 @@
 import type { DriverProfit } from './oak-driver-accounting';
 import type { VehicleRange } from './oak-vehicle-accounting';
+import type { DriverWork } from './payops-work';
+
+// A zero-dollar price is valid, but a missing price or an empty summary is not.
+export function workPendingCount(driver: DriverWork) {
+  if (driver.postingExempt || driver.confirmedAt) return 0;
+  const missing = driver.lines.filter(l =>
+    (l.status !== 'priced' && l.status !== 'included') || !Number.isFinite(l.amount)).length;
+  return Math.max(driver.income.pendingCount, missing);
+}
+
+export function workPostingStatus(driver: DriverWork) {
+  if (driver.postingExempt) return 'exempt';
+  if (driver.confirmedAt) return 'posted';
+  const {pricedCount, includedCount} = driver.income;
+  if (workPendingCount(driver) || !pricedCount || pricedCount + includedCount !== driver.lines.length) return 'pending';
+  return 'priced';
+}
 
 export const payopsStatuses = {
   DRAFT: '草稿', REVIEWED: '已审核', VERIFIED: '已核对', DONE: '司机确认'
