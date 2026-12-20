@@ -51,6 +51,37 @@ const empty = {...mce, id:'2', operation:'EMPTY', from:'MCE1', to:'HW', referenc
 const mceRate = {...rule, name:'亚马逊 MCE1', workLabel:'MCE1 直送', amount:506, billingBasis:'trip' as const};
 const emptyRate = {...rule, id:2, name:'带空柜', workLabel:'带空柜', amount:0};
 
+const sckRate={...mceRate,id:6,name:'亚马逊 SCK8',workLabel:'SCK8直送',amount:440};
+const sckOut={...mce,date:'2026-11-12',name:'Don',truck:'168',reference:'167614027988',from:'SHIPPER',to:'SCK8'};
+const sckBack={...sckOut,id:'2',operation:'EMPTY',reference:'',from:'SCK8',to:'HW'};
+const sckNext={...sckOut,id:'4',reference:'167619027988'};
+
+test('OAK 168: two SCK8 appointments separated by an empty return each earn one trip, independent of container jobs',()=>{
+  const separate={...sckOut,id:'3',operation:'CNTRDEL',reference:'HMMU5476113',from:'HW',to:'94607'};
+  const work=[sckOut,sckBack,separate,sckNext,{...sckBack,id:'5'},{...separate,id:'6',to:'ETS',reference:'EGSU6112302'}];
+  const [driver]=weeklyDriverWork(work,'OAK',[sckRate,emptyRate,{...rule,workLabel:'还柜'}],[]);
+  assert.deepEqual(driver.lines.map(l=>l.amount),[440,0,250,440,0,250]);
+  assert.deepEqual(driver.lines.map(l=>l.activity),['送仓','带空柜','还柜','送仓','带空柜','还柜']);
+  assert.equal(driver.income.amount,1380);
+  assert.equal(driver.income.pendingCount,0);
+  assert.equal(weeklyDriverWork(work,'SAV',[sckRate,emptyRate],[])[0].lines[0].amount,null);
+});
+
+test('OAK SCK8 accepts a same-truck empty return to SHIPPER, not ambiguous or separately paid work',()=>{
+  const back={...sckBack,operation:'BOBTAIL',to:'SHIPPER'};
+  const trip=[{...sckOut,from:'HW'},back,sckNext];
+  const [driver]=weeklyDriverWork(trip,'OAK',[{...sckRate,amount:450}],[]);
+  assert.deepEqual(driver.lines.map(l=>l.amount),[450,0,450]);
+  assert.equal(driver.lines[1].activity,'空车');
+  for(const work of [[sckOut,sckNext],[sckOut,back,{...sckNext,reference:sckOut.reference}],
+    [sckOut,back,{...sckNext,reference:''}],[sckOut,{...back,truck:'777'},sckNext],
+    [sckOut,{...back,operation:'CNTRDEL'},sckNext],[sckOut,{...back,to:'ETS'},sckNext]]){
+    assert.equal(weeklyDriverWork(work,'OAK',[sckRate],[])[0].lines[0].amount,null);
+  }
+  const manual={id:back.id,sourceKey:workSourceKey(back),amount:80,version:1,note:'单独收费'};
+  assert.deepEqual(weeklyDriverWork(trip,'OAK',[sckRate],[],[],[manual])[0].lines.map(l=>l.amount),[null,80,null]);
+});
+
 test('STK is zero per destination leg, not per appointment, origin or partial ZIP match',()=>{
   const standard={...rule,id:40,name:'送达 STK',workLabel:'不限作业',toLocation:'STK',amount:0};
   const inbound={...mce,to:'STK',reference:'131767019985'};
