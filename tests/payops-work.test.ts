@@ -154,8 +154,46 @@ test('only OAK applies its verified round-trip rule; return is not billed twice'
   const outbound = {...leg,name:'David Gao',reference:'R002',from:'94587',to:'94544',operation:'DEL'};
   const inbound = {...outbound,id:'2',from:'94544',to:'94587',operation:'BOBTAIL'};
   assert.deepEqual(weeklyDriverWork([outbound,inbound],'OAK',[],[])[0].income,
-    {amount:900,pricedCount:1,includedCount:1,pendingCount:0});
+    {amount:960,pricedCount:1,includedCount:1,pendingCount:0});
   assert.equal(weeklyDriverWork([outbound,inbound],'SAV',[],[])[0].income.pendingCount,2);
+});
+
+const dahuaRate = {...rule, id:36, name:'大华 R002', workLabel:'R002', billingBasis:'trip' as const, amount:960};
+const departure = {...mce, name:'David高', truck:'3033', from:'94587', to:'95014', reference:'R002'};
+const stop = {...departure,id:'2',from:'95014',miles:0};
+const home = {...empty,id:'3',name:'David高',truck:'3033',from:'95014',to:'94587'};
+
+test('OAK bills each 94587 loop once, including same-ZIP stops and the unnumbered empty return',()=>{
+  const [driver]=weeklyDriverWork([departure,stop,home,
+    {...departure,id:'4',to:'94804'},{...stop,id:'5',from:'94804',to:'94589'},{...home,id:'6',from:'94589'}],
+    'OAK',[dahuaRate,emptyRate],[]);
+  assert.deepEqual(driver.income,{amount:1920,pricedCount:2,pendingCount:0,includedCount:4});
+  assert.deepEqual(driver.lines.map(l=>l.amount),[960,0,0,960,0,0]);
+  assert.deepEqual(driver.lines.slice(0,3).map(l=>l.activity),['送仓','送仓','带空柜']);
+  assert.match(driver.lines[0].basis,/R002.*960.*94587/);
+  assert.match(driver.lines[5].basis,/R002.*第 4 行/);
+});
+
+test('R003 on a substitute driver follows the active trip price; manual review remains authoritative',()=>{
+  const trip=[{...departure,reference:'r003'},home].map(l=>({...l,name:'代班司机'}));
+  const standard={...dahuaRate,workLabel:'R003',amount:975};
+  const [row]=weeklyDriverWork(trip,'OAK',[standard,emptyRate],[]);
+  assert.deepEqual(row.lines.map(l=>l.amount),[975,0]);
+  assert.match(row.lines[0].basis,/R003/);
+  const manual={id:trip[0].id,sourceKey:workSourceKey(trip[0]),amount:850,note:'已核',version:1};
+  assert.deepEqual(weeklyDriverWork(trip,'OAK',[standard],[],[],[manual])[0].lines.map(l=>l.amount),[850,0]);
+  for(const invalid of [{active:false},{validTo:'2026-11-06'},{billingBasis:'segment' as const}]){
+    assert.equal(weeklyDriverWork(trip,'OAK',[{...standard,...invalid}],[])[0].income.amount,0);
+  }
+});
+
+test('no automatic trip across a different truck, driver, code, interrupted route or unrelated appointment',()=>{
+  for(const change of [{truck:'77'},{driverId:'7'},{reference:'R003'},{reference:'132002019985'},
+    {to:'94588'},{from:'94589'},{operation:'PU'}]){
+    const rows=weeklyDriverWork([departure,stop,{...home,...change}],'OAK',[dahuaRate,emptyRate],[]);
+    assert.equal(rows[0].lines[0].amount,null);
+    assert.equal(rows[0].income.amount,0);
+  }
 });
 
 test('card delivery reference requires one matching appointment, week and destination and is never added to standard income',()=>{

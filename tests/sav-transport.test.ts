@@ -46,7 +46,7 @@ test('SAV does not inherit OAK driver names, routes or fixed round-trip prices',
   assert.equal(resolveDriverLocation('SFO', 'SAV').precision, 'unresolved');
   assert.equal(resolveDriverLocation('31302', 'SAV').state, 'GA');
   const days = summarizeDriverTasks([task, { ...task, id: '2', sourceRow: 2, fromLocation: '94561', toLocation: '94587' }]);
-  assert.equal(priceDriverDays(days, [], [])[0].revenue?.amount, 900);
+  assert.equal(priceDriverDays(days, [], [])[0].revenue?.amount, 960);
   assert.equal(priceDriverDays(days, [], [], [], 'SAV')[0].revenue?.pendingCount, 2);
 });
 

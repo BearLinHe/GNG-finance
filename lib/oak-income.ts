@@ -80,9 +80,13 @@ export function summarizeIncome(tasks: DriverTask[]): IncomeSummary {
 type RatedTask = DriverTask & { income: TaskIncome };
 
 const tripBase = "94587";
-const roundTripAmount = 900;
+const roundTripAmount = 960;
 export function fixedRoundTripCode(task: DriverTask): "R002" | "R003" | null {
   const reference = normalizeIncomeText(task.reference);
+  if (task.payopsLeg) {
+    if (reference === "R002" || reference === "R003") return reference;
+    return null;
+  }
   const driver = vehicleSubjectKey(task.driverName);
   if (reference === "R002" && (driver === "davidgao" || driver === "david高")) return "R002";
   if (driver !== "李屈" || task.workDate < "2026-10-14") return null;
@@ -94,46 +98,68 @@ export function fixedRoundTripCode(task: DriverTask): "R002" | "R003" | null {
   return !reference && !label && /^\d{5}$/.test(from) && /^\d{5}$/.test(to) ? "R003" : null;
 }
 
-function priceFixedRoundTrips(tasks: RatedTask[], reviews: IncomeReview[]) {
+function priceFixedRoundTrips(tasks: RatedTask[], reviews: IncomeReview[], rules: IncomeRule[]) {
   const sheets = new Map<string, RatedTask[]>();
   const dayBatches = new Map<string, Set<number>>();
   const reviewedAnchors = new Set(reviews.filter(review => review.mode === "included").map(review => review.includedTaskId));
   for (const task of tasks) {
     const code = fixedRoundTripCode(task);
-    if (!task.id || task.importId == null || !code) continue;
+    // PayOps often omits the reference on the empty return. Keep it in source order
+    // so it can close an open trip without becoming a billable departure on its own.
+    const unmarked = task.payopsLeg && !normalizeIncomeText(task.reference) &&
+      (task.payopsLeg.operation === "DEL" || task.payopsLeg.operation === "EMPTY" || task.payopsLeg.operation === "BOBTAIL");
+    if (!task.id || task.importId == null || (!code && !unmarked)) continue;
     const key = JSON.stringify([task.importId, task.sheetName, task.section, task.driverName]);
     const sheet = sheets.get(key) || [];
     sheet.push(task);
     sheets.set(key, sheet);
+    if (!code) continue;
     const dayKey = code + ":" + task.workDate;
     const batches = dayBatches.get(dayKey) || new Set<number>();
     batches.add(task.importId);
     dayBatches.set(dayKey, batches);
   }
   for (const sheet of sheets.values()) {
-    const code = fixedRoundTripCode(sheet[0])!;
     let trip: RatedTask[] = [];
     for (const leg of sheet.sort((a, b) => a.sourceRow - b.sourceRow)) {
       const from = normalizeIncomeText(leg.fromLocation), to = normalizeIncomeText(leg.toLocation);
+      const marker = fixedRoundTripCode(leg);
       const previous = trip.at(-1);
       if (previous && (leg.sourceRow !== previous.sourceRow + 1 || leg.workDate < previous.workDate ||
+        (leg.payopsLeg && leg.payopsLeg.truck !== previous.payopsLeg?.truck) ||
+        (marker && marker !== fixedRoundTripCode(trip[0])) ||
         from !== normalizeIncomeText(previous.toLocation))) trip = [];
-      if (!from || !to || dayBatches.get(code + ":" + leg.workDate)!.size > 1) { trip = []; continue; }
-      if (!trip.length && (from !== tripBase || to === tripBase)) continue;
+      if (!from || !to || (marker && dayBatches.get(marker + ":" + leg.workDate)!.size > 1)) { trip = []; continue; }
+      if (leg.payopsLeg && leg.payopsLeg.operation !== "DEL" &&
+        (to !== tripBase || !["EMPTY","BOBTAIL"].includes(leg.payopsLeg.operation))) { trip = []; continue; }
+      if (!trip.length && (!marker || from !== tripBase || to === tripBase)) continue;
       trip.push(leg);
       if (to !== tripBase) continue;
       const [anchor, ...rest] = trip;
+      const code = fixedRoundTripCode(anchor)!;
       trip = [];
       if (anchor.income.review && anchor.income.review.mode !== "manual") continue;
       if (rest.some(task => reviewedAnchors.has(task.id!) || (task.income.review &&
         (task.income.review.mode !== "included" || task.income.review.includedTaskId !== anchor.id)))) continue;
-      if (!anchor.income.review) Object.assign(anchor.income, {
-        status: "priced", workLabel: code, amount: roundTripAmount, source: "rule", billingBasis: "trip",
-        basis: `${anchor.driverName} ${code} · $${roundTripAmount.toFixed(2)} / 趟（${tripBase} 往返，${rest.length + 1} 段）`,
-      } satisfies Partial<TaskIncome>);
+      if (!anchor.income.review) {
+        const standards = rules.filter(rule => normalizeIncomeWork(rule.workLabel) === code);
+        const applicable = standards.filter(rule => rule.billingBasis === "trip" && matchesIncomeRule(rule, anchor, code));
+        if (standards.length && applicable.length !== 1) {
+          anchor.income.basis = applicable.length ? `${code} 整趟标准冲突` : `${code} 未找到生效的整趟标准`;
+          continue;
+        }
+        const rule = applicable[0];
+        const amount = rule?.amount ?? roundTripAmount;
+        Object.assign(anchor.income, {
+          status: "priced", workLabel: anchor.payopsLeg ? anchor.nature : code, amount,
+          source: "rule", ruleId: rule?.id ?? null, billingBasis: "trip",
+          basis: `大华 ${code} · $${amount.toFixed(2)} / 趟（${tripBase} 往返，${rest.length + 1} 段）`,
+        } satisfies Partial<TaskIncome>);
+      }
       for (const leg of rest) if (!leg.income.review) Object.assign(leg.income, {
-        status: "included", workLabel: code, amount: 0, source: "included", includedTaskId: anchor.id!,
-        basis: `已含在 ${anchor.workDate} ${code} 整趟收入中 · 原表第 ${anchor.sourceRow} 行`,
+        status: "included", workLabel: leg.payopsLeg ? leg.nature : code, amount: 0, source: "included", includedTaskId: anchor.id!,
+        ruleId: null, billingBasis: null,
+        basis: `已含在 ${anchor.workDate} ${code} 整趟收入中 · ${leg.payopsLeg ? "工单第" : "原表第"} ${anchor.sourceRow} 行`,
       } satisfies Partial<TaskIncome>);
     }
   }
@@ -290,7 +316,7 @@ export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews:
   } satisfies Partial<TaskIncome>);
   if (site === "OAK") {
     priceR001Trips(tasks, rules, vehicles);
-    priceFixedRoundTrips(tasks, reviews);
+    priceFixedRoundTrips(tasks, reviews, rules);
   }
   for (const task of tasks) {
     if (task.income.review?.mode !== "included") continue;

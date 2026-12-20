@@ -25,7 +25,7 @@ test("Li R003: start date inclusive, each complete loop once, SFO transfers excl
     liLeg(5,"94587","94804",{reference:"r003"}),liLeg(6,"94804","94589",{nature:"R003"}),liLeg(7,"94589","94587"),
     liLeg(8,"94587","SFO"),liLeg(9,"SFO","94587"),liLeg(10,"94587","95035")];
   const rated = rate(tasks);
-  assert.deepEqual(rated.map(t=>t.income?.amount),[null,900,0,0,900,0,0,null,null,null]);
+  assert.deepEqual(rated.map(t=>t.income?.amount),[null,960,0,0,960,0,0,null,null,null]);
   assert.deepEqual(rated.slice(1,7).map(t=>t.income?.workLabel),Array(6).fill("R003"));
   assert.deepEqual(rated.slice(1,7).map(t=>t.income?.includedTaskId),[null,"2","2",null,"5","5"]);
   assert.ok(rate(tasks.map(t=>({...t,workDate:"2026-10-13"}))).every(t=>t.income?.amount==null));
@@ -38,7 +38,7 @@ test("Li R003 does not infer trips across unrelated jobs, broken routes or other
     assert.ok(rate([first,{...last,...fields}]).every(t=>t.income?.amount==null));
   }
   const both = rate([first,last,...loop.map(t=>({...t,workDate:first.workDate,importId:2}))]);
-  assert.deepEqual(both.filter(t=>t.income?.amount===900).map(t=>t.income?.workLabel).sort(),["R002","R003"]);
+  assert.deepEqual(both.filter(t=>t.income?.amount===960).map(t=>t.income?.workLabel).sort(),["R002","R003"]);
   assert.deepEqual(rate([first,last],[{taskId:"2",mode:"manual",workLabel:null,amount:850,note:"",includedTaskId:null}])
     .map(t=>t.income?.amount),[850,0]);
 });
@@ -48,7 +48,7 @@ test("each return to 94587 closes one David R002 trip, including same-ZIP interm
     leg(15, "94587", "94589"), leg(16, "94589", "94804"), leg(17, "94804", "94587"),
     leg(18, "94587", "SFO", { reference: "空车" })];
   const rated = rate([...input].reverse()).sort((a, b) => a.sourceRow - b.sourceRow);
-  assert.deepEqual(rated.map(task => task.income?.amount), [null, 900, 0, 0, 900, 0, 0, null]);
+  assert.deepEqual(rated.map(task => task.income?.amount), [null, 960, 0, 0, 960, 0, 0, null]);
   assert.deepEqual(rated.map(task => task.income?.includedTaskId), [null, null, "12", "12", null, "15", "15", null]);
   assert.ok(input.every(task => !task.income));
 });
@@ -60,7 +60,7 @@ test("wrong base, missing or broken legs, other drivers, and duplicate batches d
     [...loop, ...loop.map(task => ({ ...task, id: `2${task.id}`, importId: 2 }))]]) {
     assert.ok(rate(tasks).every(task => task.income?.amount == null));
   }
-  assert.equal(rate(loop.map(task => ({ ...task, driverName: "David高" })))[0].income?.amount, 900);
+  assert.equal(rate(loop.map(task => ({ ...task, driverName: "David高" })))[0].income?.amount, 960);
 });
 
 test("existing manual income is not overwritten or supplemented with a duplicate trip price", () => {
@@ -88,7 +88,7 @@ test("date-filtered income reads a cross-day trip's source context but returns o
     } } as unknown as PoolClient;
     const rated = await readRatedDriverTasks(client, { dateFrom: selectedDate, dateTo: selectedDate }, oakVehicleSeeds, []);
     assert.deepEqual(rated.map(task => task.id), selected.map(task => task.id));
-    assert.deepEqual(rated.map(task => task.income?.amount), selectedDate === date ? [900, 0] : [0]);
+    assert.deepEqual(rated.map(task => task.income?.amount), selectedDate === date ? [960, 0] : [0]);
     if (selectedDate === returnDate) assert.equal(rated[0].income?.includedTaskId, "12");
   }
 });

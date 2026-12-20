@@ -86,7 +86,7 @@ export function weeklyDriverWork(legs: WorkLeg[], site: 'OAK' | 'SAV', rules: In
   return Array.from(drivers, ([id, group]) => {
     const tasks = group.map((leg, index): DriverTask => ({
       id: leg.id, importId: Number(id), sheetName: id, driverName: leg.name, section: 'PayOps', sourceRow: index + 1,
-      workDate: leg.date, reference: leg.reference,
+      workDate: leg.date, reference: leg.reference, payopsLeg:{ truck:leg.truck, operation:leg.operation },
       nature: site === 'OAK' && normalizeIncomeText(leg.reference) === 'R001' ? null : activity(leg),
       fromLocation: leg.from, toLocation: leg.to, miles: leg.miles, notes: null, rawCells: {},
     }));

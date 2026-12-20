@@ -5,6 +5,7 @@ import type { PeriodProfit, ProfitSummary } from "./oak-period-profit";
 export type DriverTask = {
   id?: string;
   postedWork?: { driverId: string; truck: string | null; weekStart: string; confirmedAt: string };
+  payopsLeg?: { truck: string | null; operation: string };
   importId?: number;
   income?: TaskIncome;
   payeeType?: PayeeType | null;
