@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { davidDriverKey, effectiveDriverTimelines, payopsDriverDirectory, driverProfit, hasSharedUse, validateDriverUses, type DriverTimeline, type DriverAccountingResponse } from './oak-driver-accounting';
+import { davidDriverKey, effectiveDriverTimelines, payopsDriverDirectory, driverProfit, DriverHandoffRequired, planDriverHandoffs, validateDriverUses, type DriverTimeline, type DriverAccountingResponse } from './oak-driver-accounting';
 import { readRepairFeed } from './oak-repair-db';
 import { readFuelMileageData } from './oak-fuel-db';
 import type { FuelMileageContext } from './oak-fuel';
@@ -92,7 +92,7 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
 
 export async function saveDriverTimeline(value: unknown) {
   if (!value || typeof value !== 'object') throw new IncomeInputError('换车记录无效');
-  const { driverKey, version, uses } = value as Record<string, unknown>;
+  const { driverKey, version, uses, handoffs } = value as Record<string, unknown>;
   if (typeof driverKey !== 'string' || !Number.isSafeInteger(version) || Number(version) < 0) throw new IncomeInputError('换车记录版本无效');
   const roster = await readPayopsDrivers(transportSite());
   return withTransportClient(async client => {
@@ -105,14 +105,25 @@ export async function saveDriverTimeline(value: unknown) {
     catch (error) { throw new IncomeInputError((error as Error).message); }
     const timelines = await getTimelines(client, vehicles);
     if ((timelines.find(item => item.driverKey === driverKey)?.version ?? 0) !== version) throw new IncomeInputError('换车记录已修改，请关闭后重新加载');
-    const conflict = timelines.find(item => item.driverKey !== driverKey && hasSharedUse(valid, item.uses));
-    if (conflict) throw new IncomeInputError(`同一辆车的用车日期与 ${drivers.find(driver => driver.key === conflict.driverKey)?.name ?? conflict.driverKey} 重叠`);
+    const next = { driverKey, version: Number(version) + 1, uses: valid };
+    let changes;
+    try { changes = planDriverHandoffs(next, timelines, drivers, handoffs); }
+    catch (error) {
+      if (error instanceof DriverHandoffRequired) throw error;
+      throw new IncomeInputError((error as Error).message);
+    }
     // This table is deliberately independent of the vehicle and accounting ledgers.
     await client.query(`create table if not exists oak_driver_vehicle_timelines (
       driver_key text primary key, version integer not null, uses jsonb not null
     )`);
-    await client.query(`insert into oak_driver_vehicle_timelines(driver_key,version,uses) values($1,$2,$3::jsonb)
-      on conflict(driver_key) do update set version=excluded.version,uses=excluded.uses`, [driverKey, Number(version) + 1, JSON.stringify(valid)]);
-    return { driverKey, version: Number(version) + 1, uses: valid };
+    for (const row of [...changes.map(c => c.after), next]) {
+      await client.query(`insert into oak_driver_vehicle_timelines(driver_key,version,uses) values($1,$2,$3::jsonb)
+        on conflict(driver_key) do update set version=excluded.version,uses=excluded.uses`, [row.driverKey, row.version, JSON.stringify(row.uses)]);
+    }
+    if (changes.length) {
+      await client.query(`insert into oak_workflow_audit(entity_kind,entity_id,event,details)
+        values('driver_timeline',0,'车辆交接',$1::jsonb)`, [JSON.stringify({changes, previous:timelines.find(t=>t.driverKey===driverKey), next})]);
+    }
+    return next;
   }, 'begin', { initOak: false });
 }

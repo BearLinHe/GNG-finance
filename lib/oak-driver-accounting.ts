@@ -127,8 +127,55 @@ export function validateDriverUses(value: unknown, vehicles: OakVehicle[]): Driv
   return uses;
 }
 
+function sharedUse(use: DriverUse, other: DriverUse[]) {
+  return other.find(item => item.vehicleId === use.vehicleId && overlap(useRange(use), useRange(item)));
+}
+
 export function hasSharedUse(uses: DriverUse[], other: DriverUse[]) {
-  return uses.some(use => other.some(item => item.vehicleId === use.vehicleId && overlap(useRange(use), useRange(item))));
+  return uses.some(use => sharedUse(use, other));
+}
+
+export type DriverHandoff = {
+  driverKey: string; version: number; vehicleId: string; dateFrom: string | null; takeover: string;
+};
+
+export class DriverHandoffRequired extends Error {
+  constructor(readonly conflicts: DriverHandoff[]) {
+    super('原司机已不在本部门在用名单，请确认最后用车日');
+  }
+}
+
+// Only an earlier, open assignment outside the current roster may be closed here.
+// Derive every affected row again under the timeline lock, never from the submitted IDs.
+export function planDriverHandoffs(next: DriverTimeline, timelines: DriverTimeline[], drivers: DriverChoice[], input: unknown) {
+  const conflicts: DriverHandoff[] = [];
+  for (const prior of timelines) {
+    if (prior.driverKey === next.driverKey) continue;
+    for (const use of prior.uses) {
+      const incoming = sharedUse(use, next.uses);
+      if (!incoming) continue;
+      const active = drivers.find(d => d.key === prior.driverKey);
+      if (active || use.dateTo || !incoming.dateFrom || (use.dateFrom && use.dateFrom >= incoming.dateFrom)) {
+        throw new Error(`同一辆车的用车日期与 ${active?.name ?? prior.driverKey} 重叠（${use.dateFrom ?? '原始用车'} 至 ${use.dateTo ?? '未结束'}）`);
+      }
+      conflicts.push({driverKey:prior.driverKey, version:prior.version, vehicleId:use.vehicleId, dateFrom:use.dateFrom, takeover:incoming.dateFrom});
+    }
+  }
+  if (input === undefined && conflicts.length) throw new DriverHandoffRequired(conflicts);
+  const changes = input === undefined ? [] : input;
+  const stale = '用车记录已变化，请关闭后重新加载';
+  if (!Array.isArray(changes) || changes.length !== conflicts.length) throw new Error(stale);
+  return conflicts.map(c => {
+    const change = changes.find(item => item?.driverKey === c.driverKey && item.version === c.version &&
+      item.vehicleId === c.vehicleId && item.dateFrom === c.dateFrom && item.takeover === c.takeover);
+    if (!change) throw new Error(stale);
+    const end = workflowDate(change.dateTo);
+    if ((c.dateFrom && end < c.dateFrom) || end >= c.takeover) throw new Error('原司机最后用车日不能早于用车开始，且必须在接车日前');
+    const before = timelines.find(t => t.driverKey === c.driverKey)!;
+    const uses = before.uses.map(u => u.vehicleId === c.vehicleId && u.dateTo === null ? {...u,dateTo:end} : u);
+    if (hasSharedUse(uses, next.uses)) throw new Error(stale);
+    return {before, after:{driverKey:c.driverKey,version:c.version+1,uses}};
+  });
 }
 
 function vehicleOwners(vehicleId: string, range: VehicleRange, timelines: DriverTimeline[]) {

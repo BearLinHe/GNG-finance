@@ -3,7 +3,7 @@
 import { useTransport } from './transport-context';
 import { ArrowLeftRight, Banknote, CalendarDays, ChevronRight, FileText, Fuel, Plus, Save, ShieldCheck, Trash2, Truck, Wallet, Wrench } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import type { DriverAccountingResponse, DriverProfit, DriverTimeline, DriverUse } from '@/lib/oak-driver-accounting';
+import type { DriverAccountingResponse, DriverHandoff, DriverProfit, DriverTimeline, DriverUse } from '@/lib/oak-driver-accounting';
 import { DriverWeekSummary } from './transport-payops-work';
 import { IncomeDialog, incomeMoney, json } from './oak-income-controls';
 import styles from './oak-driver-accounting.module.css';
@@ -55,15 +55,31 @@ function RegisterVehicle({ driverKey, drivers, dateFrom, onClose, onSaved }: {
 
 function TimelineEditor({ data, name, dateFrom, onClose, onSaved }: { data: DriverAccountingResponse; name: string; dateFrom: string; onClose: () => void; onSaved: () => void }) {
   const { api } = useTransport();
-  const [uses, setUses] = useState<DriverUse[]>(data.timeline.uses);
+  const [uses, updateUses] = useState<DriverUse[]>(data.timeline.uses);
+  const [handoffs, setHandoffs] = useState<(DriverHandoff & {dateTo:string})[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  function setUses(change: (current: DriverUse[]) => DriverUse[]) {
+    setHandoffs([]);
+    setError('');
+    updateUses(change);
+  }
   const setUse = (index: number, fields: Partial<DriverUse>) => setUses(current => current.map((use, i) => i === index ? { ...use, ...fields } : use));
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true); setError('');
     try {
-      await json<DriverTimeline>(await fetch(`${api}driver-accounting`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...data.timeline, uses }) }));
+      const response = await fetch(`${api}driver-accounting`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...data.timeline, uses, handoffs: handoffs.length ? handoffs : undefined })
+      });
+      if (response.status === 409) {
+        const { conflicts } = await response.json() as {conflicts:DriverHandoff[]};
+        setHandoffs(conflicts.map(c => ({...c, dateTo:''})));
+        setBusy(false);
+        return;
+      }
+      await json<DriverTimeline>(response);
       onSaved();
     } catch (err) { setError((err as Error).message); setBusy(false); }
   }
@@ -72,6 +88,25 @@ function TimelineEditor({ data, name, dateFrom, onClose, onSaved }: { data: Driv
       <div className="oak-driver-use-body">
         {error ? <p className="error" role="alert">{error}</p> : null}
         <fieldset disabled={busy}>
+          {handoffs.map((item, i) => {
+            const truck = data.vehicles.find(v => v.id === item.vehicleId)?.vehicleNumber;
+            const latest = new Date(Date.parse(item.takeover) - 86400000).toISOString().slice(0,10);
+            const gap = (Date.parse(latest) - Date.parse(item.dateTo)) / 86400000;
+            return <div className={styles.handoff} key={item.driverKey}>
+              <div role="status">
+                <strong>{truck} 号车 · {item.driverKey}（已不在本部门在用名单）</strong>
+                <span>{item.dateFrom ?? '原始固定用车'} 至今 · {name} 于 {item.takeover} 接车</span>
+                {gap >= 0 && (!item.dateFrom || item.dateTo >= item.dateFrom) && <span>{gap ? `两次用车间隔 ${gap} 天` : '连续交接'}</span>}
+              </div>
+              <label>原司机最后用车日
+                <input type="date" autoFocus={i === 0} required min={item.dateFrom ?? undefined} max={latest}
+                  value={item.dateTo} onChange={event => {
+                    const dateTo = event.target.value;
+                    setHandoffs(current => current.map((row, index) => index === i ? {...row, dateTo} : row));
+                  }}/>
+              </label>
+            </div>;
+          })}
           {uses.map((use, i) => <div className="oak-driver-use-row" key={i}>
             <label>车号<select required value={use.vehicleId} onChange={event => setUse(i, { vehicleId: event.target.value })}><option value="">选择车号</option>{data.vehicles.map(vehicle => <option key={vehicle.id} value={vehicle.id}>{vehicle.vehicleNumber}</option>)}</select></label>
             <label>{use.dateFrom === null ? '用车开始（原始固定用车）' : '用车开始'}<input required={use.dateFrom !== null} type="date" value={use.dateFrom ?? ''} onChange={event => setUse(i, { dateFrom: event.target.value })}/></label>
@@ -82,7 +117,7 @@ function TimelineEditor({ data, name, dateFrom, onClose, onSaved }: { data: Driv
           <button type="button" className="button ghost" disabled={uses.length >= 60} onClick={() => setUses(current => [...current, { vehicleId: '', dateFrom: current.length ? '' : dateFrom, dateTo: null }])}><Plus size={15}/>添加用车</button>
         </fieldset>
       </div>
-      <footer className="oak-dialog-actions"><button type="button" className="button ghost" disabled={busy} onClick={onClose}>取消</button><button className="button primary" disabled={busy}><Save size={15}/>{busy ? '保存中…' : '保存换车记录'}</button></footer>
+      <footer className="oak-dialog-actions"><button type="button" className="button ghost" disabled={busy} onClick={onClose}>取消</button><button className="button primary" disabled={busy}><Save size={15}/>{busy ? '保存中…' : handoffs.length ? '确认交接并保存' : '保存换车记录'}</button></footer>
     </form>
   </IncomeDialog>;
 }

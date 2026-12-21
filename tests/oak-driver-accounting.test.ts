@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PoolClient } from 'pg';
 import { hasArchivedDriverWork, readActiveDriverLedger } from '../lib/active-driver-ledger';
-import { davidDriverKey, davidTimeline, davidTrialRange, driverDirectory, driverProfit, effectiveDriverTimelines, hasSharedUse, validateDriverUses } from '../lib/oak-driver-accounting';
+import { davidDriverKey, davidTimeline, davidTrialRange, driverDirectory, driverProfit, DriverHandoffRequired, effectiveDriverTimelines, hasSharedUse, planDriverHandoffs, validateDriverUses } from '../lib/oak-driver-accounting';
 import type { RepairDetails } from '../lib/oak-repair';
 import type { DriverTask } from '../lib/oak-driver-types';
 import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
@@ -22,6 +22,43 @@ const payroll = (dates: ReturnType<typeof date>, sheetName = 'David Gao', vehicl
 } });
 const repairStatus = {configured:true, available:true, matchedVehicleIds:vehicles.map(v=>v.id), warnings:[], message:'维修库可用'};
 const base = { range: davidTrialRange, timeline, timelines: [timeline], vehicles, tasks: [], amounts: [], sources: [], keyFor, repairStatus };
+
+const previous = { driverKey:'former', version:2, uses:[
+  { vehicleId:vehicle('77'), dateFrom:'2026-07-01', dateTo:'2026-07-31' },
+  { vehicleId:vehicle('907'), dateFrom:'2026-08-01', dateTo:null },
+] };
+const incoming = {driverKey:'current',version:1,uses:[{vehicleId:vehicle('907'),dateFrom:'2026-11-17',dateTo:null}]};
+const release = {driverKey:'former',version:2,vehicleId:vehicle('907'),dateFrom:'2026-08-01',takeover:'2026-11-17',dateTo:'2026-11-06'};
+
+test('an inactive driver needs an explicit release date, preserving previous use and the idle gap', () => {
+  const saved = structuredClone(previous);
+  assert.throws(() => planDriverHandoffs(incoming, [saved], [], undefined), error => {
+    assert.ok(error instanceof DriverHandoffRequired);
+    assert.deepEqual(error.conflicts, [{driverKey:'former',version:2,vehicleId:vehicle('907'),dateFrom:'2026-08-01',takeover:'2026-11-17'}]);
+    return true;
+  });
+  const [{before,after}] = planDriverHandoffs(incoming, [saved], [], [release]);
+  assert.deepEqual(saved, previous);
+  assert.deepEqual(before, previous);
+  assert.deepEqual(after, {...previous,version:3,uses:[previous.uses[0],{...previous.uses[1],dateTo:'2026-11-06'}]});
+  assert.deepEqual(planDriverHandoffs(incoming, [after], [], undefined), []);
+  assert.equal(hasSharedUse(after.uses,incoming.uses),false);
+});
+
+test('a handoff cannot change an active driver, a closed period or a newer timeline', () => {
+  assert.throws(() => planDriverHandoffs(incoming,[previous],[{key:'former',name:'prior'}],[release]),/重叠/);
+  const closed = {...previous,uses:[{...previous.uses[1],dateTo:'2026-11-20'}]};
+  assert.throws(() => planDriverHandoffs(incoming,[closed],[],[release]),/重叠/);
+  assert.throws(() => planDriverHandoffs(incoming,[{...previous,version:3}],[],[release]),/变化/);
+  assert.throws(() => planDriverHandoffs(incoming,[],[],[release]),/变化/);
+  assert.throws(() => planDriverHandoffs(incoming,[previous],[],[{...release,vehicleId:vehicle('77')}]),/变化/);
+  assert.throws(() => planDriverHandoffs(incoming,[previous],[],[{...release,takeover:'2026-11-18'}]),/变化/);
+  for (const dateTo of ['', '2026-11-31','2026-07-31','2026-11-17']) {
+    assert.throws(() => planDriverHandoffs(incoming,[previous],[],[{...release,dateTo}]),/日期无效|最后用车日/);
+  }
+  const [change] = planDriverHandoffs(incoming,[previous],[],[{...release,dateTo:'2026-11-16'}]);
+  assert.equal(change.after.uses[1].dateTo,'2026-11-16');
+});
 
 test('archived Excel work cannot reappear as David trial revenue or create missing payroll work', async () => {
   const client = {query:async (sql:string, args:unknown[]) => {
