@@ -14,7 +14,10 @@ function failure(error: unknown) {
 }
 
 export async function GET(request: Request) {
-  try { return NextResponse.json(await readDriverAccounting(new URL(request.url).searchParams)); }
+  try {
+    const data = await readDriverAccounting(new URL(request.url).searchParams, undefined, request);
+    return NextResponse.json(data, { headers: { 'Cache-Control':'private, no-store', 'Cross-Origin-Resource-Policy':'same-origin' } });
+  }
   catch (error) { return failure(error); }
 }
 

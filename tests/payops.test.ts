@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Pool } from 'pg';
 import { driverProfit, driverDirectory, payopsDriverDirectory, type DriverTimeline } from '../lib/oak-driver-accounting';
 import { payopsAmount, payopsEligible, payopsTotal, type PayopsStatement } from '../lib/payops';
-import { departmentCodes, readPayops, readPayopsDrivers } from '../lib/payops-db';
+import { departmentCodes, readConfirmedPayroll, readPayops, readPayrollPage, readPayopsDrivers } from '../lib/payops-db';
 import { checkPayrollAccess, payopsConfigured, PayopsError } from '../lib/payops-access';
 import { readDriverWorkScope, readPayopsWork } from '../lib/payops-work-db';
 import { runSavTransport, transportSite } from '../lib/transport-db';
@@ -231,5 +231,65 @@ test('payroll always requires protected access, even if the request claims to be
     const count = calls.length;
     await assert.rejects(checkPayrollAccess(request('other.example.com'), 'SAV'), {status:403});
     assert.equal(calls.length, count);
+  } finally { process.env = before; }
+});
+
+test('the payroll tab reads source statements without local approval; an open alias gets only weekly counts', async t => {
+  const before = process.env;
+  const deployment = 'finance-test.vercel.app', alias = 'finance.example.com';
+  process.env = { NODE_ENV:'production', VERCEL:'1', VERCEL_URL:deployment,
+    VERCEL_PROJECT_PRODUCTION_URL:alias, PAYOPS_DATABASE_URL:'postgresql://localhost/test' };
+  const request = (host:string) => new Request('https://' + host, {headers:{host}});
+  t.mock.method(globalThis, 'fetch', async (url:string) => new URL(url).host === deployment
+    ? Response.redirect('https://vercel.com/sso-api?test=1') : new Response());
+  const weeks = [{...range, DRAFT:1, REVIEWED:0, VERIFIED:0, DONE:1}];
+  const queries:string[] = [];
+  const departments:string[] = [];
+  let extra = 9;
+  t.mock.method(Pool.prototype, 'connect', async () => ({
+    query: async (sql:string, args:unknown[]) => {
+      queries.push(sql);
+      if (sql === 'show transaction_read_only') return {rows:[{transaction_read_only:'on'}]};
+      if (sql.includes('ops.departments')) {
+        const code = (args[0] as string[])[0];
+        return {rowCount:1,rows:[{id:code,code}]};
+      }
+      if (sql.includes('pay.payroll_statements')) {
+        assert.match(sql,/d\.department_id=\$1/);
+        departments.push(args[0] as string);
+        if (sql.includes('count(*)')) {
+          assert.doesNotMatch(sql,/full_name|total_|trucks|s\.id/);
+          return {rows:weeks};
+        }
+        if (sql.includes('select distinct')) return {rows:[range]};
+        assert.deepEqual(args.slice(1),[range.dateFrom,range.dateTo]);
+        return {rows:[{...sheet,extra},{...sheet,id:'3',driverId:'4',status:'DRAFT'}]};
+      }
+      return {rows:[]};
+    },release:()=>{}
+  }));
+  try {
+    for (const site of ['OAK','SAV'] as const) {
+      const progress = await readPayrollPage(site,request(alias),null);
+      assert.deepEqual(progress, {weeks,workspace:'https://'+deployment+'/?module='+site.toLowerCase()+'-transport&oakView=labor&payops=1'});
+      assert.deepEqual(departments.splice(0),[site]);
+      for (extra of [9,11]) {
+        const page = await readPayrollPage(site, request(deployment),range.dateFrom);
+        assert.ok('statements' in page);
+        assert.equal(page.statements[0].amount,extra===9 ? 158.03 : 160.03);
+        assert.deepEqual(page.statements.map(s=>s.status),['DONE','DRAFT']);
+        assert.deepEqual(departments.splice(0),[site,site]);
+      }
+      assert.deepEqual(await readConfirmedPayroll(site,request(alias),range),[]);
+      assert.deepEqual(departments,[]);
+      const wages = await readConfirmedPayroll(site,request(deployment),range);
+      assert.deepEqual(wages.map(w => w.driverId),[sheet.driverId]);
+      assert.equal(driverProfit({...input,site,payops:wages[0]}).labor.amount,160.03);
+      assert.deepEqual(await readConfirmedPayroll(site,request(deployment),{...range,dateTo:'2026-12-10'}),[]);
+      assert.deepEqual(departments.splice(0),[site,site,site,site]);
+    }
+    assert.equal(queries.filter(q=>q==='begin isolation level repeatable read read only').length,10);
+    assert.equal(queries.filter(q=>q==='rollback').length,10);
+    assert.ok(queries.every(q=>!/(insert|update|delete|commit)\b/i.test(q)));
   } finally { process.env = before; }
 });

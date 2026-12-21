@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { transportSite } from '@/lib/transport-db';
-import { readPayops } from '@/lib/payops-db';
+import { readPayops, readPayrollPage } from '@/lib/payops-db';
 import { readPayopsWork } from '@/lib/payops-work-db';
 import { payopsConfigured, PayopsError } from '@/lib/payops-access';
 import { payopsEligible } from '@/lib/payops';
@@ -21,8 +21,11 @@ export async function GET(request: Request) {
       if (params.has('preview')) throw new PayopsError('每周工单不支持工资试算');
       return NextResponse.json(await readPayopsWork(params.get('period')), { headers });
     }
-    const data = await readPayops(transportSite(), request, params.get('period'));
     const id = params.get('preview');
+    if (!id && params.get('view') === 'payroll') {
+      return NextResponse.json(await readPayrollPage(transportSite(), request, params.get('period')), { headers });
+    }
+    const data = await readPayops(transportSite(), request, params.get('period'));
     if (id) {
       const sheet = data.statements.find(record => record.id === id);
       if (!sheet || !payopsEligible(sheet)) throw new PayopsError('仅可试算司机已确认且没有后续修改的工资单', 409);

@@ -16,6 +16,7 @@ import type { PeriodProfit } from "@/lib/oak-period-profit";
 import OakDriverAccounting from './oak-driver-accounting';
 import { isVehicleAccountingView, type VehicleAccountingView } from "@/lib/oak-vehicle-accounting";
 import OakVehicleAmounts,{type AmountSelection,type VehicleAmountsHandle} from "./oak-vehicle-amounts";
+import TransportPayroll from "./transport-payops";
 import type { VehicleAmountCategory } from "@/lib/oak-vehicle-amounts";
 import type {OakWorkspaceView} from "@/lib/workspace-navigation";
 import OakVehicleIncome from './oak-vehicle-income';
@@ -347,7 +348,8 @@ export default function TransportAccounting({initialView='vehicles',onViewChange
       </div>
       <div className="oak-accounting-view" hidden={workspaceView!=="vehicles"}><OakDriverAccounting active={workspaceView==="vehicles"}/></div>
       {workspaceView==='income'?<OakVehicleIncome key={`income-${amountSelection?.vehicleId||''}-${amountSelection?.dateFrom||''}-${amountSelection?.dateTo||''}`} ref={amountsRef} selection={amountSelection} onDirtyChange={setAmountsDirty}/>:null}
-      {(isVehicleAccountingView(workspaceView)&&workspaceView!=="vehicles"&&workspaceView!=='income')||workspaceView==='other'?<OakVehicleAmounts ref={amountsRef} key={`${workspaceView}:${amountSelection?.vehicleId||''}:${amountSelection?.dateFrom||''}:${amountSelection?.dateTo||''}`} category={workspaceView as VehicleAmountCategory} selection={amountSelection} onDirtyChange={setAmountsDirty}/>:null}
+      {workspaceView==='labor' ? <TransportPayroll key={site} historyRef={amountsRef} onDirtyChange={setAmountsDirty}/> :
+        (isVehicleAccountingView(workspaceView)&&workspaceView!=="vehicles"&&workspaceView!=='income')||workspaceView==='other'?<OakVehicleAmounts ref={amountsRef} key={`${workspaceView}:${amountSelection?.vehicleId||''}:${amountSelection?.dateFrom||''}:${amountSelection?.dateTo||''}`} category={workspaceView as VehicleAmountCategory} selection={amountSelection} onDirtyChange={setAmountsDirty}/>:null}
       {workspaceView === "rules" ? <OakIncomeRules onChange={() => setReload(value => value + 1)} /> : null}
       {workspaceView === "settlements" ? <OakWeeklySettlements initialDate={dateFrom || selectedBatch?.dateFrom || ""} drivers={data.drivers} subjects={data.subjects} /> : null}
       <div className="oak-income-activities" hidden={workspaceView !== "activities" && workspaceView !== "jobs"}>

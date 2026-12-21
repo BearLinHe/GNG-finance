@@ -48,6 +48,9 @@ export type PayopsReport = {
   preview?: { id: string; profit: DriverProfit };
 };
 
+export type PayopsWeekStatus = VehicleRange & Record<keyof typeof payopsStatuses, number>;
+export type PayopsPayrollPage = PayopsReport | { weeks: PayopsWeekStatus[]; workspace?: string };
+
 export function payopsTotal(values: number[]) {
   return values.reduce((sum, value) => sum + Math.round(value * 100), 0) / 100;
 }

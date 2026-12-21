@@ -12,7 +12,7 @@ import { isArchivedIncomeWage } from './oak-vehicle-income';
 import type { OakVehicle } from './oak-vehicles';
 import { isSavTransport, transportSite, transportTimeZone, withTransportClient } from './transport-db';
 import type { PayopsStatement } from './payops';
-import { readPayopsDrivers } from './payops-db';
+import { readConfirmedPayroll, readPayopsDrivers } from './payops-db';
 import { readDriverWorkScope, readWorkPrices } from './payops-work-db';
 import { postingExemption, weeklyDriverWork, withPostedWork } from './payops-work';
 
@@ -23,7 +23,7 @@ export async function getTimelines(client: PoolClient, vehicles: OakVehicle[]): 
   return isSavTransport() ? timelines : effectiveDriverTimelines(timelines, vehicles);
 }
 
-export async function readDriverAccounting(params: URLSearchParams, preview?: { sheet: PayopsStatement; week: PayopsStatement[] }): Promise<DriverAccountingResponse> {
+export async function readDriverAccounting(params: URLSearchParams, preview?: { sheet: PayopsStatement; week: PayopsStatement[] }, request?: Request): Promise<DriverAccountingResponse> {
   const sav = isSavTransport();
   let requestedRange: VehicleRange | undefined;
   if (params.has('dateFrom') || params.has('dateTo')) {
@@ -34,6 +34,8 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
   const { roster, periods, legs } = preview ? { roster: preview.week, periods: [], legs: [] } : await readDriverWorkScope(requestedRange);
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: transportTimeZone() }).format(new Date());
   const range = requestedRange ?? periods[0] ?? { dateFrom: today, dateTo: today };
+  const exactWeek = periods.some(p => p.dateFrom === range.dateFrom && p.dateTo === range.dateTo);
+  const payroll = request && exactWeek ? await readConfirmedPayroll(transportSite(), request, range) : [];
   return withTransportClient(async client => {
     const vehicles = await getVehicles(client);
     const site = transportSite();
@@ -53,7 +55,6 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     const live = weekLegs.length
       ? weeklyDriverWork(legs, site, rules, vehicles, [], await readWorkPrices(client, weekLegs), {onlyDriverId:postedDriverId})
       : [];
-    const exactWeek = periods.some(p => p.dateFrom === range.dateFrom && p.dateTo === range.dateTo);
     const weekWork = exactWeek ? withPostedWork(live, postings.filter(p => p.snapshot.id === postedDriverId))[0] ?? null : null;
     const archivedWork = await hasArchivedDriverWork(client, range, excludedImportIds, keyFor, driverKey);
     const activeWork = tasks.some(task => task.postedWork ? task.postedWork.driverId === postedDriverId : keyFor(task.driverName) === driverKey);
@@ -83,7 +84,8 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     }
     const repair = await repairPromise;
     const invoices = repair.records.filter(r => r.dateFrom <= range.dateTo && r.dateTo >= range.dateFrom);
-    const profit = driverProfit({ site: transportSite(), payops: preview?.sheet, postedDriverId, archivedWork, range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, mileage });
+    const payops = preview?.sheet ?? payroll.find(s => s.driverId === postedDriverId);
+    const profit = driverProfit({ site, payops, postedDriverId, archivedWork, range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, mileage });
     return { range, periods, drivers, activeWork, archivedWork, weekWork, vehicles: vehicles.filter(vehicle => vehicle.vehicleNumber).map(({ id, vehicleNumber }) => ({ id, vehicleNumber })), timeline, profit };
   }, 'begin isolation level repeatable read read only', { initOak: false });
 }

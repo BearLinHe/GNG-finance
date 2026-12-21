@@ -1,6 +1,6 @@
 import { Pool, type PoolClient } from 'pg';
 import { checkPayrollAccess, payopsConfigured, PayopsError } from './payops-access';
-import { payopsAmount, payopsStatuses, type PayopsReport, type PayopsStatement } from './payops';
+import { payopsAmount, payopsEligible, payopsStatuses, type PayopsPayrollPage, type PayopsReport, type PayopsStatement, type PayopsWeekStatus } from './payops';
 import type { VehicleRange } from './oak-vehicle-accounting';
 
 type Site = 'OAK' | 'SAV';
@@ -85,6 +85,37 @@ export async function readPayops(site: Site, request: Request, start: string | n
   // Gate the payroll query itself, regardless of the URL's view or preview parameters.
   await checkPayrollAccess(request, site);
   return withPayopsRead(site, start, queryReport);
+}
+
+export async function readConfirmedPayroll(site: Site, request: Request, range: VehicleRange) {
+  try {
+    const {statements} = await readPayops(site, request, range.dateFrom);
+    return statements.filter(s => payopsEligible(s) && s.dateFrom === range.dateFrom && s.dateTo === range.dateTo);
+  } catch (error) {
+    // Work weeks may not have payroll yet. Never send salary via an unprotected P&L.
+    if (error instanceof PayopsError && [403,404].includes(error.status)) return [];
+    throw error;
+  }
+}
+
+export async function readPayrollPage(site: Site, request: Request, start: string | null): Promise<PayopsPayrollPage> {
+  try {
+    return await readPayops(site, request, start);
+  } catch (error) {
+    if (!(error instanceof PayopsError) || error.status !== 403) throw error;
+    // The public workspace can show progress, never names, identifiers or wages.
+    return withPayopsRead(site, start, async (client, dept) => {
+      const { rows } = await client.query<PayopsWeekStatus>(`
+        select s.period_start::text as "dateFrom", s.period_end::text as "dateTo",
+          count(*) filter (where s.status='DRAFT')::int as "DRAFT",
+          count(*) filter (where s.status='REVIEWED')::int as "REVIEWED",
+          count(*) filter (where s.status='VERIFIED')::int as "VERIFIED",
+          count(*) filter (where s.status='DONE')::int as "DONE"
+        from pay.payroll_statements s join ops.drivers d on d.id=s.driver_id
+        where d.department_id=$1 group by s.period_start, s.period_end order by 1, 2`, [dept.id]);
+      return { weeks: rows, workspace: error.workspace };
+    });
+  }
 }
 
 export async function queryPayopsDrivers(client: PoolClient, dept: Department) {
