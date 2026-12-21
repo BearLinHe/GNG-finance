@@ -113,7 +113,7 @@ export async function readPayrollPage(site: Site, request: Request, start: strin
           count(*) filter (where s.status='DONE')::int as "DONE"
         from pay.payroll_statements s join ops.drivers d on d.id=s.driver_id
         where d.department_id=$1 group by s.period_start, s.period_end order by 1, 2`, [dept.id]);
-      return { weeks: rows, workspace: error.workspace };
+      return { weeks: rows };
     });
   }
 }

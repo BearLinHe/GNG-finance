@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ClipboardList, Download, ExternalLink, History, LockKeyhole, RefreshCw, X } from 'lucide-react';
+import { ChevronDown, ClipboardList, Download, ExternalLink, History, RefreshCw, X } from 'lucide-react';
+import PayrollDevice from './payroll-device';
 import { payopsEligible, payopsStatuses, payopsTotal, type PayopsPayrollPage, type PayopsReport, type PayopsStatement, type PayopsWeekStatus } from '@/lib/payops';
 import { IncomeDialog, incomeMoney, json } from './oak-income-controls';
 import OakVehicleAmounts, { type VehicleAmountsHandle } from './oak-vehicle-amounts';
@@ -43,12 +44,11 @@ function exportPayroll(site: string, start: string, rows: PayopsStatement[]) {
   URL.revokeObjectURL(url);
 }
 
-function PayrollProgress({weeks, workspace}: {weeks: PayopsWeekStatus[]; workspace?: string}) {
+function PayrollProgress({weeks, refresh}: {weeks: PayopsWeekStatus[]; refresh:()=>void}) {
   return <>
     <div className={styles.totals}>
       <span>PayOps 工资周期 <b>{weeks.length} 期</b></span>
-      {workspace && <a className={styles.link} href={workspace} rel="noreferrer" target="_blank">
-        <LockKeyhole size={14}/>查看工资金额 <ExternalLink size={13}/></a>}
+      <PayrollDevice refresh={refresh}/>
     </div>
     <div className={styles.progress}>
       <table aria-label="PayOps 工资进度">
@@ -134,7 +134,7 @@ export default function TransportPayroll({historyRef, onDirtyChange}: {
     </IncomeDialog>,document.body)}
     {error && <div role="alert" className="error">{error}</div>}
     {busy && !page && <p role="status">正在读取 PayOps 工资单…</p>}
-    {page && 'weeks' in page && <PayrollProgress {...page}/>}
+    {page && 'weeks' in page && <PayrollProgress weeks={page.weeks} refresh={()=>void read()}/>}
     {report && <>
       <div className={styles.toolbar}>
         <select aria-label="PayOps 工资周期" disabled={busy} value={start} onChange={e=>void read(e.target.value)}>

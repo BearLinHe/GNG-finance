@@ -38,7 +38,6 @@ export async function GET(request: Request) {
     const status = error instanceof PayopsError ? error.status : error instanceof IncomeInputError ? 409 : 502;
     const message = error instanceof PayopsError || error instanceof IncomeInputError ? error.message :
       work ? '读取每周工单或收入标准失败，请检查数据源和只读权限' : '工资核算读取失败，请检查数据源和只读权限';
-    const workspace = error instanceof PayopsError ? error.workspace : undefined;
-    return NextResponse.json({ error: message, workspace }, { status, headers });
+    return NextResponse.json({ error: message }, { status, headers });
   }
 }

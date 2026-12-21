@@ -25,7 +25,14 @@
 .summary > tbody > tr[data-open=true] { background:#eff6ff; }
 .summary > tbody > tr[data-open=false]:hover { background:#f7faff; }
 .summary > tbody > tr > td:not([colspan]) { white-space:normal; overflow-wrap:anywhere; }
-.summary > tbody > tr > td:nth-child(3) { white-space:normal; line-height:1.65; width:28%; }
+.summary > tbody > tr > td:nth-child(3) { white-space:normal; line-height:1.65; width:21%; }
+.summary > :is(thead,tbody) > tr > :is(:nth-child(7),:nth-child(8)) { text-align:right; }
+.summary .wage b { color:#9a501c; }
+.summary b { white-space:nowrap; }
+@media(min-width:761px) {
+  .panel .summary { min-width:1000px; }
+  .summary > tbody > tr > td:is(:nth-child(6),:nth-child(7),:nth-child(8)) { min-width:104px; }
+}
 .summary > :is(thead,tbody) > tr > :is(td,th):is(:nth-child(4),:nth-child(6)),.details :is(td,th):is(:nth-child(5),:nth-child(6)) { text-align:right; }
 .summary button { display:inline-flex; align-items:center; max-width:100%; gap:6px; border:0; padding:5px 0; background:none; color:var(--text); font:inherit; font-weight:600; text-align:left; cursor:pointer; }
 .summary button:hover { color:var(--blue); }
@@ -57,8 +64,16 @@
   .summary > :is(thead,tbody) > tr { display:grid; grid-template-columns:26% 41% 33%; }
   .summary > tbody > tr > td:nth-child(3) { width:auto; }
   .summary .expanded { grid-column:1/-1; }
-  .summary .post { grid-column:1/-1; text-align:right; padding-block:0 5px; }
-  .summary > thead > tr > th:last-child { display:none; }
+  .summary .post { grid-area:2/1; align-self:center; padding:5px 3px; }
+  .summary .post button { gap:2px; }
+  .summary .wage { grid-area:2/2; }
+  .summary .balance { grid-area:2/3; }
+  .summary .wage::before,.summary .balance::before { display:block; font-size:11px; color:var(--muted); margin-bottom:3px; }
+  .summary .wage::before { content:'司机工资'; }
+  .summary .balance::before { content:'收入减工资'; }
+  .summary > thead > tr > th:nth-child(n+7) { display:none; }
+  .summary > tbody > tr[data-open] { border-bottom:1px solid var(--line); }
+  .summary > tbody > tr[data-open] > td.post { border-bottom:0; }
   .summary > tbody > tr[data-open] > td:not(.post) { border-bottom:0; }
   .summary > :is(thead,tbody) > tr > :is(:nth-child(2),:nth-child(4),:nth-child(5)) { display:none; }
   .details thead { display:none; }

@@ -2,9 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Pool } from 'pg';
 import { driverProfit, driverDirectory, payopsDriverDirectory, type DriverTimeline } from '../lib/oak-driver-accounting';
-import { payopsAmount, payopsEligible, payopsTotal, type PayopsStatement } from '../lib/payops';
+import { payopsAmount, payopsEligible, payopsTotal, workWeekWages, incomeAfterWages, type PayopsStatement } from '../lib/payops';
+import { weeklyDriverWork } from '../lib/payops-work';
+import { identifyPayrollDevice, payrollCookie } from '../lib/payroll-device';
 import { departmentCodes, readConfirmedPayroll, readPayops, readPayrollPage, readPayopsDrivers } from '../lib/payops-db';
-import { checkPayrollAccess, payopsConfigured, PayopsError } from '../lib/payops-access';
+import { checkPayrollAccess, payopsConfigured } from '../lib/payops-access';
 import { readDriverWorkScope, readPayopsWork } from '../lib/payops-work-db';
 import { runSavTransport, transportSite } from '../lib/transport-db';
 import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
@@ -217,12 +219,10 @@ test('payroll always requires protected access, even if the request claims to be
   try {
     for (const site of ['OAK','SAV'] as const) {
       protectedSite = false;
-      await assert.rejects(readPayops(site, request(alias), null), (e:unknown) => e instanceof PayopsError &&
-        e.status === 403 && e.workspace === `https://${deployment}/?module=${site.toLowerCase()}-transport&oakView=labor&payops=1`);
+      await assert.rejects(readPayops(site, request(alias), null), {status:403});
       const work = new Request('https://' + alias + '/?view=work', {headers:{host:alias}});
-      await assert.rejects(readPayops(site, work, null), (e:unknown) => e instanceof PayopsError &&
-        e.status === 403 && e.workspace === `https://${deployment}/?module=${site.toLowerCase()}-transport&oakView=labor&payops=1`);
-      await assert.rejects(checkPayrollAccess(request(deployment), site), {status:403, workspace:undefined});
+      await assert.rejects(readPayops(site, work, null), {status:403});
+      await assert.rejects(checkPayrollAccess(request(deployment), site), {status:403});
       protectedSite = true;
       await checkPayrollAccess(request(deployment), site);
       const path = site === 'OAK' ? 'oak-payops' : 'sav-transport/payops';
@@ -232,6 +232,59 @@ test('payroll always requires protected access, even if the request claims to be
     await assert.rejects(checkPayrollAccess(request('other.example.com'), 'SAV'), {status:403});
     assert.equal(calls.length, count);
   } finally { process.env = before; }
+});
+
+test('production payroll is limited to approved browser cookies and does not redirect to a deployment', async t => {
+  const before = process.env;
+  process.env = {NODE_ENV:'production', VERCEL:'1', VERCEL_ENV:'production', SYSTEM_DATABASE_URL:'postgresql://localhost/test'};
+  const host = 'gng-finance.vercel.app';
+  const request = (token='',site='same-origin') => new Request('https://'+host+'/api/payroll-device', {
+    method:'POST',headers:{host,origin:'https://'+host,'sec-fetch-site':site,cookie:payrollCookie+'='+token}
+  });
+  const allowed = new Set<string>();
+  const probe = t.mock.method(globalThis,'fetch',async()=>new Response());
+  t.mock.method(Pool.prototype,'connect',async()=>({
+    query:async(sql:string,args:string[])=>{
+      if (sql.startsWith('set statement_timeout')) return {};
+      assert.match(sql,/select 1 from public.finance_payroll_devices/);
+      assert.match(sql,/expires_at>now\(\)/);
+      return {rowCount:allowed.has(args[0])?1:0};
+    },release:()=>{}
+  }));
+  try {
+    assert.equal(identifyPayrollDevice(request('','cross-site')),null);
+    const device = identifyPayrollDevice(request())!;
+    assert.match(device.id,/^[0-9a-f]{32}$/);
+    assert.deepEqual(identifyPayrollDevice(request(device.token)),device);
+    await assert.rejects(checkPayrollAccess(request(device.token),'OAK'),{status:403});
+    allowed.add(device.id);
+    await checkPayrollAccess(request(device.token),'OAK');
+    await checkPayrollAccess(request(device.token),'SAV');
+    await assert.rejects(checkPayrollAccess(request(device.id),'OAK'),{status:403});
+    await assert.rejects(checkPayrollAccess(request(device.token,'cross-site'),'OAK'),{status:403});
+    await assert.rejects(checkPayrollAccess(request(identifyPayrollDevice(request())!.token),'SAV'),{status:403});
+    allowed.clear();
+    await assert.rejects(checkPayrollAccess(request(device.token),'OAK'),{status:403});
+    assert.equal(probe.mock.callCount(),0);
+  } finally {process.env=before;}
+});
+
+test('weekly work compares exact driver wages once, with no cross-week or shared-truck substitution',()=>{
+  const other = {...sheet,driverId:'3',amount:0};
+  const wages = workWeekWages(range,[sheet,other,{...sheet,dateTo:'2026-12-12'}]);
+  assert.equal(wages.get('3')?.amount,0);
+  assert.equal(wages.get(sheet.driverId)?.amount,158.03);
+  assert.equal(workWeekWages(range,[sheet,sheet]).get(sheet.driverId),null);
+  const [work] = weeklyDriverWork([{id:'11',driverId:sheet.driverId,name:sheet.name,date:range.dateFrom,
+    truck:sheet.trucks,operation:'CNTRPU',label:'提柜',reference:'ABCU1234567',from:'PORT',to:'HW',miles:20,deferred:false}],
+    'OAK',[{id:1,workLabel:'提柜',name:'提柜',amount:250,billingBasis:'segment',active:true,fromLocation:null,
+      toLocation:null,validFrom:null,validTo:null}],[]);
+  assert.equal(incomeAfterWages(work,wages.get(work.id)),91.97);
+  assert.equal(incomeAfterWages(work,other),null);
+  assert.equal(incomeAfterWages(work,undefined),null);
+  assert.equal(incomeAfterWages({...work,postingExempt:'无需核算'},sheet),null);
+  assert.equal(incomeAfterWages({...work,income:{...work.income,pendingCount:1}},sheet),null);
+  assert.equal(work.income.amount,250);
 });
 
 test('the payroll tab reads source statements without local approval; an open alias gets only weekly counts', async t => {
@@ -271,7 +324,7 @@ test('the payroll tab reads source statements without local approval; an open al
   try {
     for (const site of ['OAK','SAV'] as const) {
       const progress = await readPayrollPage(site,request(alias),null);
-      assert.deepEqual(progress, {weeks,workspace:'https://'+deployment+'/?module='+site.toLowerCase()+'-transport&oakView=labor&payops=1'});
+      assert.deepEqual(progress, {weeks});
       assert.deepEqual(departments.splice(0),[site]);
       for (extra of [9,11]) {
         const page = await readPayrollPage(site, request(deployment),range.dateFrom);

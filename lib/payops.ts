@@ -49,7 +49,23 @@ export type PayopsReport = {
 };
 
 export type PayopsWeekStatus = VehicleRange & Record<keyof typeof payopsStatuses, number>;
-export type PayopsPayrollPage = PayopsReport | { weeks: PayopsWeekStatus[]; workspace?: string };
+export type PayopsPayrollPage = PayopsReport | { weeks: PayopsWeekStatus[] };
+
+export function workWeekWages(period: VehicleRange, statements: PayopsStatement[]) {
+  const byDriver = new Map<string, PayopsStatement | null>();
+  for (const row of statements) {
+    if (row.dateFrom !== period.dateFrom || row.dateTo !== period.dateTo) continue;
+    // Never guess between duplicate statements or match by a shared truck.
+    byDriver.set(row.driverId, byDriver.has(row.driverId) ? null : row);
+  }
+  return byDriver;
+}
+
+export function incomeAfterWages(driver: DriverWork, wage?: PayopsStatement | null) {
+  if (!wage || wage.driverId !== driver.id || !Number.isFinite(wage.amount) ||
+      !Number.isFinite(driver.income.amount) || !['priced','posted'].includes(workPostingStatus(driver))) return null;
+  return payopsTotal([driver.income.amount, -wage.amount]);
+}
 
 export function payopsTotal(values: number[]) {
   return values.reduce((sum, value) => sum + Math.round(value * 100), 0) / 100;

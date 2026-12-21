@@ -2,7 +2,8 @@
 
 import { Fragment, useEffect, useState } from 'react';
 import { Check, ChevronDown, Pencil, Plus, RefreshCw, RotateCcw, Save, Settings2 } from 'lucide-react';
-import { payopsTotal, workPendingCount, workPostingStatus } from '@/lib/payops';
+import { incomeAfterWages, payopsEligible, payopsStatuses, payopsTotal, workPendingCount, workPostingStatus, workWeekWages, type PayopsReport } from '@/lib/payops';
+import PayrollDevice from './payroll-device';
 import type { DriverWork, WorkLine, WorkReport } from '@/lib/payops-work';
 import { IncomeDialog, OakIncomeRules, incomeMoney, json } from './oak-income-controls';
 import { useTransport } from './transport-context';
@@ -96,11 +97,53 @@ export function DriverWeekSummary({ driver }: { driver: DriverWork }) {
   </details>;
 }
 
+type WeeklyWages = ReturnType<typeof workWeekWages> | '未授权' | '读取失败' | '读取中';
+
+function useWeeklyWages(api:string, report?:WorkReport) {
+  const [revision, refresh] = useState(0);
+  const [result,setResult] = useState<{report:WorkReport; wages:WeeklyWages}>();
+  useEffect(() => {
+    if (!report?.period) return;
+    const {period} = report;
+    const controller = new AbortController();
+    const {signal} = controller;
+    // Keep salary data out of the public work API, price snapshots and postings.
+    async function load():Promise<WeeklyWages> {
+      const response = await fetch(api+'payops?'+new URLSearchParams({period:period.dateFrom}),
+        {signal,cache:'no-store',redirect:'error'});
+      if (response.status === 403 || response.status === 401) return '未授权';
+      if (response.status === 404) return new Map();
+      const data = await json<PayopsReport>(response);
+      return workWeekWages(period,data.statements);
+    }
+    void load().then(wages=>{if (!signal.aborted) setResult({report,wages});})
+      .catch(()=>{if (!signal.aborted) setResult({report,wages:'读取失败'});});
+    return ()=>controller.abort();
+  },[api,report,revision]);
+  return {wages:result && result.report===report ? result.wages : '读取中' as const, reload:()=>refresh(v=>v+1)};
+}
+
+function WageCells({driver,wages}:{driver:DriverWork; wages:WeeklyWages}) {
+  const wage = typeof wages === 'string' ? undefined : wages.get(driver.id);
+  const balance = incomeAfterWages(driver,wage);
+  return <>
+    <td className={styles.wage}>{wage ? <>
+      <b>{incomeMoney(wage.amount)}</b>
+      <small>{payopsStatuses[wage.status]}{wage.changed && ' · 有修改'}</small>
+    </> : <small>{typeof wages === 'string' ? wages : wage === null ? '工资单重复' : '暂无工资单'}</small>}</td>
+    <td className={styles.balance}>{balance != null && wage ? <>
+      <b className={balance < 0 ? styles.pending : styles.amount}>{incomeMoney(balance)}</b>
+      {(!driver.confirmedAt || !payopsEligible(wage)) && <small>试算</small>}
+    </> : '—'}</td>
+  </>;
+}
+
 export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>void; initialWeek?:string}) {
   const { api, site } = useTransport();
   const [week, setWeek] = useState(initialWeek);
   const [revision, refresh] = useState(0);
   const [report, setReport] = useState<WorkReport>();
+  const {wages, reload} = useWeeklyWages(api,report);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -138,10 +181,14 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
   const pending = rows.reduce((sum,d) => sum + d.pending,0);
   const estimates = rows.filter(d => !d.confirmedAt && d.income.pricedCount);
   const posted = rows.filter(d => d.confirmedAt);
+  const amounts = typeof wages === 'string' ? [] : rows.flatMap(d => {
+    const wage = wages.get(d.id);
+    return wage ? [wage.amount] : [];
+  });
   const freight = new Map(rows.map(d => [d.id, d.lines.reduce((n,l)=>n+(l.freight?.cents ?? 0),0)]));
   const freightTotal = [...freight.values()].reduce((a,b)=>a+b,0);
-  return <><IncomeDialog title={site+' · PayOps 每周工单与作业收入'} wide busy={false} onClose={close}>
-    <div className={styles.panel} aria-busy={loading}>
+  return <><IncomeDialog title={site+' · PayOps 每周工单与收支'} wide busy={false} onClose={close}>
+    <div className={styles.panel} data-weekly-work aria-busy={loading}>
       <div className={styles.toolbar}>
         <select aria-label="出车工作周" disabled={loading || !report?.periods.length}
           value={week || report?.period?.dateFrom || ''} onChange={e=>{setExpanded('');setWeek(e.target.value);}}>
@@ -167,11 +214,14 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
           <span>未入账试算 <b>{estimates.length ? incomeMoney(payopsTotal(estimates.map(d=>d.income.amount))) : pending ? '待计价' : '—'}</b></span>
           <span>已入账 <b className={styles.amount}>{posted.length ? incomeMoney(payopsTotal(posted.map(d=>d.income.amount))) : '—'}</b></span>
           </>}
+          {wages === '未授权' ? <PayrollDevice refresh={reload}/> :
+            <span>应发工资{amounts.length !== rows.length && typeof wages !== 'string' && `（${amounts.length}/${rows.length} 人）`}
+              <b>{typeof wages === 'string' ? wages : amounts.length ? incomeMoney(payopsTotal(amounts)) : '—'}</b></span>}
         </div>
         {!report.hasStandards && report.period && <p className={styles.pending}>{site} 本周无生效的运输部收入标准</p>}
         <div className={styles.scroll}>
           <table className={styles.summary} aria-label="每周司机作业收入">
-            <thead><tr><th>司机 / 车号</th><th>出车</th><th>作业明细（段）</th><th>里程 (mi)</th><th>计价进度</th><th>已计价收入</th><th>入账状态</th></tr></thead>
+            <thead><tr><th>司机 / 车号</th><th>出车</th><th>作业明细（段）</th><th>里程 (mi)</th><th>计价进度</th><th>已计价收入</th><th>司机工资</th><th>收入减工资</th><th>入账状态</th></tr></thead>
             <tbody>{rows.map(d => <Fragment key={d.id}>
               <tr data-open={expanded===d.id}>
                 <td><button type="button" aria-expanded={expanded===d.id} onClick={()=>setExpanded(d.id===expanded?'':d.id)}>
@@ -182,6 +232,7 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
                 <td>{d.miles.toLocaleString('en-US')}</td>
                 {d.postingExempt ? <>
                   <td>{d.postingExempt}</td><td>—</td>
+                  <WageCells driver={d} wages={wages}/>
                   <td className={styles.post}>无需核算<small className={styles.mobile}>{d.postingExempt}</small></td>
                 </> : <>
                 <td>已计 {d.income.pricedCount} 段{d.income.includedCount>0 && <small>整趟已含 {d.income.includedCount} 段</small>}
@@ -189,6 +240,7 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
                 <td>{d.income.pricedCount ? <b className={styles.amount}>{incomeMoney(d.income.amount)}</b> : <span className={styles.pending}>待计价</span>}
                   {d.pending>0 && <small className={styles.mobile}>待计 {d.pending} 段</small>}
                   {!!freight.get(d.id) && <small>运费参考 {incomeMoney(freight.get(d.id)!/100)}</small>}</td>
+                <WageCells driver={d} wages={wages}/>
                 <td className={styles.post}>{d.confirmedAt ? <>
                   <span className={styles.amount}>已入账</span>{d.sourceChanged && <small className={styles.pending}>原工单有变更</small>}
                 </> : d.status !== 'priced' ? <span className={styles.pending}>暂不可入账</span> :
@@ -196,7 +248,7 @@ export default function PayopsWorkDialog({close, initialWeek = ''}: {close:()=>v
                   onClick={()=>setSelection({driver:d})}><Check size={14}/>确认入账</button>}</td>
                 </>}
               </tr>
-              {expanded===d.id && <tr><td colSpan={7} className={styles.expanded}>
+              {expanded===d.id && <tr><td colSpan={9} className={styles.expanded}>
                 <Details driver={d} edit={loading ? undefined : line=>setSelection({driver:d,line})}/></td></tr>}
             </Fragment>)}</tbody>
           </table>

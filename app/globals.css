@@ -1865,6 +1865,7 @@ button {
 .oak-income-rules-footer > span:last-child { display:flex;align-items:center;gap:8px; }
 .oak-income-rules-footer b { padding:2px 5px;border-radius:3px;background:#edf2f7;color:#5b718a;font-size:10px;font-weight:500; }
 .oak-income-dialog:has(> .oak-income-rules-host) { width:min(1160px,100%); }
+.oak-income-dialog:has(> [data-weekly-work]) { width:min(1340px,100%); }
 .oak-income-rules-host { display:flex;flex:1;min-height:0;overflow:hidden;padding:18px 20px; }
 .oak-income-rules-host .oak-income-rule-scroll { min-height:0; }
 @media(max-width:600px) {

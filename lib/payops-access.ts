@@ -1,7 +1,8 @@
 import { localAssistantRequest } from './finance-assistant';
+import { payrollDeviceAllowed, productionPayroll } from './payroll-device';
 
 export class PayopsError extends Error {
-  constructor(message: string, readonly status = 400, readonly workspace?: string) { super(message); }
+  constructor(message: string, readonly status = 400) { super(message); }
 }
 
 export function payopsConfigured() {
@@ -17,6 +18,10 @@ export async function checkPayrollAccess(request: Request, site: 'OAK' | 'SAV') 
     if (localAssistantRequest(request, process.env.NODE_ENV === 'development')) return;
     throw new PayopsError('请从受保护的财务站打开工资单', 403);
   }
+  if (productionPayroll(request)) {
+    if (await payrollDeviceAllowed(request)) return;
+    throw new PayopsError('此浏览器尚未获准查看工资金额', 403);
+  }
   if (!VERCEL_URL || !/^[a-z0-9-]+\.vercel\.app$/.test(VERCEL_URL)) {
     throw new PayopsError('无法识别财务站部署地址', 503);
   }
@@ -29,6 +34,5 @@ export async function checkPayrollAccess(request: Request, site: 'OAK' | 'SAV') 
         probe.headers.get('location')?.startsWith('https://vercel.com/sso-api?')) return;
   }
   if (host === VERCEL_URL) throw new PayopsError('未能确认 Vercel 站点保护，请检查部署设置后重试', 403);
-  const workspace = `https://${VERCEL_URL}/?module=${site.toLowerCase()}-transport&oakView=labor&payops=1`;
-  throw new PayopsError('请从受保护的财务站打开工资单', 403, workspace);
+  throw new PayopsError('此浏览器尚未获准查看工资金额', 403);
 }
