@@ -82,6 +82,39 @@ test('OAK SCK8 accepts a same-truck empty return to SHIPPER, not ambiguous or se
   assert.deepEqual(weeklyDriverWork(trip,'OAK',[sckRate],[],[],[manual])[0].lines.map(l=>l.amount),[null,80,null]);
 });
 
+const mccRate = {...sckRate,id:22,name:'亚马逊 MCC1',workLabel:'MCC1直送',amount:612};
+const mccOut = {...sckOut,truck:'3183',to:'MCC1',reference:'93621056997'};
+const mccReturn = {...sckBack,truck:'3183',from:'MCC1',to:'95776'};
+const pickup = {...mccReturn,id:'3',operation:'PU',reference:'2193239',from:'95776',to:'HW'};
+const mccNext = {...mccOut,id:'5',reference:'93623056997'};
+
+test('OAK 3183: the empty move to a separate pickup splits MCC1 appointments without absorbing the manual pickup',()=>{
+  const work=[mccOut,mccReturn,pickup,
+    {...mccReturn,id:'4',operation:'BOBTAIL',from:'SHIPPER',to:'94545'},
+    mccNext,{...mccReturn,id:'6',to:'SHIPPER'}];
+  const rates=[mccRate,emptyRate,{...emptyRate,id:38,workLabel:'空车'}];
+  const manual={id:pickup.id,sourceKey:workSourceKey(pickup),amount:300,note:'核定',version:1};
+  const [row]=weeklyDriverWork(work,'OAK',rates,[],[],[manual]);
+  assert.deepEqual(row.lines.map(l=>l.amount),[612,0,300,0,612,0]);
+  assert.equal(row.lines[2].manualNote,'核定');
+  assert.equal(row.income.amount,1524);
+  assert.equal(workPostingStatus(row),'priced');
+  assert.equal(workPostingStatus(weeklyDriverWork(work,'OAK',rates,[])[0]),'pending');
+});
+
+test('MCC1 requires distinct references and evidence connecting an off-site empty leg to the next pickup',()=>{
+  for(const change of [{from:'95777'},{truck:'777'},{reference:''},{reference:mccOut.reference},
+    {operation:'DEL'},{date:'2026-11-13'},{driverId:'92'}]){
+    const [row]=weeklyDriverWork([mccOut,mccReturn,{...pickup,...change},mccNext],'OAK',[mccRate,emptyRate],[]);
+    assert.equal(row.lines[0].amount,null);
+  }
+  const back={...mccReturn,to:'HW'};
+  const [driver]=weeklyDriverWork([mccOut,back,mccNext],'OAK',[{...mccRate,amount:625}],[]);
+  assert.deepEqual(driver.lines.map(l=>l.amount),[625,0,625]);
+  assert.match(driver.lines[1].basis,/MCC1/);
+  assert.equal(weeklyDriverWork([mccOut,back,{...mccNext,reference:mccOut.reference}],'OAK',[mccRate],[])[0].lines[0].amount,null);
+});
+
 test('STK is zero per destination leg, not per appointment, origin or partial ZIP match',()=>{
   const standard={...rule,id:40,name:'送达 STK',workLabel:'不限作业',toLocation:'STK',amount:0};
   const inbound={...mce,to:'STK',reference:'131767019985'};

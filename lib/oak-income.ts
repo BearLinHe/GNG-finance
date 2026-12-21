@@ -177,34 +177,47 @@ function priceFixedRoundTrips(tasks: RatedTask[], reviews: IncomeReview[], rules
   }
 }
 
-function separatedSck8Returns(candidates: RatedTask[], tasks: RatedTask[], rule: IncomeRule) {
-  if (normalizeIncomeWork(rule.workLabel) !== "SCK8") return null;
+function separatedWarehouseReturns(candidates: RatedTask[], tasks: RatedTask[], rule: IncomeRule) {
+  const warehouse = normalizeIncomeWork(rule.workLabel);
+  if (warehouse !== "SCK8" && warehouse !== "MCC1") return null;
   const departures = candidates.filter(task => task.income.review?.mode !== "included").sort((a, b) => a.sourceRow - b.sourceRow);
   if (departures.length < 2) return null;
   const first = departures[0];
   const sameSheet = (task: RatedTask) => task.importId === first.importId && task.sheetName === first.sheetName
     && task.section === first.section && task.driverName === first.driverName && task.workDate === first.workDate;
   const payops = Boolean(first.payopsLeg);
+  if (!payops && warehouse !== "SCK8") return null;
   const isDeparture = (task: RatedTask) => {
     const from = normalizeIncomeText(task.fromLocation), to = normalizeIncomeText(task.toLocation);
     if (!payops) return !task.payopsLeg && from === "SFO" && to === "94561";
     return task.payopsLeg?.operation === "DEL" && !!task.payopsLeg.truck &&
-      task.payopsLeg.truck === first.payopsLeg?.truck && (from === "SHIPPER" || from === "HW") && to === "SCK8";
+      task.payopsLeg.truck === first.payopsLeg?.truck && (from === "SHIPPER" || from === "HW") && to === warehouse;
   };
   const references = new Set(departures.map(task => normalizeIncomeText(task.reference)));
   if (first.importId == null || references.has("") || references.size !== departures.length || departures.some(task =>
-    !task.id || !sameSheet(task) || normalizeIncomeWork(incomeWorkLabel(task)) !== "SCK8"
+    !task.id || !sameSheet(task) || normalizeIncomeWork(incomeWorkLabel(task)) !== warehouse
     || !isDeparture(task)
     || (task.income.source !== "manual" && (task.income.ruleId !== rule.id || task.income.billingBasis !== "trip")))) return null;
 
+  const byRow = new Map(tasks.filter(sameSheet).map(task => [task.sourceRow, task]));
+  const isReturnDestination = (leg: RatedTask, to: string) => {
+    if (to === "HW" || to === "SHIPPER") return true;
+    // An empty move to the next documented pickup closes the delivery, not the pickup.
+    if (leg.payopsLeg?.operation !== "EMPTY" || !/^\d{5}$/.test(to)) return false;
+    const pickup = byRow.get(leg.sourceRow + 1);
+    const ref = normalizeIncomeText(pickup?.reference);
+    return pickup?.payopsLeg?.operation === "PU" && pickup.payopsLeg.truck === leg.payopsLeg.truck &&
+      !!ref && !references.has(ref) && normalizeIncomeText(pickup.fromLocation) === to &&
+      ["HW", "SHIPPER"].includes(normalizeIncomeText(pickup.toLocation));
+  };
   const returns = new Map<RatedTask, RatedTask>();
   for (const [index, departure] of departures.entries()) {
-    const leg = tasks.find(task => sameSheet(task) && task.sourceRow === departure.sourceRow + 1);
+    const leg = byRow.get(departure.sourceRow + 1);
     const review = leg?.income.review;
     if (leg?.id) {
       const from = normalizeIncomeText(leg.fromLocation), to = normalizeIncomeText(leg.toLocation);
       if (payops && leg.payopsLeg && leg.payopsLeg.truck === departure.payopsLeg?.truck &&
-          ["EMPTY", "BOBTAIL"].includes(leg.payopsLeg.operation) && from === "SCK8" && (to === "HW" || to === "SHIPPER")) {
+          ["EMPTY", "BOBTAIL"].includes(leg.payopsLeg.operation) && from === warehouse && isReturnDestination(leg, to)) {
         // A separately rated zero-dollar return already closes the trip. Keep its activity and price.
         if (leg.income.status === "priced" && leg.income.amount === 0) continue;
         if (!review && leg.income.status === "pending" && leg.income.ruleId === null) {
@@ -326,7 +339,7 @@ export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews:
     return { ...task, income };
   });
   const byId = new Map(tasks.filter(task => task.id).map(task => [task.id!, task]));
-  const sck8Returns = new Map<RatedTask, RatedTask>();
+  const warehouseReturns = new Map<RatedTask, RatedTask>();
   // A repeated trip label may describe several legs, not several billable trips.
   for (const task of tasks) {
     const income = task.income;
@@ -338,18 +351,18 @@ export function priceDriverDays(days: DriverDay[], rules: IncomeRule[], reviews:
       && (!rule.fromLocation || normalizeIncomeText(candidate.fromLocation) === normalizeIncomeText(rule.fromLocation))
       && (!rule.toLocation || normalizeIncomeText(candidate.toLocation) === normalizeIncomeText(rule.toLocation)));
     if (sameTripCandidates.length > 1) {
-      const separated = site === "OAK" && separatedSck8Returns(sameTripCandidates, tasks, rule);
+      const separated = site === "OAK" && separatedWarehouseReturns(sameTripCandidates, tasks, rule);
       if (separated) {
-        for (const [leg, departure] of separated) sck8Returns.set(leg, departure);
+        for (const [leg, departure] of separated) warehouseReturns.set(leg, departure);
         continue;
       }
       income.status = "pending"; income.amount = null;
       income.basis = `${rule.name} · 同日多段匹配整趟标准，需核定主作业及回程归属`;
     }
   }
-  for (const [leg, departure] of sck8Returns) if (departure.income.status === "priced") Object.assign(leg.income, {
+  for (const [leg, departure] of warehouseReturns) if (departure.income.status === "priced") Object.assign(leg.income, {
     status: "included", workLabel: leg.payopsLeg ? leg.nature : "SCK8", amount: 0, source: "included", includedTaskId: departure.id!,
-    basis: `已含在 ${departure.workDate} SCK8 整趟收入中 · ${leg.payopsLeg ? "工单" : "原表"}第 ${departure.sourceRow} 行`,
+    basis: `已含在 ${departure.workDate} ${normalizeIncomeWork(departure.income.workLabel)} 整趟收入中 · ${leg.payopsLeg ? "工单" : "原表"}第 ${departure.sourceRow} 行`,
   } satisfies Partial<TaskIncome>);
   if (site === "OAK") {
     priceExcelR001Trips(tasks, rules, vehicles);
