@@ -76,5 +76,6 @@ export function payopsAmount(row: Pick<PayopsStatement, 'base' | 'fuel' | 'weeke
 }
 
 export function payopsEligible(row: PayopsStatement) {
-  return row.status === 'DONE' && !row.changed;
+  // A post-verification edit is an annotation, not a second Finance approval.
+  return row.status === 'DONE';
 }

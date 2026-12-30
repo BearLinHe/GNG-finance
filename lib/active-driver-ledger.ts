@@ -45,12 +45,17 @@ export async function readActiveDriverLedger(client: PoolClient, vehicles: OakVe
   return { tasks, amounts, sources, archived, excludedImportIds, rules, postings };
 }
 
-export async function hasArchivedDriverWork(client: PoolClient, range: VehicleRange, excludedImportIds: number[],
-  keyFor: (name: string) => string | null, driverKey: string) {
-  if (!excludedImportIds.length || !driverKey) return false;
+export async function archivedDriverKeys(client: PoolClient, range: VehicleRange, excludedImportIds: number[],
+  keyFor: (name: string) => string | null) {
+  if (!excludedImportIds.length) return new Set<string>();
   const { rows } = await client.query<{ name: string }>(`
     select distinct driver_name as name from oak_driver_tasks
     where import_id=any($1::bigint[]) and work_date between $2::date and $3::date`,
     [excludedImportIds, range.dateFrom, range.dateTo]);
-  return rows.some(row => keyFor(row.name) === driverKey);
+  return new Set(rows.map(row => keyFor(row.name)).filter((key): key is string => !!key));
+}
+
+export async function hasArchivedDriverWork(client: PoolClient, range: VehicleRange, excludedImportIds: number[],
+  keyFor: (name: string) => string | null, driverKey: string) {
+  return !!driverKey && (await archivedDriverKeys(client, range, excludedImportIds, keyFor)).has(driverKey);
 }

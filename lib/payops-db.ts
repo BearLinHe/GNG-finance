@@ -119,8 +119,8 @@ export async function readPayrollPage(site: Site, request: Request, start: strin
 }
 
 export async function queryPayopsDrivers(client: PoolClient, dept: Department) {
-  const result = await client.query<Pick<PayopsStatement, 'driverId' | 'name'>>(`
-    select id::text as "driverId", trim(full_name) as name
+  const result = await client.query<Pick<PayopsStatement, 'driverId' | 'name' | 'payeeType'>>(`
+    select id::text as "driverId", trim(full_name) as name, lower(driver_type::text) as "payeeType"
     from ops.drivers
     where department_id=$1 and status='ACTIVE' and trim(full_name)<>''
     order by full_name, id`, [dept.id]);

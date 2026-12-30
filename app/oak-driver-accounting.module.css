@@ -1,4 +1,4 @@
-.workspace { min-width:0; display:grid; gap:18px; color:var(--text); }
+.workspace { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:18px; color:var(--text); }
 .title, .balanceTitle, .usage header, .truck { display:flex; align-items:center; gap:10px; }
 .title h2 { margin:0; font-size:19px; }
 .title span { font-size:11px; font-weight:600; color:var(--muted); background:#e9eef3; padding:3px 6px; border-radius:4px; }
@@ -42,6 +42,28 @@
 .truck b { font-size:14px; }
 .truck small { margin-inline-start:auto; color:#6d8191; font-variant-numeric:tabular-nums; }
 .state { padding:28px 0; border-block:1px solid var(--line); }
+.fleetSummary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin:0; border-block:1px solid var(--line); background:white; }
+.fleetSummary div { padding:14px 18px; }
+.fleetSummary div + div { border-left:1px solid var(--line); }
+.fleetSummary dt, .fleetTable small, .fleetSummary small { color:var(--muted); font-size:12px; font-weight:400; }
+.fleetSummary dd { margin:6px 0 0; font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.fleetSummary small, .fleetTable small { display:block; margin-top:4px; line-height:1.4; }
+.workspace [data-sign=profit], .fleetTable [data-status=已核算] { color:#087565; }
+.workspace [data-sign=loss] { color:#b23929; }
+.fleetTable { min-width:0; max-height:max(360px,62vh); overflow:auto; background:#fff; border-block:1px solid var(--line); }
+.fleetTable table { min-width:960px; font-variant-numeric:tabular-nums; }
+.fleetTable th, .fleetTable td { text-align:right; padding:11px 12px; }
+.fleetTable thead th { background:#edf2f7; z-index:2; font-weight:600; }
+.fleetTable tr > :first-child { text-align:left; position:sticky; left:0; border-right:1px solid var(--line); }
+.fleetTable thead th:first-child, .fleetTable tfoot th:first-child { z-index:3; }
+.fleetTable tbody th { top:auto; background:white; }
+.fleetTable tbody tr:hover th { background:#f8fbff; }
+.fleetTable tbody th button { border:0; background:none; color:var(--blue); display:flex; align-items:center; justify-content:space-between; text-align:left; padding:0; font-size:13px; font-weight:600; width:100%; gap:8px; cursor:pointer; }
+.fleetTable button span { max-width:145px; white-space:normal; overflow-wrap:anywhere; }
+.fleetTable button:hover span { text-decoration:underline; }
+.fleetTable tbody td small, .fleetTable [data-status=暂估], .fleetTable [data-status=待核对], .fleetTable [data-status=未入账] { color:#915311; }
+.fleetTable [data-status=无作业] { color:var(--muted); }
+.fleetTable tfoot :is(td,th) { position:sticky; top:auto; bottom:0; background:#edf3f8; border-top:1px solid #cad8e4; color:var(--text); font-weight:700; z-index:2; }
 .workspace :global(.oak-driver-use-form) { min-height: 0; display: flex; flex-direction: column; }
 .workspace :global(.oak-driver-use-body) { padding: 16px 20px; overflow: auto; min-height: 0; }
 .workspace :global(.oak-driver-use-body fieldset) { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 12px; justify-items: start; }
@@ -80,7 +102,19 @@
   .filters label:first-child { width:100%; }
   .filters label:not(:first-child) { width:auto; }
 }
+@media (max-width:1120px) {
+  .fleetSummary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .fleetSummary div { padding:12px; }
+  .fleetSummary div:nth-child(3) { border-left:0; }
+  .fleetSummary div:nth-child(n+3) { border-top:1px solid var(--line); }
+  .fleetSummary dd { font-size:18px; }
+}
 @media (max-width:680px) {
+  .fleetTable th, .fleetTable td { padding:9px; }
+  .fleetTable button span { max-width:90px; }
+  .fleetTable tbody th button { min-height:40px; gap:2px; }
+  .fleetSummary div { padding:10px 8px; }
+  .fleetSummary dd { font-size:16px; }
   .workspace { gap:14px; }
   .filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
   .filters label:first-child, .filters label:not(:first-child) { width:auto; }

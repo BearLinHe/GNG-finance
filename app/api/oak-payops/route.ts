@@ -28,7 +28,7 @@ export async function GET(request: Request) {
     const data = await readPayops(transportSite(), request, params.get('period'));
     if (id) {
       const sheet = data.statements.find(record => record.id === id);
-      if (!sheet || !payopsEligible(sheet)) throw new PayopsError('仅可试算司机已确认且没有后续修改的工资单', 409);
+      if (!sheet || !payopsEligible(sheet)) throw new PayopsError('仅可试算司机已确认的工资单', 409);
       const range = new URLSearchParams({ dateFrom: sheet.dateFrom, dateTo: sheet.dateTo });
       const { profit } = await readDriverAccounting(range, { sheet, week: data.statements });
       data.preview = { id, profit };

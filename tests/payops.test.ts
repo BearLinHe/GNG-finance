@@ -21,13 +21,18 @@ const sheet: PayopsStatement = { ...range, id:'1', driverId:'2', name:vehicle.dr
 const input = { site:'SAV' as const, range,timeline,timelines:[timeline],vehicles:[vehicle],keyFor,tasks:[],amounts:[],sources:[],
   repairStatus:{configured:false,available:false,message:'',matchedVehicleIds:[],warnings:[]},payops:sheet };
 
-test('PayOps sums all six statement amounts in cents and keeps unconfirmed or edited statements out of previews', () => {
+test('PayOps uses current confirmed amounts, including edits, but not drafts or mismatched sheets', () => {
   assert.equal(payopsAmount(sheet),158.03);
   assert.equal(payopsTotal([0.1,0.2]),0.3);
   for (const status of ['DRAFT','VERIFIED','REVIEWED'] as const) assert.equal(payopsEligible({...sheet,status}),false);
-  assert.equal(payopsEligible({...sheet,changed:true}),false);
+  assert.equal(payopsEligible({...sheet,changed:true}),true);
   assert.equal(driverProfit(input).labor.amount,158.03);
-  for (const override of [{changed:true},{name:'Other'},{dateFrom:'2026-12-04'}]) {
+  const edited = driverProfit({...input,payops:{...sheet,changed:true,base:2730,amount:2730}});
+  assert.equal(edited.labor.amount,2730);
+  assert.equal(edited.labor.pending.length,0);
+  assert.match(edited.labor.sources[0].label,/核对后有修改/);
+  assert.equal(driverProfit({...input,postedDriverId:'different'}).labor.amount,null);
+  for (const override of [{name:'Other'},{dateFrom:'2026-12-04'}]) {
     assert.equal(driverProfit({...input,payops:{...sheet,...override}}).labor.amount,null);
   }
   assert.equal(driverProfit({...input,payops:undefined}).labor.amount,null);
@@ -316,7 +321,7 @@ test('the payroll tab reads source statements without local approval; an open al
         }
         if (sql.includes('select distinct')) return {rows:[range]};
         assert.deepEqual(args.slice(1),[range.dateFrom,range.dateTo]);
-        return {rows:[{...sheet,extra},{...sheet,id:'3',driverId:'4',status:'DRAFT'}]};
+        return {rows:[{...sheet,extra,changed:extra!==9},{...sheet,id:'3',driverId:'4',status:'DRAFT'}]};
       }
       return {rows:[]};
     },release:()=>{}
@@ -337,6 +342,7 @@ test('the payroll tab reads source statements without local approval; an open al
       assert.deepEqual(departments,[]);
       const wages = await readConfirmedPayroll(site,request(deployment),range);
       assert.deepEqual(wages.map(w => w.driverId),[sheet.driverId]);
+      assert.equal(wages[0].changed,true);
       assert.equal(driverProfit({...input,site,payops:wages[0]}).labor.amount,160.03);
       assert.deepEqual(await readConfirmedPayroll(site,request(deployment),{...range,dateTo:'2026-12-10'}),[]);
       assert.deepEqual(departments.splice(0),[site,site,site,site]);

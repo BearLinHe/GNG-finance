@@ -7,6 +7,7 @@ import type { RepairDetails } from '../lib/oak-repair';
 import type { DriverTask } from '../lib/oak-driver-types';
 import type { VehicleAmount } from '../lib/oak-vehicle-amounts';
 import { oakVehicleSeeds as vehicles } from '../lib/oak-vehicles';
+import { fleetRow, summarizeFleet } from '../lib/oak-driver-fleet';
 
 const { keyFor } = driverDirectory(vehicles, []);
 const vehicle = (number: string) => vehicles.find(item => item.vehicleNumber === number)!.id;
@@ -202,6 +203,71 @@ test('incomplete PayOps mileage estimates only the selected truck days and clear
   const shared = driverProfit({...input,timelines:[driver,{...driver,driverKey:'another'}]});
   assert.equal(shared.fuel.amount,null);
   assert.equal(shared.net,null);
+});
+
+test('OAK split-payroll owner trucks have zero insurance for the driver, only during their assigned days', () => {
+  const range = date('2026-11-07','2026-11-13');
+  for (const [name, number] of [['Jay D','0527'],['刘志豪','0608']]) {
+    const driver = {driverKey:keyFor(name)!,version:1,uses:[{vehicleId:vehicle(number),...range}]};
+    const input = {...base,site:'OAK' as const,range,timeline:driver,timelines:[driver],tasks:[task(name,range.dateFrom,9720)],
+      amounts:[amount('fuel',number,151.04,range),payroll(range,name,number,2510)],sources:[{fileHash:'sample',sheetNames:[name]}]};
+    const result = driverProfit(input);
+    assert.equal(result.insurance.amount,0);
+    assert.match(result.insurance.sources[0].label,/车主车辆/);
+    assert.equal(result.net,7058.96);
+    assert.equal(driverProfit({...input,site:'SAV'}).insurance.amount,null);
+    const mixed = {...driver,uses:[{...driver.uses[0],dateTo:'2026-11-09'},
+      {vehicleId:vehicle('16'),...date('2026-11-10',range.dateTo)}]};
+    const handoff = {...input,timeline:mixed,timelines:[mixed]};
+    const missing = driverProfit(handoff);
+    assert.equal(missing.insurance.amount,null);
+    assert.equal(missing.insurance.pending.length,1);
+    assert.match(missing.insurance.pending[0],/16 号车/);
+    assert.equal(driverProfit({...handoff,rosterType:'owner'}).insurance.amount,null);
+    assert.equal(driverProfit({...handoff,rosterType:'owner',tasks:[],amounts:[]}).insurance.amount,0);
+    assert.equal(driverProfit({...handoff,amounts:[...input.amounts,amount('insurance','16',70,range)]}).insurance.amount,40);
+  }
+});
+
+test('fleet amounts reconcile to driver details, include estimated fuel and isolate incomplete results', () => {
+  const range = date('2026-11-07','2026-11-13');
+  const name = '李伟权', key = keyFor(name)!;
+  const driver = {driverKey:key,version:1,uses:[{vehicleId:vehicle('905'),...range}]};
+  const input = {...base,site:'OAK' as const,range,timeline:driver,timelines:[driver],tasks:[task(name,range.dateFrom,6800)],
+    amounts:[amount('fuel','905',3746.74,date(range.dateFrom,'2026-11-20')),amount('insurance','905',566.93,range)],
+    postedDriverId:'123', payops:{...range,id:'99',driverId:'123',name,status:'DONE' as const,changed:true,
+      payeeType:'driver' as const,trucks:'905',amount:2730,base:2730,fuel:0,weekend:0,unload:0,attendance:0,extra:0}};
+  const row = fleetRow({key,name},driverProfit(input),['905'],true);
+  assert.equal(row.net,1629.70);
+  assert.equal(row.expense,5170.30);
+  assert.equal(row.status,'暂估');
+  assert.equal(row.labor,2730);
+  const idle = fleetRow({key:'idle',name:'Idle'},driverProfit({...input,tasks:[],payops:undefined,amounts:[]}),[],false);
+  assert.equal(idle.status,'无作业');
+  assert.equal(idle.expense,null);
+  const loss = fleetRow({key:'loss',name:'Loss'},driverProfit({...input,site:'SAV', tasks:[task(name,range.dateFrom,5000)],
+    amounts:[...input.amounts,amount('other','905',0.13,range)]}),['905'],true);
+  const fleet = summarizeFleet([row,loss,idle]);
+  assert.equal(fleet.totals.expense,10340.73);
+  assert.equal(fleet.totals.net,1459.27);
+  assert.equal(fleet.totals.other,0.13);
+  assert.equal(fleet.estimatedCount,2);
+  assert.equal(fleet.calculatedCount,2);
+  assert.equal(fleet.pendingCount,0);
+  const missing = fleetRow({key:'pending',name:'Pending'},driverProfit({...input,payops:undefined}),['905'],true);
+  assert.equal(missing.net,null);
+  assert.equal(missing.labor,null);
+  assert.deepEqual(missing.pending,['labor']);
+  const partial = summarizeFleet([row,missing,idle]);
+  assert.equal(partial.totals.income,13600);
+  assert.equal(partial.totals.expense,7610.6);
+  assert.equal(partial.totals.labor,2730);
+  assert.equal(partial.totals.net,null);
+  assert.equal(partial.calculatedNet,1629.70);
+  assert.equal(partial.pendingCount,1);
+  assert.equal(summarizeFleet([]).totals.net,null);
+  assert.equal(summarizeFleet([missing]).totals.labor,null);
+  assert.equal(fleetRow({key,name},driverProfit({...input,tasks:[]}),['905'],true).status,'未入账');
 });
 
 test('rejects reversed, overlapping and unnumbered vehicle records before saving', () => {

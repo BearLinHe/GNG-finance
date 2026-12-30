@@ -19,7 +19,7 @@ export type DriverTimeline = { driverKey: string; version: number; uses: DriverU
 export type DriverChoice = { key: string; name: string };
 export type DriverUsePeriod = VehicleRange & { vehicleId: string | null; shared?: boolean };
 type Source = VehicleRange & { amount: number; label: string; vehicleId?: string; estimateReason?: string };
-type Line = { amount: number | null; subtotal: number | null; pending: string[]; sources: Source[]; estimated?: boolean };
+type Line = { amount: number | null; subtotal: number | null; pending: string[]; sources: Source[]; estimated?: boolean; note?: string };
 export type DriverProfit = { income: Line; labor: Line; fuel: Line; insurance: Line; maintenance: Line; other?: Line; net: number | null; periods: DriverUsePeriod[] };
 export type DriverAccountingResponse = {
   range: VehicleRange; periods: VehicleRange[]; drivers: DriverChoice[];
@@ -232,7 +232,7 @@ const davidInsurance = [
   { dateFrom: '2026-10-20', dateTo: '2026-10-25', amount: 2485.63 * 6 / 30, number: '3033', label: '财务核对 · 10 月账期，3033 号车 6/30 天' },
 ];
 
-export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; postedDriverId?: string; archivedWork?: boolean; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
+export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; rosterType?: PayopsStatement['payeeType']; postedDriverId?: string; archivedWork?: boolean; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
   tasks: DriverTask[]; amounts: VehicleAmount[]; sources: IncomeActivitySource[]; keyFor: (name: string) => string | null;
   repairStatus: RepairFeedStatus; settlements?: ProfitSettlement[]; vehicleMileage?: Record<string, FuelMileageContext> }): DriverProfit {
   const { range, timeline, timelines, vehicles, tasks, amounts, sources, keyFor, settlements = [], vehicleMileage = {} } = input;
@@ -295,7 +295,8 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
     const possibleManual = amounts.some(entry => entry.category === 'labor' && !entry.payroll && overlap(entry, sheet)
       && (periods.some(period => period.vehicleId === entry.vehicleId && overlap(period, entry))
         || vehicles.some(v => v.id === entry.vehicleId && (belongs(v.driverName) || trucks.has(v.vehicleNumber ?? '')))));
-    if (!payopsEligible(sheet) || !belongs(sheet.name) || sheet.dateFrom !== range.dateFrom || sheet.dateTo !== range.dateTo) {
+    if (!payopsEligible(sheet) || !belongs(sheet.name) || (input.postedDriverId && sheet.driverId !== input.postedDriverId)
+        || sheet.dateFrom !== range.dateFrom || sheet.dateTo !== range.dateTo) {
       laborIssues.push('PayOps 工资单与司机、周期或确认状态不符');
     } else if (laborCover.length || possibleManual) {
       const [local] = laborSources;
@@ -312,6 +313,9 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
   }
   const missingWages = new Set(work.filter(task => !laborCover.some(period => inRange(task.workDate, period))).map(task => task.workDate));
   const labor = line(laborSources, [...laborIssues, ...(!laborSources.length ? ['暂无可归属到该司机的工资'] : []), ...(missingWages.size ? [`${missingWages.size} 个作业日缺少司机工资`] : [])]);
+  if (sheet?.changed && labor.amount != null) {
+    labor.sources[0].label += ' · 核对后有修改';
+  }
 
   const fuelSources: Source[] = [], insuranceSources: Source[] = [];
   const fuelIssues: string[] = [], insuranceIssues: string[] = [];
@@ -335,9 +339,13 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
     if (overlap(range, { dateFrom: '2026-10-26', dateTo: '2026-10-31' })) insuranceIssues.push('10/26 至 10/31 的个人保险分摊未确认');
   }
 
-  const roles = new Set([...[...wages, ...manualWages].map(wage => wage.payeeType), ...work.map(taskPayeeType), ...confirmed.map(item => item.payeeType)].filter(Boolean));
+  const payopsType = sheet?.payeeType ?? input.rosterType;
+  const roles = new Set([...[...wages, ...manualWages].map(wage => wage.payeeType),
+    ...work.map(task => task.postedWork && payopsType ? payopsType : taskPayeeType(task)),
+    ...confirmed.map(item => item.payeeType)].filter(Boolean));
   if (sheet) roles.add(sheet.payeeType);
   const owner = roles.size === 1 && roles.has('owner');
+  const ownerInsurance = owner || (!roles.size && input.rosterType === 'owner');
   let needsInsurance = false;
   for (const period of periods) {
     const windows = trial ? [overlap(period, { dateFrom: range.dateFrom, dateTo: '2026-07-31' }), overlap(period, { dateFrom: '2026-11-01', dateTo: range.dateTo })].filter((value): value is VehicleRange => !!value) : [period];
@@ -345,7 +353,7 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
       if (!period.vehicleId || period.shared) {
         const reason = period.shared ? '用车日期与另一位司机重叠' : '核算区间有日期未登记用车';
         fuelIssues.push(reason);
-        if (!owner) insuranceIssues.push(reason);
+        if (!ownerInsurance) insuranceIssues.push(reason);
         continue;
       }
       const vehicleId = period.vehicleId;
@@ -360,7 +368,11 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
         fuelSources.push({ ...dates, vehicleId, label: `${number} 号车 · 油费明细 #${record.id} · ${fuelBasis(result)}`,
           amount: result.allocatedAmount, estimateReason: result.estimateReason });
       }
-      if (!owner) {
+      // The driver and the truck owner have separate payroll identities on these OAK trucks.
+      const ownerTruck = input.site === 'OAK' && (number === '0527' || number === '0608');
+      if (ownerInsurance || ownerTruck) {
+        insuranceSources.push({ ...window, vehicleId, label: `${number} 号车 · 车主车辆，不计保险`, amount: 0 });
+      } else {
         needsInsurance = true;
         const insurance = ledger.filter(record => record.category === 'insurance');
         if (!covers(insurance, window)) insuranceIssues.push(`${number} 号车缺少该用车周期的保险明细`);
@@ -373,7 +385,8 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
   }
   if (roles.size > 1 && (!trial || !contains(trialWindow, range))) insuranceIssues.push('司机和车主身份混用，需要核对保险归属');
   const fuel = line(fuelSources, fuelIssues);
-  const insurance = line(insuranceSources, insuranceIssues, owner && !needsInsurance);
+  const insurance = line(insuranceSources, insuranceIssues, ownerInsurance && !needsInsurance);
+  if (insurance.amount === 0 && !needsInsurance) insurance.note = '车主车辆';
   const repairSources: Source[] = [], repairIssues: string[] = [];
   if (!owner) {
     if (roles.size > 1) repairIssues.push('司机和车主身份混用，需要核对维修费归属');
