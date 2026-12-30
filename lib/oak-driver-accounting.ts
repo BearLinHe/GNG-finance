@@ -11,6 +11,7 @@ import { oakVehicleSeeds, vehicleSubjectKey, type OakVehicle } from './oak-vehic
 import { workflowDate } from './oak-workflow';
 import { payopsEligible, type PayopsStatement } from './payops';
 import type { DriverWork, WorkLeg, WorkPosting } from './payops-work';
+import { matchedTripTrucks, truckKey } from './payops-trucks';
 
 export const davidDriverKey = 'davidgao';
 export const davidTrialRange = { dateFrom: '2026-08-01', dateTo: '2026-10-25' };
@@ -144,24 +145,22 @@ export function postedWeekUses(range: VehicleRange, vehicles: OakVehicle[], time
   const keys = new Map([...driverIds].map(([key,id]) => [id,key]));
   const trucks = new Map<string, Set<string>>();
   const drivers = new Map<string, Set<string>>();
-  const code = (value: string | null) => (value ?? '').trim().toUpperCase().replace(/^0+(?=\d+$)/,'');
-  function record(id: string, number: string | null) {
-    const truck = code(number);
+  function record(id: string, truck: string) {
     if (!trucks.has(id)) trucks.set(id, new Set());
     if (!drivers.has(truck)) drivers.set(truck, new Set());
     trucks.get(id)!.add(truck);
     drivers.get(truck)!.add(id);
   }
   const week = postings.filter(p => p.weekStart === range.dateFrom && p.snapshot.lines.length);
-  for (const {snapshot} of week) for (const line of snapshot.lines) record(snapshot.id, line.truck);
-  for (const leg of legs) record(leg.driverId, leg.truck);
+  for (const {snapshot} of week) for (const truck of matchedTripTrucks(snapshot.lines)) record(snapshot.id, truck);
+  matchedTripTrucks(legs).forEach((truck, index) => record(legs[index].driverId, truck));
   for (const {snapshot} of week) {
     const key = keys.get(snapshot.id);
     if (!key || timelines.some(t => t.driverKey === key)) continue;
     const numbers = trucks.get(snapshot.id)!;
     const [number] = numbers;
     if (numbers.size !== 1 || !number || drivers.get(number)?.size !== 1) continue;
-    const matches = vehicles.filter(v => code(v.vehicleNumber) === number);
+    const matches = vehicles.filter(v => truckKey(v.vehicleNumber) === number);
     if (matches.length !== 1) continue;
     const use = { ...range, vehicleId: matches[0].id };
     if (!timelines.some(t => sharedUse(use, t.uses))) result.set(key, use);
@@ -353,6 +352,7 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
   }
 
   const fuelSources: Source[] = [], insuranceSources: Source[] = [];
+  let hasMileageFuel = false;
   const fuelIssues: string[] = [], insuranceIssues: string[] = [];
   const trial = input.site !== 'SAV' && timeline.driverKey === davidDriverKey;
   if (trial) {
@@ -400,6 +400,7 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
         const dates = overlap(record, window)!;
         // The timeline clips this driver's share; the denominator is always the whole truck bill.
         const result = allocateFuelAmount(record, dates, vehicleMileage[vehicleId]);
+        if (result.basis === 'mileage' || result.basis === 'mixed') hasMileageFuel = true;
         fuelSources.push({ ...dates, vehicleId, label: `${number} 号车 · 油费明细 #${record.id} · ${fuelBasis(result)}`,
           amount: result.allocatedAmount, estimateReason: result.estimateReason });
       }
@@ -420,6 +421,7 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
   }
   if (roles.size > 1 && (!trial || !contains(trialWindow, range))) insuranceIssues.push('司机和车主身份混用，需要核对保险归属');
   const fuel = line(fuelSources, fuelIssues);
+  if (fuel.estimated) fuel.note = hasMileageFuel ? '部分按天暂估' : '按天暂估';
   const insurance = line(insuranceSources, insuranceIssues, ownerInsurance && !needsInsurance);
   if (insurance.amount === 0 && !needsInsurance) insurance.note = '车主车辆';
   const repairSources: Source[] = [], repairIssues: string[] = [];

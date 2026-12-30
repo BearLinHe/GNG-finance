@@ -143,7 +143,6 @@ function AmountLine({ line, category, label, onOpen }: { line: NonNullable<Drive
   return <li><button type="button" className={styles.amountLine} title={`查看${label}核算依据`} onClick={onOpen}>
     <span className={styles.lineLabel}><Icon size={16} aria-hidden/>{label}</span>
     <span className={styles.figure} data-kind={category}><strong>{line.subtotal == null ? '—' : incomeMoney(line.subtotal)}</strong>
-      {line.estimated && <small>按天暂估</small>}
       {line.note && <small>{line.note}</small>}
       {!!line.pending.length && <small>{line.subtotal == null ? '待核对' : '部分待核对'}</small>}</span>
     <ChevronRight size={15} aria-hidden/>
@@ -164,7 +163,7 @@ function FleetTable({ fleet, onSelect }: { fleet: FleetResponse['fleet']; onSele
         <small>{calculatedCount} 人可核算 · {pendingCount} 人待核对 · {rows.length - calculatedCount - pendingCount} 人无作业</small></div>
       <div><dt>已入账收入</dt><dd data-sign="profit">{money(totals.income)}</dd></div>
       <div><dt>{pendingCount ? '已知支出' : '支出合计'}</dt><dd>{money(totals.expense)}</dd>
-        {!!estimatedCount && <small>{estimatedCount} 人油费按天暂估</small>}</div>
+        {!!estimatedCount && <small>{estimatedCount} 人油费含暂估</small>}</div>
       <div><dt>{pendingCount ? '净盈亏（可核算部分）' : '车队净盈亏'}</dt><dd data-sign={sign(calculatedNet)}>{money(calculatedNet)}</dd>
         <small>计入 {calculatedCount} 人{hasEstimate ? ' · 含暂估' : ''}</small></div>
     </dl>
@@ -177,7 +176,7 @@ function FleetTable({ fleet, onSelect }: { fleet: FleetResponse['fleet']; onSele
             <span>{row.name}<small>{row.trucks.join(' / ') || '未登记用车'}{row.fromWork && ' · 工单暂估'}</small></span><ChevronRight size={15} aria-hidden/>
           </button></th>
           {columns.map(({key}) => {
-            const note = key === 'fuel' && row.estimated ? '按天暂估' : key === 'insurance' ? row.insuranceNote : null;
+            const note = key === 'fuel' ? row.fuelNote : key === 'insurance' ? row.insuranceNote : null;
             return <td key={key}>{money(row[key])}
               {note && <small>{note}</small>}
               {row.pending.includes(key) && row[key] != null && <small>部分待核对</small>}

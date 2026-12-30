@@ -9,6 +9,7 @@ export type FleetRow = DriverChoice & Amounts & {
   trucks: string[];
   pending: Column[];
   estimated: boolean;
+  fuelNote?: string;
   fromWork: boolean;
   insuranceNote?: string;
   status: '无作业' | '未入账' | '待核对' | '暂估' | '已核算';
@@ -29,7 +30,7 @@ export function fleetRow(driver: DriverChoice, profit: DriverProfit, trucks: str
   const idle = !hasWork && income.subtotal == null && !hasExpense;
   const expense = knownSum(costs.map(key => profit[key]?.subtotal ?? null));
   return {
-    ...driver, trucks, pending, estimated, fromWork, insuranceNote: insurance.note,
+    ...driver, trucks, pending, estimated, fromWork, fuelNote: fuel.note, insuranceNote: insurance.note,
     income: income.subtotal, labor: labor.subtotal, fuel: fuel.subtotal, insurance: insurance.subtotal,
     maintenance: maintenance.subtotal, other: other?.subtotal ?? null, net,
     expense: idle || (expense === 0 && !hasExpense && pending.some(k => k !== 'income')) ? null : expense,

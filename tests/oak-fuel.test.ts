@@ -1,5 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {allocateFuelAmount,buildFuelMileageContexts,summarizeFuelLedger,summarizeFuelScope,summarizeFuelWorkMileage,sumRecordedVehicleMiles,type FuelMileageContext} from '../lib/oak-fuel';
+import {allocateFuelAmount,buildFuelMileageContexts,fuelBasis,summarizeFuelLedger,summarizeFuelScope,summarizeFuelWorkMileage,sumRecordedVehicleMiles,type FuelMileageContext} from '../lib/oak-fuel';
+import {matchedTripTrucks} from '../lib/payops-trucks';
 import {payopsFuelMileage,queryFuelDays} from '../lib/oak-fuel-db';
 import type {PoolClient} from 'pg';
 import {calculateDatedVehicleAccounting,type VehicleAmount} from '../lib/oak-vehicle-amounts';
@@ -56,11 +57,78 @@ test('PayOps uses actual dates and the selected department, not the settlement o
   assert.match(sql,/from pay\.trips/);
   assert.match(sql,/d\.department_id=\$1/);
   assert.match(sql,/t\.trip_date between \$2::date and \$3::date/);
+  assert.match(sql,/order by t\.trip_date,d\.id,t\.sort_order nulls last,t\.id/);
+  assert.match(sql,/from_location_id.*to_location_id/);
   assert.doesNotMatch(sql,/settle_date|oak_driver_tasks/);
   assert.deepEqual(args,['dept',week.dateFrom,week.dateTo]);
   return {rows:[]};
  }} as unknown as PoolClient;
  await queryFuelDays(client,'dept',week.dateFrom,week.dateTo);
+});
+const trip = {driverId:'1',name:'Driver',date:'2026-12-11',truck:'777',from:'HW',to:'94545',miles:2};
+const outbound = {...trip,truck:null,from:'94545',to:'LA',miles:408};
+const back = {...trip,from:'LA',to:'HW',miles:407};
+test('only bridge missing truck numbers between matching, continuous trips on the same driver day',()=>{
+ const routes = [trip,outbound,back];
+ assert.deepEqual(matchedTripTrucks(routes),['777','777','777']);
+ assert.equal(outbound.truck,null);
+ assert.deepEqual(matchedTripTrucks([trip,{...outbound,to:'STOP'},{...outbound,from:'STOP'},back]),['777','777','777','777']);
+ for(const change of [{truck:'77'},{from:'wrong'},{from:null},{driverId:'2'},{date:'2026-12-12'}]){
+  assert.equal(matchedTripTrucks([trip,outbound,{...back,...change}])[1],'');
+ }
+ assert.equal(matchedTripTrucks([trip,{...outbound,from:'wrong'},back])[1],'');
+ assert.equal(matchedTripTrucks([trip,{...outbound,truck:'905'},back])[1],'905');
+ assert.deepEqual(matchedTripTrucks([outbound,back,trip,outbound]),['','777','777','']);
+});
+
+test('OAK 777 bill #433 reserves 12 days then splits the balance by miles, including the 408 mi bridge exactly once',()=>{
+ const bill = {dateFrom:'2026-10-26',dateTo:'2026-12-11',amount:19333.26,category:'fuel',vehicleId:'oak-13'} as VehicleAmount;
+ const starts = ['2026-11-07','2026-11-14','2026-11-21','2026-11-28','2026-12-05'];
+ const legs = [2421.4,2604,2422,1628,2347].map((miles,i)=>({...trip,date:starts[i],miles}));
+ const trips = [...legs,trip,outbound,back].map(row=>({...row,workDate:row.date}));
+ const context = {...payopsFuelMileage('OAK',oakVehicleSeeds,trips)[bill.vehicleId],mileageFrom:starts[0]};
+ assert.deepEqual(context.gaps,[]);
+ assert.deepEqual(context.days.at(-1),{workDate:'2026-12-11',miles:817,matchedMiles:408});
+ const get = (dateFrom:string,dateTo:string) => allocateFuelAmount(bill,{dateFrom,dateTo},context);
+ const initial = get(bill.dateFrom,'2026-11-06');
+ assert.equal(initial.basis,'estimated-days');
+ assert.equal(initial.allocatedAmount,4936.15);
+ const first = get(starts[0],'2026-11-13');
+ assert.equal(first.basis,'mileage');
+ assert.equal(first.allocatedAmount,2848.27);
+ assert.equal(first.mileageBudget,14397.11);
+ assert.equal(first.rangeMiles,2421.4);
+ assert.equal(first.periodMiles,12239.4);
+ assert.equal(first.estimateReason,undefined);
+ assert.match(fuelBasis(first),/自动匹配 408 mi/);
+ assert.equal(get(starts[0],bill.dateTo).allocatedAmount,14397.11);
+ const mixed = get(bill.dateFrom,'2026-11-13');
+ assert.equal(mixed.basis,'mixed');
+ assert.equal(mixed.estimatedDays,12);
+ assert.equal(mixed.estimatedAmount,4936.15);
+ assert.equal(mixed.allocatedAmount,7784.42);
+ const summary = summarizeFuelScope([bill],{[bill.vehicleId]:context},{dateFrom:bill.dateFrom,dateTo:'2026-11-13'});
+ assert.equal(summary.estimated,true);
+ assert.equal(summary.rate,null);
+ const dates = Array.from({length:47},(_,i)=>new Date(Date.parse(bill.dateFrom)+i*86400000).toISOString().slice(0,10));
+ for (const width of [1,7,12,16,47]) {
+  let cents=0;
+  for(let i=0;i<dates.length;i+=width) cents+=Math.round(get(dates[i],dates[Math.min(i+width,dates.length)-1]).allocatedAmount*100);
+  assert.equal(cents,1933326);
+ }
+});
+
+test('after the OAK cutover only incomplete weeks use daily estimates, including unmatched trucks and invalid miles',()=>{
+ const a={dateFrom:'2026-11-07',dateTo:'2026-11-13'},b={dateFrom:'2026-11-14',dateTo:'2026-11-20'},c={dateFrom:'2026-11-21',dateTo:'2026-11-27'};
+ const bill={dateFrom:a.dateFrom,dateTo:c.dateTo,amount:2100};
+ const days=[{workDate:a.dateFrom,miles:100},{workDate:c.dateFrom,miles:300}];
+ const base={mileageFrom:a.dateFrom,days,coverage:[a,b,c],gaps:[]};
+ for(const ctx of [{...base,coverage:[a,c]},{...base,gaps:[{...b,reason:'未匹配车号'}]},
+  {...base,days:[...days,{workDate:b.dateFrom,miles:null}]}]){
+  const values=[a,b,c].map(period=>allocateFuelAmount(bill,period,ctx));
+  assert.deepEqual(values.map(v=>v.basis),['mileage','estimated-days','mileage']);
+  assert.deepEqual(values.map(v=>v.allocatedAmount),[350,700,1050]);
+ }
 });
 test('fuel mileage follows actual truck numbers, skips split-pay copies and detects missing weeks',()=>{
  const leg={driverId:'A',name:'Driver',truck:'877',workDate:'2026-08-02',miles:100};
