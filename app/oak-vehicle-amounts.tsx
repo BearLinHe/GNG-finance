@@ -13,7 +13,7 @@ import OakRepairDetails from './oak-repair-details';
 import type {RepairDetails} from '@/lib/oak-repair';
 import OakPayrollUpload,{PayrollSourceDetails} from './oak-payroll-upload';
 import type {PayrollSource} from '@/lib/oak-payroll';
-import {allocateFuelAmount,type FuelLedgerSummary,type FuelMileageContext,type FuelWorkMileage} from '@/lib/oak-fuel';
+import {allocateFuelAmount,fuelBasis,type FuelLedgerSummary,type FuelMileageContext,type FuelWorkMileage} from '@/lib/oak-fuel';
 
 export type AmountSelection=VehicleRange&{vehicleId:string;payeeType?:"driver"|"owner"};
 type Form={key:string;id:string|null;vehicleId:string;dateFrom:string;dateTo:string;amount:string;note:string;payeeType:"driver"|"owner";version:number;requestKey:string;source?:'manual'|'repair';repair?:RepairDetails;payroll?:PayrollSource;workMileage?:FuelWorkMileage|null};
@@ -35,18 +35,18 @@ function WorkMileageCell({record,meta}:{record:Form;meta:Meta}){
     return <div className="oak-allocation-cell"><small>保存后统计</small></div>;
   if(!mileage)return <div className="oak-allocation-cell">—</div>;
   return <div className="oak-allocation-cell" title={[`${mileage.dateFrom} 至 ${mileage.dateTo}`,mileage.pendingReason].filter(Boolean).join(' · ')}>
-    <strong className={mileage.miles==null?'pending':undefined}>{mileage.miles==null?'待核对':`${mileageFormat.format(mileage.miles)} mi`}</strong>
+    <strong className={mileage.miles==null?'pending':undefined}>{mileage.miles==null?'缺少里程':`${mileageFormat.format(mileage.miles)} mi`}</strong>
     {mileage.miles!=null&&mileage.pendingReason?<small>仅已记录里程</small>:null}
   </div>;
 }
 function FuelSummary({summary}:{summary?:FuelLedgerSummary}){
   return <div className="oak-fuel-summary" aria-label="所选车辆和日期的油费汇总">
-    <div className="oak-amount-filter-total oak-cost-color" title="按所选车辆和日期匹配的油费明细原金额合计，未按里程分摊">
-      <span>油费明细合计</span><strong>{summary?incomeMoney(summary.amount):'—'}</strong>
+    <div className="oak-amount-filter-total oak-cost-color">
+      <span>区间油费合计{summary?.estimated?'（含暂估）':''}</span><strong>{summary?incomeMoney(summary.amount):'—'}</strong>
     </div>
-    <div className="oak-amount-filter-total" title={summary?`${incomeMoney(summary.amount)} ÷ ${mileageFormat.format(summary.miles)} mi`:undefined}>
+    <div className="oak-amount-filter-total" title={summary?.rate!=null?`${incomeMoney(summary.amount)} ÷ ${mileageFormat.format(summary.miles)} mi`:undefined}>
       <span>总油费 / mi</span><strong>{summary?.rate==null?'—':`${fuelRateFormat.format(summary.rate)}/mi`}</strong>
-      <small>{summary?`${mileageFormat.format(summary.miles)} mi · 已记录`:'—'}</small>
+      <small>{summary?`${mileageFormat.format(summary.miles)} mi · ${summary.incomplete?'里程不全':'PayOps'}`:'—'}</small>
     </div>
   </div>;
 }
@@ -142,10 +142,10 @@ export default forwardRef<VehicleAmountsHandle,Props>(function OakVehicleAmounts
       const meta=context.table.options.meta as Meta,form=meta.forms[context.row.original.key]||context.row.original;
       const valid=form.dateFrom&&form.dateTo&&form.dateFrom<=form.dateTo&&form.amount!==''&&Number.isFinite(Number(form.amount));
       const record={...form,amount:Number(form.amount)};
-      const result=meta.range&&valid?(meta.category==='fuel'?allocateFuelAmount(record,meta.range,meta.fuelMileage?.[form.vehicleId]):allocateVehicleAmount(record,meta.range)):null;
-      const fuel=result&&'basis' in result?result:null;
-      const basis=fuel?fuel.pendingReason||(fuel.periodMiles!=null?`${fuel.rangeMiles} / ${fuel.periodMiles} mi`:'整笔周期费用'):result?`${result.overlapDays} / ${result.totalDays} 天`:'全部日期';
-      return <div className="oak-allocation-cell" title={basis}><strong>{result?result.allocatedAmount==null?'待核对':incomeMoney(result.allocatedAmount):valid?incomeMoney(Number(form.amount)):'—'}</strong><small>{fuel?.pendingReason?'里程待补':fuel?.periodMiles!=null?`${fuel.rangeMiles} / ${fuel.periodMiles} mi`:basis}</small></div>;
+      const fuel=meta.range&&valid&&meta.category==='fuel'?allocateFuelAmount(record,meta.range,meta.fuelMileage?.[form.vehicleId]):null;
+      const result=fuel??(meta.range&&valid?allocateVehicleAmount(record,meta.range):null);
+      const basis=fuel?fuelBasis(fuel):result?`${result.overlapDays} / ${result.totalDays} 天`:'全部日期';
+      return <div className="oak-allocation-cell" title={[basis,fuel?.estimateReason].filter(Boolean).join(' · ')}><strong>{result?incomeMoney(result.allocatedAmount):valid?incomeMoney(Number(form.amount)):'—'}</strong><small className={fuel?.estimateReason?'pending':undefined}>{basis}</small></div>;
     }}]),
     {id:'note',header:'单据 / 备注',size:Math.max(260,containerWidth-(category==='labor'?1025:category==='maintenance'?750:category==='fuel'?1035:905)),cell:context=>{const record=context.row.original;const meta=context.table.options.meta as Meta;return <div className="oak-payroll-note"><Field record={record} field="note" meta={meta}/>{record.payroll?<button className="icon-button" title={`查看工资原表 ${record.payroll.sheetName}`} onClick={()=>meta.openPayroll(record.payroll!)}><FileText size={15}/></button>:null}</div>;}},
     {id:'actions',header:'保存状态',size:100,cell:context=>{const record=context.row.original,key=record.key;const meta=context.table.options.meta as Meta;if(record.source==='repair'&&record.repair)return <div className="oak-amount-actions"><button className="icon-button" title={`查看维修账单 ${record.repair.invoiceNumber}`} onClick={()=>meta.openRepair(record.repair!)}><FileText size={16}/></button><small className="oak-source-tag">维修库</small></div>;return <div className="oak-amount-actions"><button className="icon-button" title={`保存明细 ${key}`} disabled={meta.busy[key]} onClick={()=>meta.save(key,true)}><Save size={16}/></button><button className="icon-button danger-icon" title={`删除明细 ${key}`} disabled={meta.busy[key]} onMouseDown={event=>event.preventDefault()} onClick={()=>meta.remove(key)}><Trash2 size={15}/></button><small className={meta.errors[key]?'loss':meta.busy[key]||meta.dirty[key]?'pending':'profit'}>{meta.errors[key]||(meta.busy[key]?'保存中':meta.dirty[key]?'待保存':'已保存')}</small></div>;}}
@@ -169,7 +169,7 @@ export default forwardRef<VehicleAmountsHandle,Props>(function OakVehicleAmounts
       return[vehicle?.vehicleNumber,vehicle?.driverName,record.dateFrom,record.dateTo,record.amount,
         ...(fuel?[mileage?.miles,mileage?`${mileage.dateFrom} 至 ${mileage.dateTo}`:'',mileage?.pendingReason||(mileage?'完整':'')]:[]),
         ...(category==='maintenance'?[]:[record.allocation?record.allocation.allocatedAmount:record.amount]),
-        ...(fuel?[record.allocation&&'pendingReason' in record.allocation?record.allocation.pendingReason||'按作业里程分摊':'整笔周期费用']:[]),record.note];
+        ...(fuel?[record.allocation&&'basis' in record.allocation?[fuelBasis(record.allocation),record.allocation.estimateReason].filter(Boolean).join(' · '):'整笔周期费用']:[]),record.note];
     })];
     const url=URL.createObjectURL(new Blob(['\uFEFF',lines.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const anchor=document.createElement('a');anchor.href=url;anchor.download=`${site}-${amountCategoryLabels[category]}-当前页.csv`;anchor.click();URL.revokeObjectURL(url);
   }

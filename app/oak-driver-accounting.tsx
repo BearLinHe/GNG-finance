@@ -127,10 +127,10 @@ function AmountDetails({ data, category, onClose }: { data: DriverAccountingResp
   if (!line) return null;
   return <IncomeDialog wide title={`${categories.find(item => item.key === category)?.label} · 核算依据`} busy={false} onClose={onClose}>
     <div className="oak-driver-use-body">
-      <div className={styles.detailSummary}><span>{line.pending.length ? '已确认小计' : '周期合计'}</span><strong>{line.subtotal == null ? '待核对' : incomeMoney(line.subtotal)}</strong></div>
+      <div className={styles.detailSummary}><span>{line.estimated ? '暂估小计' : line.pending.length ? '已确认小计' : '周期合计'}</span><strong>{line.subtotal == null ? '待核对' : incomeMoney(line.subtotal)}</strong></div>
       {line.pending.length ? <ul className="oak-driver-pending" aria-label="待核对事项">{line.pending.map(issue => <li key={issue}>{issue}</li>)}</ul> : null}
       {line.sources.length ? <div className="oak-stan-table oak-driver-detail-table"><table><thead><tr><th>计入日期</th><th>来源</th><th>金额 / USD</th></tr></thead><tbody>
-        {line.sources.map((source, index) => <tr key={index}><td>{source.dateFrom}{source.dateFrom !== source.dateTo ? <small>至 {source.dateTo}</small> : null}</td><td>{source.label}</td><td>{incomeMoney(source.amount)}</td></tr>)}
+        {line.sources.map((source, index) => <tr key={index}><td>{source.dateFrom}{source.dateFrom !== source.dateTo ? <small>至 {source.dateTo}</small> : null}</td><td>{source.label}{source.estimateReason && <small>{source.estimateReason}</small>}</td><td>{incomeMoney(source.amount)}</td></tr>)}
       </tbody></table></div> : <p className="muted">{line.amount === 0 ? '本周期无需计入此项' : '暂无已确认金额'}</p>}
     </div>
   </IncomeDialog>;
@@ -142,6 +142,7 @@ function AmountLine({ line, category, label, onOpen }: { line: NonNullable<Drive
   return <li><button type="button" className={styles.amountLine} title={`查看${label}核算依据`} onClick={onOpen}>
     <span className={styles.lineLabel}><Icon size={16} aria-hidden/>{label}</span>
     <span className={styles.figure} data-kind={category}><strong>{line.subtotal == null ? '—' : incomeMoney(line.subtotal)}</strong>
+      {line.estimated && <small>按天暂估</small>}
       {!!line.pending.length && <small>{line.subtotal == null ? '待核对' : '部分待核对'}</small>}</span>
     <ChevronRight size={15} aria-hidden/>
   </button></li>;
@@ -198,9 +199,10 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
   const name = result?.drivers.find(item => item.key === result.timeline.driverKey)?.name ?? '';
   const number = (id: string | null) => result?.vehicles.find(item => item.id === id)?.vehicleNumber ?? '未登记';
   const net = result?.profit.net;
+  const estimated = result?.profit.fuel.estimated;
   const lines = categories.filter(c => result?.profit[c.key]);
   useFinancePageFacts('vehicles',()=>result?{司机:name,核算开始:query.dateFrom,核算结束:query.dateTo,净盈亏:net,
-    收支:lines.map(c=>({项目:c.label,确认金额:result.profit[c.key]!.amount,已知小计:result.profit[c.key]!.subtotal,待核对数:result.profit[c.key]!.pending.length})),
+    盈亏含暂估:!!estimated,收支:lines.map(c=>({项目:c.label,核算金额:result.profit[c.key]!.amount,含暂估:!!result.profit[c.key]!.estimated,已知小计:result.profit[c.key]!.subtotal,待核对数:result.profit[c.key]!.pending.length})),
     用车:result.profit.periods.map(p=>({车号:number(p.vehicleId),开始:p.dateFrom,结束:p.dateTo})).slice(0,30)}:null,active);
 
   return <section className={styles.workspace} aria-label="司机盈亏" aria-busy={loading}>
@@ -227,7 +229,7 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
       {result.weekWork ? <DriverWeekSummary driver={result.weekWork}/> : period && <span className={styles.notice}>该司机本周无 PayOps 工单</span>}
       <div className={styles.overview} aria-label="司机盈亏汇总">
         <section className={styles.balance} data-state={!result.activeWork?'even':net==null?'pending':net<0?'loss':net>0?'profit':'even'}>
-          <div className={styles.balanceTitle}><h3>周期净盈亏</h3><span>{!result.activeWork?'未核算':net==null?'待核对':net<0?'亏损':net>0?'盈利':'持平'}</span></div>
+          <div className={styles.balanceTitle}><h3>周期净盈亏</h3><span>{estimated && net!=null && result.activeWork ? '暂估' : ''}{!result.activeWork?'未核算':net==null?'待核对':net<0?'亏损':net>0?'盈利':'持平'}</span></div>
           <strong className={styles.net}>{net==null?'—':incomeMoney(net)}</strong>
           {result.archivedWork ? <span className={styles.notice}>{result.activeWork ? '部分 Excel 作业已归档，无法核算整段盈亏' : 'Excel 作业已归档，本期无有效入账作业'}</span>
             : !result.activeWork && <span className={styles.notice}>{result.weekWork?.postingExempt ||

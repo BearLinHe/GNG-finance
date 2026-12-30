@@ -1,5 +1,5 @@
 import type { DriverTask } from './oak-driver-types';
-import { allocateFuelAmount, type FuelMileageContext } from './oak-fuel';
+import { allocateFuelAmount, fuelBasis, type FuelMileageContext } from './oak-fuel';
 import { summarizeIncome } from './oak-income';
 import { incomeActivityGaps, type IncomeActivitySource } from './oak-income-coverage';
 import { taskPayeeType } from './oak-payee';
@@ -18,8 +18,8 @@ export type DriverUse = { dateFrom: string | null; dateTo: string | null; vehicl
 export type DriverTimeline = { driverKey: string; version: number; uses: DriverUse[] };
 export type DriverChoice = { key: string; name: string };
 export type DriverUsePeriod = VehicleRange & { vehicleId: string | null; shared?: boolean };
-type Source = VehicleRange & { amount: number; label: string; vehicleId?: string };
-type Line = { amount: number | null; subtotal: number | null; pending: string[]; sources: Source[] };
+type Source = VehicleRange & { amount: number; label: string; vehicleId?: string; estimateReason?: string };
+type Line = { amount: number | null; subtotal: number | null; pending: string[]; sources: Source[]; estimated?: boolean };
 export type DriverProfit = { income: Line; labor: Line; fuel: Line; insurance: Line; maintenance: Line; other?: Line; net: number | null; periods: DriverUsePeriod[] };
 export type DriverAccountingResponse = {
   range: VehicleRange; periods: VehicleRange[]; drivers: DriverChoice[];
@@ -216,7 +216,8 @@ function usePeriods(timeline: DriverTimeline, range: VehicleRange, timelines: Dr
 
 const line = (sources: Source[], pending: string[], hasZero = false): Line => {
   const subtotal = sources.length || hasZero ? sum(sources.map(source => source.amount)) : null;
-  return { amount: pending.length ? null : subtotal, subtotal, pending: [...new Set(pending)], sources };
+  return { amount: pending.length ? null : subtotal, subtotal, pending: [...new Set(pending)], sources,
+    ...(sources.some(s => s.estimateReason) ? {estimated:true} : {}) };
 };
 
 const trialWindow = { dateFrom: davidTrialRange.dateFrom, dateTo: '2026-10-31' };
@@ -233,8 +234,8 @@ const davidInsurance = [
 
 export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; postedDriverId?: string; archivedWork?: boolean; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
   tasks: DriverTask[]; amounts: VehicleAmount[]; sources: IncomeActivitySource[]; keyFor: (name: string) => string | null;
-  repairStatus: RepairFeedStatus; settlements?: ProfitSettlement[]; mileage?: Record<string, FuelMileageContext> }): DriverProfit {
-  const { range, timeline, timelines, vehicles, tasks, amounts, sources, keyFor, settlements = [], mileage = {} } = input;
+  repairStatus: RepairFeedStatus; settlements?: ProfitSettlement[]; vehicleMileage?: Record<string, FuelMileageContext> }): DriverProfit {
+  const { range, timeline, timelines, vehicles, tasks, amounts, sources, keyFor, settlements = [], vehicleMileage = {} } = input;
   const belongs = (name: string) => keyFor(name) === timeline.driverKey;
   const work = tasks.filter(task => (task.postedWork ? task.postedWork.driverId === input.postedDriverId : belongs(task.driverName)) && inRange(task.workDate, range));
   const wages = amounts.filter(record => record.category === 'labor' && record.payroll && belongs(record.payroll.sheetName) && overlap(record, range));
@@ -354,26 +355,10 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
       if (!covers(fuel, window)) fuelIssues.push(`${number} 号车缺少该用车周期的油费明细`);
       for (const record of fuel) {
         const dates = overlap(record, window)!;
-        const owners = vehicleOwners(vehicleId, record, timelines);
-        const exclusive = owners.every(item => item.driverKey === timeline.driverKey);
-        const complete = covers(owners, record) && !owners.some((item, index) => index > 0 && overlap(item, owners[index - 1]));
-        const context: FuelMileageContext = { days: [], coverage: [], gaps: [] };
-        for (const owner of owners) {
-          const data = mileage[owner.driverKey];
-          if (!data) continue;
-          context.days.push(...data.days.filter(day => inRange(day.workDate, owner)));
-          for (const span of data.coverage) {
-            const coverage = overlap(span, owner);
-            if (coverage) context.coverage.push(coverage);
-          }
-          for (const gap of data.gaps) {
-            const span = overlap(gap, owner);
-            if (span) context.gaps.push({ ...span, reason: gap.reason });
-          }
-        }
-        const result = complete && (exclusive || !contains(dates, record)) ? allocateFuelAmount(record, dates, context) : null;
-        if (result?.allocatedAmount == null) fuelIssues.push(`${number} 号车：${result?.pendingReason ?? '油费账期有未登记或重叠的用车日期'}`);
-        else fuelSources.push({ ...dates, vehicleId, label: `油费明细 #${record.id}`, amount: result.allocatedAmount });
+        // The timeline clips this driver's share; the denominator is always the whole truck bill.
+        const result = allocateFuelAmount(record, dates, vehicleMileage[vehicleId]);
+        fuelSources.push({ ...dates, vehicleId, label: `${number} 号车 · 油费明细 #${record.id} · ${fuelBasis(result)}`,
+          amount: result.allocatedAmount, estimateReason: result.estimateReason });
       }
       if (!owner) {
         needsInsurance = true;

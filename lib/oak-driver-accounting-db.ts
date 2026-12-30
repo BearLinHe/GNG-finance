@@ -1,14 +1,11 @@
 import type { PoolClient } from 'pg';
-import { davidDriverKey, effectiveDriverTimelines, payopsDriverDirectory, driverProfit, DriverHandoffRequired, planDriverHandoffs, validateDriverUses, type DriverTimeline, type DriverAccountingResponse } from './oak-driver-accounting';
+import { effectiveDriverTimelines, payopsDriverDirectory, driverProfit, DriverHandoffRequired, planDriverHandoffs, validateDriverUses, type DriverTimeline, type DriverAccountingResponse } from './oak-driver-accounting';
 import { readRepairFeed } from './oak-repair-db';
-import { readFuelMileageData } from './oak-fuel-db';
-import type { FuelMileageContext } from './oak-fuel';
-import { incomeActivityGaps } from './oak-income-coverage';
+import { readFuelMileage } from './oak-fuel-db';
 import { IncomeInputError } from './oak-income-db';
 import { hasArchivedDriverWork, readActiveDriverLedger } from './active-driver-ledger';
 import type { ProfitSettlement } from './oak-period-profit';
 import { vehicleRange, type VehicleRange } from './oak-vehicle-accounting';
-import { isArchivedIncomeWage } from './oak-vehicle-income';
 import type { OakVehicle } from './oak-vehicles';
 import { isSavTransport, transportSite, transportTimeZone, withTransportClient } from './transport-db';
 import type { PayopsStatement } from './payops';
@@ -49,7 +46,7 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
     const timelines = await getTimelines(client, vehicles);
     const timeline = timelines.find(item => item.driverKey === driverKey) ?? { driverKey, version: 0, uses: [] };
     const repairPromise = readRepairFeed(vehicles);
-    const { tasks, amounts, sources, archived, excludedImportIds, rules, postings } = await readActiveDriverLedger(client, vehicles, range, keyFor);
+    const { tasks, amounts, sources, excludedImportIds, rules, postings } = await readActiveDriverLedger(client, vehicles, range, keyFor);
     const postedDriverId = driverIds.get(driverKey);
     const weekLegs = legs.filter(leg => leg.driverId === postedDriverId);
     const live = weekLegs.length
@@ -62,30 +59,11 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: { 
       s.payee_type as "payeeType",s.base_amount::float8 as "baseAmount",s.adjustments,s.status,'[]'::jsonb as "taskIds"
       from oak_weekly_settlements s where s.status='confirmed' and s.week_start<=$2::date and s.week_end>=$1::date`, [range.dateFrom, range.dateTo])).rows;
     const fuel = amounts.filter(item => item.category === 'fuel' && timeline.uses.some(use => use.vehicleId === item.vehicleId && (!use.dateFrom || use.dateFrom <= item.dateTo) && (!use.dateTo || use.dateTo >= item.dateFrom)));
-    const mileage: Record<string, FuelMileageContext> = Object.create(null);
-    if (fuel.length && (sav || driverKey !== davidDriverKey || range.dateFrom < '2026-08-01' || range.dateTo > '2026-10-31')) {
-      const from = fuel.map(item => item.dateFrom).sort()[0];
-      const to = fuel.map(item => item.dateTo).sort().at(-1)!;
-      const data = await readFuelMileageData(client, from, to, excludedImportIds);
-      const get = (key: string) => mileage[key] ??= { days: [], coverage: [], gaps: [] };
-      for (const day of data.days) {
-        const key = keyFor(day.driverName);
-        if (key) get(key).days.push(day);
-      }
-      for (const source of data.sources) {
-        const key = keyFor(source.driverName);
-        if (key && source.dateFrom && source.dateTo) get(key).coverage.push({ dateFrom: source.dateFrom, dateTo: source.dateTo });
-      }
-      const wages = data.wages.filter(record => !isArchivedIncomeWage(record, archived));
-      for (const wage of incomeActivityGaps(wages, sources, { dateFrom: from, dateTo: to })) {
-        const key = keyFor(wage.sheetName);
-        if (key) get(key).gaps.push({ ...wage, reason: `尚未同步作业：${wage.fileName}` });
-      }
-    }
+    const vehicleMileage = await readFuelMileage(vehicles, fuel);
     const repair = await repairPromise;
     const invoices = repair.records.filter(r => r.dateFrom <= range.dateTo && r.dateTo >= range.dateFrom);
     const payops = preview?.sheet ?? payroll.find(s => s.driverId === postedDriverId);
-    const profit = driverProfit({ site, payops, postedDriverId, archivedWork, range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, mileage });
+    const profit = driverProfit({ site, payops, postedDriverId, archivedWork, range, timeline, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, vehicleMileage });
     return { range, periods, drivers, activeWork, archivedWork, weekWork, vehicles: vehicles.filter(vehicle => vehicle.vehicleNumber).map(({ id, vehicleNumber }) => ({ id, vehicleNumber })), timeline, profit };
   }, 'begin isolation level repeatable read read only', { initOak: false });
 }

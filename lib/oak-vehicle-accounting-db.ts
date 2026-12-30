@@ -73,7 +73,7 @@ async function readAccounting(client: PoolClient, query: AccountingQuery, freshR
   const repairFeed=await repairPromise;
   const ledgerAmounts=await readVehicleAmounts(client, {dateFrom:from,dateTo:to});
   const activitySources=await readIncomeActivitySources(client,vehicles);
-  const fuelMileage=await readFuelMileage(client,vehicles,ledgerAmounts);
+  const fuelMileage=await readFuelMileage(vehicles,ledgerAmounts);
   const amountRows = [...ledgerAmounts,...repairFeed.records.filter(item=>item.dateFrom<=to&&item.dateTo>=from)];
   const rows = selected.map(vehicle => {
     const range = ranges.get(vehicle.id)!;

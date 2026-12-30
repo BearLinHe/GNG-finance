@@ -1,38 +1,78 @@
-import type {PoolClient} from 'pg';
-import type {OakVehicle} from './oak-vehicles';
-import type {VehicleAmount} from './oak-vehicle-amounts';
-import type {VehicleRange} from './oak-vehicle-accounting';
-import {buildFuelMileageContexts,sumRecordedVehicleMiles,type FuelMileageContext,type FuelMileageDay,type FuelMileageSource} from './oak-fuel';
+import type { PoolClient } from 'pg';
+import type { FuelMileageContext } from './oak-fuel';
+import type { VehicleAmount } from './oak-vehicle-amounts';
+import type { OakVehicle } from './oak-vehicles';
+import { settlementWeek } from './oak-workflow';
+import { withPayopsRead } from './payops-db';
+import { postingExemption } from './payops-work';
+import { transportSite } from './transport-db';
 
-export async function readRecordedVehicleMiles(client:PoolClient,vehicles:OakVehicle[],vehicleId:string,range?:VehicleRange){
- const {rows}=await client.query<{driverName:string;miles:number}>(`select driver_name as "driverName",sum(miles)::float8 as miles
-   from oak_driver_tasks where miles>=0 and miles<>'NaN'::numeric
-   and ($1::date is null or work_date between $1::date and $2::date) group by driver_name`,[range?.dateFrom??null,range?.dateTo??null]);
- return sumRecordedVehicleMiles(vehicles,rows,vehicleId);
+type TruckDay = {
+  driverId: string; name: string; truck: string | null; workDate: string; miles: number | null;
+};
+
+export async function queryFuelDays(client: PoolClient, departmentId: string, from: string, to: string) {
+  // Fuel follows actual trip dates, including empty and unpriced legs, not salary or posting dates.
+  const { rows } = await client.query<TruckDay>(`
+    select d.id::text as "driverId", d.full_name as name, trim(t.truck_snapshot->>'truck_code') as truck,
+      t.trip_date::text as "workDate",
+      case when bool_or(t.miles is null or t.miles < 0) then null
+           else sum(t.miles)::float8 end as miles
+    from pay.trips t join ops.drivers d on d.id=t.driver_id
+    where d.department_id=$1 and t.trip_date between $2::date and $3::date
+    group by d.id,d.full_name,trim(t.truck_snapshot->>'truck_code'),t.trip_date
+    order by t.trip_date,d.id,truck`, [departmentId, from, to]);
+  return rows;
 }
 
-export async function readFuelMileageData(client:PoolClient,from:string,to:string,excludedImportIds:number[]=[]){
- const {rows}=await client.query<{days:Array<FuelMileageDay&{driverName:string}>;sources:FuelMileageSource[];wages:Pick<VehicleAmount,'id'|'category'|'vehicleId'|'dateFrom'|'dateTo'|'payroll'>[]}>(`with relevant as (
-   select t.id,t.driver_name,t.sheet_name,t.work_date,t.miles,i.file_hash,i.file_name,i.period_from,i.period_to
-   from oak_driver_tasks t join oak_driver_imports i on i.id=t.import_id
-   where t.import_id <> all($3::bigint[]) and
-     (t.work_date between $1::date and $2::date or (i.period_from<=$2::date and i.period_to>=$1::date))
-  ), daily as (
-   select driver_name,work_date,case when count(*) filter(where miles is null or miles<0)>0 then null else sum(miles)::float8 end as miles
-   from relevant where work_date between $1::date and $2::date group by driver_name,work_date
-  ), sources as (select driver_name,sheet_name,file_hash,file_name,period_from,period_to,jsonb_agg(id::text order by id) as task_ids
-    from relevant group by driver_name,sheet_name,file_hash,file_name,period_from,period_to)
-  select
-   coalesce((select jsonb_agg(jsonb_build_object('driverName',driver_name,'workDate',work_date::text,'miles',miles)) from daily),'[]') as days,
-   coalesce((select jsonb_agg(jsonb_build_object('driverName',driver_name,'sheetName',sheet_name,'fileHash',file_hash,'fileName',file_name,'dateFrom',period_from::text,'dateTo',period_to::text,'taskIds',task_ids)) from sources),'[]') as sources,
-   coalesce((select jsonb_agg(jsonb_build_object('id',id::text,'category',category,'vehicleId',vehicle_id,'dateFrom',date_from::text,'dateTo',date_to::text,'payroll',payroll_source)) from oak_vehicle_amounts
-    where category='labor' and voided_at is null and payroll_source is not null and date_from<=$2::date and date_to>=$1::date),'[]') as wages`,[from,to,excludedImportIds]);
- return rows[0];
+export function payopsFuelMileage(site: 'OAK' | 'SAV', vehicles: OakVehicle[], rows: TruckDay[]) {
+  const contexts: Record<string, FuelMileageContext> = Object.create(null);
+  const key = (truck: string) => truck.trim().toUpperCase().replace(/^0+(?=\d+$)/, '');
+  const trucks = new Map<string, string | null>();
+  for (const v of vehicles) {
+    if (!v.vehicleNumber) continue;
+    const code = key(v.vehicleNumber);
+    trucks.set(code, trucks.has(code) ? null : v.id);
+  }
+  // A truck with no work sheet for an entire Saturday-Friday week has unknown miles,
+  // not zero. Never guess a truck from the current driver's name after a handoff.
+  const weeks = new Map<string, { dateFrom: string; dateTo: string; ids: Set<string>; missing: boolean }>();
+  for (const row of rows) {
+    if (postingExemption(site, row.name)) continue;
+    const { start, end } = settlementWeek(row.workDate);
+    const weekKey = row.driverId + ':' + start;
+    const week = weeks.get(weekKey) ?? { dateFrom: start, dateTo: end, ids: new Set<string>(), missing: false };
+    weeks.set(weekKey, week);
+    const id = row.truck && trucks.get(key(row.truck));
+    if (!id) { week.missing = true; continue; }
+    week.ids.add(id);
+    const context = contexts[id] ??= { days: [], coverage: [], gaps: [] };
+    context.days.push({workDate: row.workDate, miles: Number.isFinite(row.miles) ? row.miles : null});
+  }
+  for (const {dateFrom, dateTo, ids, missing} of weeks.values()) {
+    for (const id of ids) {
+      contexts[id].coverage.push({dateFrom, dateTo});
+      if (missing) contexts[id].gaps.push({dateFrom, dateTo, reason:'PayOps 工作周有未匹配车号的工单'});
+    }
+  }
+  return contexts;
 }
 
-export async function readFuelMileage(client:PoolClient,vehicles:OakVehicle[],records:VehicleAmount[]):Promise<Record<string,FuelMileageContext>>{
- const fuel=records.filter(record=>record.category==='fuel');if(!fuel.length)return {};
- const from=fuel.map(record=>record.dateFrom).sort()[0],to=fuel.map(record=>record.dateTo).sort().at(-1)!;
- const {days,sources,wages}=await readFuelMileageData(client,from,to);
- return buildFuelMileageContexts(vehicles,days,sources,wages);
+export async function readFuelMileage(vehicles: OakVehicle[], records: VehicleAmount[]): Promise<Record<string, FuelMileageContext>> {
+  const fuel = records.filter(record => record.category === 'fuel');
+  if (!fuel.length) return {};
+  // Inspect the same complete work weeks even when a filter removes adjacent bills.
+  const from = settlementWeek(fuel.map(r => r.dateFrom).sort()[0]).start;
+  const to = settlementWeek(fuel.map(r => r.dateTo).sort().at(-1)!).end;
+  const site = transportSite();
+  const ids = new Set(fuel.map(r => r.vehicleId));
+  const rows = await withPayopsRead(site, null, (client, dept) => queryFuelDays(client, dept.id, from, to))
+    .catch(() => null);
+  if (!rows) {
+    return Object.fromEntries([...ids].map(id => [id, {days:[], coverage:[], gaps:[
+      {dateFrom:from, dateTo:to, reason:'PayOps 里程暂时无法读取'}
+    ]}]));
+  }
+  const contexts = payopsFuelMileage(site, vehicles, rows);
+  return Object.fromEntries(Object.entries(contexts).filter(([id]) => ids.has(id)));
 }

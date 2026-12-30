@@ -6,9 +6,9 @@ import {matchesPayrollActivityLink,type PayrollActivityTarget} from './oak-payro
 export type FuelMileageDay={workDate:string;miles:number|null};
 export type FuelMileageContext={days:FuelMileageDay[];coverage:VehicleRange[];gaps:Array<VehicleRange&{reason:string}>};
 export type FuelMileageSource={driverName:string;sheetName:string;fileHash:string;fileName:string;dateFrom:string|null;dateTo:string|null;taskIds?:string[]};
-export type FuelAllocation={allocatedAmount:number|null;overlapDays:number;totalDays:number;basis:'mileage';periodMiles:number|null;rangeMiles:number|null;unitPrice:number|null;pendingReason?:string};
+export type FuelAllocation={allocatedAmount:number;overlapDays:number;totalDays:number;basis:'mileage'|'estimated-days'|'full';periodMiles:number|null;rangeMiles:number|null;unitPrice:number|null;estimateReason?:string};
 export type FuelWorkMileage=VehicleRange&{miles:number|null;pendingReason?:string};
-export type FuelLedgerSummary={amount:number;miles:number;rate:number|null};
+export type FuelLedgerSummary={amount:number;miles:number;rate:number|null;estimated?:boolean;incomplete?:boolean};
 const day=(date:string)=>Date.parse(`${date}T00:00:00Z`)/86400000;
 const overlaps=(a:VehicleRange,b:VehicleRange)=>a.dateFrom<=b.dateTo&&a.dateTo>=b.dateFrom;
 const validMiles=(miles:number|null):miles is number=>miles!=null&&Number.isFinite(miles)&&miles>=0;
@@ -20,7 +20,7 @@ function mileageCoverageIssue(context:FuelMileageContext,range:VehicleRange){
  for(const source of context.coverage.filter(item=>overlaps(item,range)).sort((a,b)=>a.dateFrom.localeCompare(b.dateFrom))){
   if(day(source.dateFrom)>cursor)break;cursor=Math.max(cursor,day(source.dateTo)+1);
  }
- if(cursor<=day(range.dateTo))return '作业周表未覆盖完整，请补齐该区间工单';
+ if(cursor<=day(range.dateTo))return 'PayOps 工单里程未覆盖完整账期';
 }
 
 export function summarizeFuelWorkMileage(record:VehicleRange,filter?:VehicleRange|null,context?:FuelMileageContext):FuelWorkMileage|null{
@@ -64,24 +64,35 @@ export function buildFuelMileageContexts(vehicles:OakVehicle[],days:Array<FuelMi
 export function allocateFuelAmount(record:VehicleRange&{amount:number},range:VehicleRange,context?:FuelMileageContext):FuelAllocation{
  const from=record.dateFrom>range.dateFrom?record.dateFrom:range.dateFrom,to=record.dateTo<range.dateTo?record.dateTo:range.dateTo;
  const totalDays=day(record.dateTo)-day(record.dateFrom)+1,overlapDays=Math.max(0,day(to)-day(from)+1);
- const result:FuelAllocation={allocatedAmount:null,overlapDays,totalDays,basis:'mileage',periodMiles:null,rangeMiles:null,unitPrice:null};
+ const result:FuelAllocation={allocatedAmount:0,overlapDays,totalDays,basis:'full',periodMiles:null,rangeMiles:null,unitPrice:null};
  if(!overlapDays)return {...result,allocatedAmount:0};
  if(from===record.dateFrom&&to===record.dateTo)return {...result,allocatedAmount:record.amount};
  if(record.amount===0)return {...result,allocatedAmount:0};
- const pending=(pendingReason:string)=>({...result,pendingReason});
- if(!context)return pending('缺少完整费用周期的作业里程');
- const coverageIssue=mileageCoverageIssue(context,record);if(coverageIssue)return pending(coverageIssue);
+ const cents=Math.round(record.amount*100);
+ const estimate=(estimateReason:string):FuelAllocation=>{
+  // Carry fractional cents forward so any contiguous slices add up to the bill.
+  const offset=day(from)-day(record.dateFrom);
+  const prefix=(days:number)=>Number(BigInt(cents)*BigInt(days)/BigInt(totalDays));
+  return {...result,basis:'estimated-days',estimateReason,allocatedAmount:(prefix(offset+overlapDays)-prefix(offset))/100};
+ };
+ if(!context)return estimate('缺少该车的 PayOps 工单里程');
+ const coverageIssue=mileageCoverageIssue(context,record);if(coverageIssue)return estimate(coverageIssue);
  const days=context.days.filter(item=>item.workDate>=record.dateFrom&&item.workDate<=record.dateTo);
- if(days.some(item=>!validMiles(item.miles)))return pending('费用周期内有作业缺少有效里程');
+ if(days.some(item=>!validMiles(item.miles)))return estimate('费用周期内有作业缺少有效里程');
  const total=days.reduce((sum,item)=>sum+units(item),0);
- if(!Number.isSafeInteger(total))return pending('费用周期里程数值异常，请核对');
- if(!total)return pending('费用周期总里程为 0，需核对里程');
+ if(!Number.isSafeInteger(total))return estimate('费用周期里程数值异常');
+ if(!total)return estimate('费用周期总里程为 0');
  const before=days.filter(item=>item.workDate<from).reduce((sum,item)=>sum+units(item),0);
  const within=days.filter(item=>item.workDate>=from&&item.workDate<=to).reduce((sum,item)=>sum+units(item),0);
- const cents=Math.round(record.amount*100);
  // Round cumulative mileage shares so adjacent periods reconcile to the original cents.
  const prefix=(miles:number)=>Number((BigInt(cents)*BigInt(miles)*2n+BigInt(total))/(BigInt(total)*2n));
- return {...result,allocatedAmount:(prefix(before+within)-prefix(before))/100,periodMiles:total/100,rangeMiles:within/100,unitPrice:record.amount/(total/100)};
+ return {...result,basis:'mileage',allocatedAmount:(prefix(before+within)-prefix(before))/100,periodMiles:total/100,rangeMiles:within/100,unitPrice:record.amount/(total/100)};
+}
+
+export function fuelBasis(fuel:FuelAllocation){
+ if(fuel.basis==='estimated-days')return `按天暂估 · ${fuel.overlapDays} / ${fuel.totalDays} 天`;
+ if(fuel.basis==='mileage')return `PayOps · ${fuel.rangeMiles} / ${fuel.periodMiles} mi`;
+ return '整笔周期费用';
 }
 
 export function sumRecordedVehicleMiles(vehicles:OakVehicle[],rows:Array<{driverName:string;miles:number}>,vehicleId:string){
@@ -94,4 +105,31 @@ export function sumRecordedVehicleMiles(vehicles:OakVehicle[],rows:Array<{driver
 export function summarizeFuelLedger(records:Array<Pick<VehicleAmount,'amount'>>,miles:number):FuelLedgerSummary{
  const amount=records.reduce((sum,record)=>sum+Math.round(record.amount*100),0)/100;
  return {amount,miles,rate:records.length&&miles>0?amount/miles:null};
+}
+
+export function summarizeFuelScope(records:VehicleAmount[], mileage:Record<string,FuelMileageContext>, range?:VehicleRange):FuelLedgerSummary{
+ const vehicles=new Map<string,VehicleRange[]>();
+ let estimated=false,incomplete=false;
+ const scoped=records.map(record=>{
+  const context=mileage[record.vehicleId];
+  const slice=range?allocateFuelAmount(record,range,context):null;
+  if(slice?.basis==='estimated-days')estimated=true;
+  const work=summarizeFuelWorkMileage(record,range,context);
+  if(work){
+   if(work.pendingReason)incomplete=true;
+   const spans=vehicles.get(record.vehicleId)??[];
+   spans.push(work);
+   vehicles.set(record.vehicleId,spans);
+  }
+  return {amount:slice?.allocatedAmount??record.amount};
+ });
+ // Multiple charges for a truck may cover the same trip. Count those miles only once.
+ let unitsTotal=0;
+ for(const [id,spans] of vehicles){
+  for(const item of mileage[id]?.days??[]){
+   if(validMiles(item.miles)&&spans.some(span=>item.workDate>=span.dateFrom&&item.workDate<=span.dateTo))unitsTotal+=units(item);
+  }
+ }
+ const summary=summarizeFuelLedger(scoped,unitsTotal/100);
+ return {...summary,estimated,incomplete,rate:estimated||incomplete?null:summary.rate};
 }

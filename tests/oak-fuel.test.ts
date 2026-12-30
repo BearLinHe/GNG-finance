@@ -1,6 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {allocateFuelAmount,buildFuelMileageContexts,summarizeFuelLedger,summarizeFuelWorkMileage,sumRecordedVehicleMiles,type FuelMileageContext} from '../lib/oak-fuel';
-import {readRecordedVehicleMiles} from '../lib/oak-fuel-db';
+import {allocateFuelAmount,buildFuelMileageContexts,summarizeFuelLedger,summarizeFuelScope,summarizeFuelWorkMileage,sumRecordedVehicleMiles,type FuelMileageContext} from '../lib/oak-fuel';
+import {payopsFuelMileage,queryFuelDays} from '../lib/oak-fuel-db';
 import type {PoolClient} from 'pg';
 import {calculateDatedVehicleAccounting,type VehicleAmount} from '../lib/oak-vehicle-amounts';
 import {oakVehicleSeeds} from '../lib/oak-vehicles';
@@ -36,7 +36,7 @@ test('mileage checks gaps in the display interval independently of full-period f
  const partial={...mileage,gaps:[gap]};
  assert.equal(summarizeFuelWorkMileage(month,null,partial)?.pendingReason,gap.reason);
  assert.deepEqual(summarizeFuelWorkMileage(month,week,partial),{...week,miles:858,pendingReason:undefined});
- assert.equal(allocateFuelAmount(source,week,partial).allocatedAmount,null);
+ assert.equal(allocateFuelAmount(source,week,partial).estimateReason,gap.reason);
 });
 test('fuel summary divides all matched fee amounts by independently recorded mileage once',()=>{
  const fees=[{...source,amount:6754.66},{...source,amount:3580.49}];
@@ -51,27 +51,52 @@ test('recorded miles include vehicle aliases without counting other or unmapped 
  assert.equal(sumRecordedVehicleMiles(oakVehicleSeeds,rows,vehicle.id),858);
  assert.equal(sumRecordedVehicleMiles(oakVehicleSeeds,rows,''),1158);
 });
-test('summary mileage query uses only the work date filter, not fuel periods or payroll coverage',async()=>{
+test('PayOps uses actual dates and the selected department, not the settlement or posting date',async()=>{
  const client={async query(sql:string,args:unknown[]){
-  assert.match(sql,/sum\(miles\)/);
-  assert.match(sql,/work_date between \$1::date and \$2::date/);
-  assert.doesNotMatch(sql,/oak_vehicle_amounts|oak_driver_imports/);
-  assert.deepEqual(args,[week.dateFrom,week.dateTo]);
-  return {rows:[{driverName:vehicle.driverName,miles:858}]};
+  assert.match(sql,/from pay\.trips/);
+  assert.match(sql,/d\.department_id=\$1/);
+  assert.match(sql,/t\.trip_date between \$2::date and \$3::date/);
+  assert.doesNotMatch(sql,/settle_date|oak_driver_tasks/);
+  assert.deepEqual(args,['dept',week.dateFrom,week.dateTo]);
+  return {rows:[]};
  }} as unknown as PoolClient;
- assert.equal(await readRecordedVehicleMiles(client,oakVehicleSeeds,vehicle.id,week),858);
+ await queryFuelDays(client,'dept',week.dateFrom,week.dateTo);
 });
-test('missing coverage or missing task mileage never silently falls back to time proration',()=>{
- assert.equal(allocateFuelAmount(source,week).allocatedAmount,null);
- assert.match(allocateFuelAmount(source,week,{...mileage,coverage:[week]}).pendingReason!,/未覆盖完整/);
- const missing=allocateFuelAmount(source,week,{...mileage,gaps:[{dateFrom:'2026-08-15',dateTo:'2026-08-21',reason:'尚未同步作业：8_15-8_21.xlsx'}]});
- assert.equal(missing.allocatedAmount,null);assert.match(missing.pendingReason!,/8_15-8_21/);
- for(const miles of [null,-1,NaN])assert.equal(allocateFuelAmount(source,week,{...mileage,days:[...mileage.days,{workDate:'2026-08-20',miles}]}).allocatedAmount,null);
+test('fuel mileage follows actual truck numbers, skips split-pay copies and detects missing weeks',()=>{
+ const leg={driverId:'A',name:'Driver',truck:'877',workDate:'2026-08-02',miles:100};
+ const rows=[leg,{...leg,truck:'905',miles:42},{...leg,driverId:'B',workDate:'2026-08-12',miles:300},
+   {...leg,name:'韩涛',driverId:'C'},{...leg,name:'0608',driverId:'D'}];
+ const contexts=payopsFuelMileage('OAK',oakVehicleSeeds,rows);
+ const bill={...source,dateTo:'2026-08-14',amount:1200};
+ const actual=allocateFuelAmount(bill,week,contexts[vehicle.id]);
+ assert.equal(actual.basis,'mileage');
+ assert.equal(actual.allocatedAmount,300);
+ assert.equal(actual.periodMiles,400);
+ assert.equal(summarizeFuelWorkMileage(bill,week,contexts[vehicle.id])?.miles,100);
+ assert.equal(allocateFuelAmount(source,week,contexts[vehicle.id]).basis,'estimated-days');
+ const missing=payopsFuelMileage('OAK',oakVehicleSeeds,[...rows,{...leg,truck:null}]);
+ assert.equal(allocateFuelAmount(bill,week,missing[vehicle.id]).basis,'estimated-days');
+ const record={...bill,vehicleId:vehicle.id,category:'fuel'} as VehicleAmount;
+ const summary=summarizeFuelScope([record,record],contexts,week);
+ assert.equal(summary.amount,600);assert.equal(summary.miles,100);assert.equal(summary.rate,6);
+ const partial=summarizeFuelScope([record],missing,week);
+ assert.equal(partial.estimated,true);assert.equal(partial.rate,null);
 });
-test('a known no-driving day allocates zero while a zero monthly denominator remains pending',()=>{
+test('incomplete, invalid or zero mileage is explicitly estimated by inclusive bill days',()=>{
+ const expected=Math.floor(511787*7/31)/100;
+ const missing=allocateFuelAmount(source,week);
+ assert.equal(missing.basis,'estimated-days');assert.equal(missing.allocatedAmount,expected);
+ assert.match(allocateFuelAmount(source,week,{...mileage,coverage:[week]}).estimateReason!,/未覆盖完整/);
+ for(const miles of [null,-1,NaN,0]){
+  const result=allocateFuelAmount(source,week,{...mileage,days:[{workDate:'2026-08-20',miles}]});
+  assert.equal(result.basis,'estimated-days');
+  assert.equal(result.allocatedAmount,expected);
+ }
  assert.equal(allocateFuelAmount(source,{dateFrom:'2026-08-01',dateTo:'2026-08-02'},mileage).allocatedAmount,0);
- assert.equal(allocateFuelAmount(source,week,{...mileage,days:[]}).allocatedAmount,null);
- assert.equal(allocateFuelAmount({...source,amount:0},week).allocatedAmount,0);
+ assert.equal(allocateFuelAmount({...source,amount:0},week).basis,'full');
+ assert.equal(allocateFuelAmount(source,month).basis,'full');
+ const days=Array.from({length:31},(_,i)=>'2026-08-'+String(i+1).padStart(2,'0'));
+ assert.equal(days.reduce((sum,date)=>sum+Math.round(allocateFuelAmount(source,{dateFrom:date,dateTo:date}).allocatedAmount*100),0),511787);
 });
 test('daily, weekly and cross-month fuel slices reconcile to the exact original cents',()=>{
  const days=Array.from({length:31},(_,i)=>`2026-08-${String(i+1).padStart(2,'0')}`);
@@ -94,9 +119,9 @@ test('payroll gaps cannot be hidden by unrelated manual income and coverage keys
  const a=buildFuelMileageContexts([vehicle],days,sources,[]),b=buildFuelMileageContexts([vehicle],[...days].reverse(),[...sources].reverse(),[]);assert.deepEqual(a,b);
  assert.equal(allocateFuelAmount(source,week,a[vehicle.id]).allocatedAmount,2047.15);
 });
-test('main accounting and line allocations use the same mileage result and preserve missing-data status',()=>{
+test('main accounting and line allocations use the same mileage result and flag estimates',()=>{
  const record:VehicleAmount={id:'fuel',vehicleId:vehicle.id,category:'fuel',...source,payeeType:null,note:'',version:1,requestKey:'fuel-source',sourceReviewId:null,updatedAt:week.dateFrom};
  const row=calculateDatedVehicleAccounting(vehicle,week,[],[],null,'hash',[record],undefined,undefined,mileage);
  assert.equal(row.lines.fuel.amount,643.01);assert.equal(row.amounts![0].allocatedAmount,643.01);
- const pending=calculateDatedVehicleAccounting(vehicle,week,[],[],null,'hash',[record]);assert.equal(pending.lines.fuel.amount,null);assert.equal(pending.amounts![0].allocatedAmount,null);assert.equal(pending.totalCost,null);assert.equal(pending.net,null);
+ const pending=calculateDatedVehicleAccounting(vehicle,week,[],[],null,'hash',[record]);assert.equal(pending.lines.fuel.estimated,true);assert.equal(pending.amounts![0].allocatedAmount,Math.floor(511787*7/31)/100);assert.equal(pending.totalCost,null);assert.equal(pending.net,null);
 });

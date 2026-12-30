@@ -156,25 +156,52 @@ test('handoff apportions one vehicle shared bill by verified miles for fuel and 
   const full = date('2026-11-01', '2026-11-30');
   const monthly = [amount('fuel', '877', 1200, full), amount('insurance', '877', 900, full), payroll(date('2026-11-01', '2026-11-10'), '张晓澄', '877')];
   const input = { ...base, timeline: a, timelines: [a, b], range: date('2026-11-01', '2026-11-10'), amounts: monthly, tasks: [task('张晓澄', '2026-11-08', 2000)], sources: [{ fileHash: 'sample', sheetNames: ['张晓澄'] }] };
-  const mileage = { [a.driverKey]: { coverage: [full], days: [{ workDate: '2026-11-08', miles: 100 }], gaps: [] },
-    [b.driverKey]: { coverage: [full], days: [{ workDate: '2026-11-16', miles: 300 }], gaps: [] } };
-  const result = driverProfit({ ...input, mileage });
+  const vehicleMileage = { [vehicle('877')]: { coverage: [full], days: [{ workDate: '2026-11-08', miles: 100 },
+    { workDate: '2026-11-16', miles: 300 }], gaps: [] } };
+  const result = driverProfit({ ...input, vehicleMileage });
   assert.equal(result.fuel.amount, 300);
   assert.equal(result.insurance.amount, 300);
   assert.equal(result.net, 700);
-  const mixed = driverProfit({ ...input, mileage, archivedWork: true });
+  const mixed = driverProfit({ ...input, vehicleMileage, archivedWork: true });
   assert.equal(mixed.income.subtotal, 2000);
   assert.equal(mixed.income.amount, null);
   assert.equal(mixed.net, null);
-  const repaired = driverProfit({...input,mileage,amounts:[...monthly,amount('maintenance','877',85,date('2026-11-09'))]});
+  const repaired = driverProfit({...input,vehicleMileage,amounts:[...monthly,amount('maintenance','877',85,date('2026-11-09'))]});
   assert.equal(repaired.maintenance.amount,85);
   assert.equal(repaired.net,615);
-  const offline = driverProfit({...input,mileage,repairStatus:{...repairStatus,available:false}});
+  const offline = driverProfit({...input,vehicleMileage,repairStatus:{...repairStatus,available:false}});
   assert.equal(offline.maintenance.amount,null);
   assert.equal(offline.net,null);
-  const incomplete = driverProfit({ ...input, mileage: { [a.driverKey]: mileage[a.driverKey] } });
-  assert.equal(incomplete.fuel.amount, null);
-  assert.equal(incomplete.net, null);
+  const incomplete = driverProfit(input);
+  assert.equal(incomplete.fuel.amount, 400);
+  assert.equal(incomplete.fuel.estimated, true);
+  assert.equal(incomplete.net, 600);
+  assert.equal(driverProfit({...input, timeline:b, range:b.uses[0]}).fuel.amount, 800);
+});
+
+test('incomplete PayOps mileage estimates only the selected truck days and clears on complete coverage',()=>{
+  const range = date('2026-11-07','2026-11-13'), bill = date('2026-10-26','2026-12-11');
+  const id = vehicle('16');
+  const driver = {driverKey:keyFor('李屈')!,version:1,uses:[{vehicleId:id,...bill}]};
+  const input = {...base,range,timeline:driver,timelines:[driver],tasks:[task('李屈',range.dateFrom,8380)],
+    amounts:[amount('fuel','16',7672.57,bill),amount('insurance','16',359.85,range),payroll(range,'李屈','16',2000)],
+    sources:[{fileHash:'sample',sheetNames:['李屈']}]};
+  const days = [{workDate:range.dateFrom,miles:780.4},{workDate:'2026-12-05',miles:3737}];
+  const estimated = driverProfit({...input,vehicleMileage:{[id]:{coverage:[date(range.dateFrom,bill.dateTo)],days,gaps:[]}}});
+  assert.equal(estimated.fuel.amount,1142.72);
+  assert.equal(estimated.fuel.estimated,true);
+  assert.match(estimated.fuel.sources[0].label,/按天暂估.*7 \/ 47/);
+  assert.equal(estimated.net,4877.43);
+  const actual = driverProfit({...input,vehicleMileage:{[id]:{coverage:[bill],days,gaps:[]}}});
+  assert.equal(actual.fuel.amount,Math.round(767257*780.4/4517.4)/100);
+  assert.ok(!actual.fuel.estimated);
+  assert.match(actual.fuel.sources[0].label,/PayOps/);
+  const missing = driverProfit({...input,amounts:input.amounts.slice(1)});
+  assert.equal(missing.fuel.amount,null);
+  assert.equal(missing.net,null);
+  const shared = driverProfit({...input,timelines:[driver,{...driver,driverKey:'another'}]});
+  assert.equal(shared.fuel.amount,null);
+  assert.equal(shared.net,null);
 });
 
 test('rejects reversed, overlapping and unnumbered vehicle records before saving', () => {

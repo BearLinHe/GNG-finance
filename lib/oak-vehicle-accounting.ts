@@ -28,7 +28,7 @@ export type VehicleAccountingInput = VehicleRange & {
 };
 export type VehicleAccountingReview = VehicleAccountingInput & { updatedAt: string };
 export type VehicleAccountingLine = { amount: number | null; source: "auto" | "manual" | "ledger" | "missing"; basis: string; notApplicable?: boolean;
-  knownAmount?: number; pendingReason?: string; missingWorkDates?: string[] };
+  knownAmount?: number; pendingReason?: string; missingWorkDates?: string[]; estimated?: boolean };
 export function applyOwnerVehicleCosts(lines: Record<VehicleField, VehicleAccountingLine>, owner: boolean) {
   if (!owner) return;
   for (const field of ['maintenance', 'insurance'] as const) lines[field] = { amount: 0, source: 'auto', notApplicable: true,
