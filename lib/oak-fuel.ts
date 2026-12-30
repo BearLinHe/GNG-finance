@@ -4,6 +4,7 @@ import {vehicleForSubject,type OakVehicle} from './oak-vehicles';
 import {matchesPayrollActivityLink,type PayrollActivityTarget} from './oak-payroll-activity';
 
 export type FuelMileageDay={workDate:string;miles:number|null;matchedMiles?:number};
+export type FuelTruckReview={workDate:string;name:string;legs:number;miles:number|null;reason:string};
 export type FuelMileageContext={days:FuelMileageDay[];coverage:VehicleRange[];gaps:Array<VehicleRange&{reason:string}>;mileageFrom?:string};
 export type FuelMileageSource={driverName:string;sheetName:string;fileHash:string;fileName:string;dateFrom:string|null;dateTo:string|null;taskIds?:string[]};
 export type FuelAllocation={

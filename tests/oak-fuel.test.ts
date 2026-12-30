@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {allocateFuelAmount,buildFuelMileageContexts,fuelBasis,summarizeFuelLedger,summarizeFuelScope,summarizeFuelWorkMileage,sumRecordedVehicleMiles,type FuelMileageContext} from '../lib/oak-fuel';
+import {allocateFuelAmount,buildFuelMileageContexts,fuelBasis,summarizeFuelLedger,summarizeFuelScope,summarizeFuelWorkMileage,sumRecordedVehicleMiles,type FuelMileageContext,type FuelTruckReview} from '../lib/oak-fuel';
 import {matchedTripTrucks} from '../lib/payops-trucks';
 import {payopsFuelMileage,queryFuelDays} from '../lib/oak-fuel-db';
 import type {PoolClient} from 'pg';
@@ -79,6 +79,66 @@ test('only bridge missing truck numbers between matching, continuous trips on th
  assert.equal(matchedTripTrucks([trip,{...outbound,from:'wrong'},back])[1],'');
  assert.equal(matchedTripTrucks([trip,{...outbound,truck:'905'},back])[1],'905');
  assert.deepEqual(matchedTripTrucks([outbound,back,trip,outbound]),['','777','777','']);
+});
+
+const truckId = (number: string) => oakVehicleSeeds.find(v => v.vehicleNumber === number)!.id;
+const blank = {driverId:'42', name:'吴家健', workDate:'2026-11-22', truck:null, miles:87};
+const assignment = {vehicleId:truckId('901'), dateFrom:'2026-11-22', dateTo:'2026-11-24'};
+const timeline = {driverKey:'吴家健', version:1, uses:[assignment]};
+
+test('OAK fills the entire single-truck day, including disconnected and trailing legs, but not other days or wage copies',()=>{
+ const rows = [
+  {...blank, truck:'007', workDate:'2026-12-01', miles:57},
+  ...[null,'901',null,null,'0901',null].map((truck,i)=>({...blank,workDate:'2026-12-02',truck,miles:[17,17,11,8,17,17][i]})),
+  {...blank, name:'0608', driverId:'other', workDate:'2026-12-02', truck:'901'}
+ ];
+ const reviews: FuelTruckReview[]=[];
+ const mileage = payopsFuelMileage('OAK',oakVehicleSeeds,rows,{reviews});
+ assert.deepEqual(mileage[truckId('007')].days,[{workDate:'2026-12-01',miles:57}]);
+ assert.deepEqual(mileage[truckId('901')].days,[{workDate:'2026-12-02',miles:87,matchedMiles:53}]);
+ assert.deepEqual(mileage[truckId('901')].gaps,[]);
+ assert.deepEqual(reviews,[]);
+ assert.equal(rows.at(-2)?.truck,null);
+ assert.equal(payopsFuelMileage('SAV',oakVehicleSeeds,rows.slice(0,-1))[truckId('901')].gaps.length,1);
+});
+
+test('whole blank days follow inclusive handoffs, never a vehicle roster name, adjacent date or another driver ID',()=>{
+ const reviews: FuelTruckReview[]=[];
+ const next = {vehicleId:truckId('2109'),dateFrom:'2026-11-25',dateTo:null};
+ const rows = ['21','22','24','25'].map(d=>({...blank,workDate:'2026-11-'+d}));
+ const mileage=payopsFuelMileage('OAK',oakVehicleSeeds,rows,{timelines:[{...timeline,uses:[assignment,next]}],reviews});
+ assert.deepEqual(mileage[assignment.vehicleId].days.map(d=>[d.workDate,d.matchedMiles]),[['2026-11-22',87],['2026-11-24',87]]);
+ assert.deepEqual(mileage[next.vehicleId].days,[{workDate:'2026-11-25',miles:87,matchedMiles:87}]);
+ assert.deepEqual(reviews.map(r=>r.workDate),['2026-11-21']);
+ const roster=[{driverId:'other',name:blank.name}];
+ assert.equal(payopsFuelMileage('OAK',oakVehicleSeeds,[blank],{timelines:[timeline],roster})[assignment.vehicleId],undefined);
+ assert.equal(payopsFuelMileage('OAK',oakVehicleSeeds,[blank],{timelines:[{...timeline,driverKey:'payops:42'}],roster})[assignment.vehicleId].days[0].miles,87);
+ assert.equal(payopsFuelMileage('SAV',oakVehicleSeeds,[blank],{timelines:[timeline]})[assignment.vehicleId],undefined);
+});
+
+test('ambiguous OAK days stay reviewable and never add missing miles to a candidate truck',()=>{
+ const known={...blank,truck:'901',miles:10};
+ const other={...known,driverId:'other',name:'Other'};
+ const conflict={...assignment,vehicleId:truckId('2109')};
+ for(const {rows,timelines,reason} of [
+  {rows:[],timelines:[],reason:/未找到有效换车记录/},
+  {rows:[known,{...known,truck:'2109'}],timelines:[timeline],reason:/多个工单车号/},
+  {rows:[known],timelines:[{...timeline,uses:[conflict]}],reason:/不符/},
+  {rows:[],timelines:[{...timeline,uses:[assignment,conflict]}],reason:/重叠/},
+  {rows:[other],timelines:[timeline],reason:/其他司机/},
+  {rows:[known],timelines:[{...timeline,driverKey:'other'}],reason:/其他司机/}
+ ]){
+  const reviews:FuelTruckReview[]=[];
+  const mileage=payopsFuelMileage('OAK',oakVehicleSeeds,[...rows,blank,blank],{timelines,reviews});
+  assert.equal(reviews.length,1);
+  assert.match(reviews[0].reason,reason);
+  assert.equal(reviews[0].legs,2);
+  assert.equal(reviews[0].miles,174);
+  for(const ctx of Object.values(mileage)){
+   assert.ok(ctx.gaps.length);
+   assert.ok(ctx.days.every(d=>d.miles===10 && !d.matchedMiles));
+  }
+ }
 });
 
 test('OAK 777 bill #433 reserves 12 days then splits the balance by miles, including the 408 mi bridge exactly once',()=>{

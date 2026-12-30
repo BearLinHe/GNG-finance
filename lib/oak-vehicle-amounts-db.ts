@@ -8,7 +8,7 @@ import { vehicleRange, type VehicleRange } from "./oak-vehicle-accounting";
 import { resolveDriverBatchPeriod } from "./oak-driver-batch";
 import {readRepairFeed} from './oak-repair-db';
 import {readFuelMileage} from './oak-fuel-db';
-import {allocateFuelAmount,summarizeFuelScope,summarizeFuelWorkMileage} from './oak-fuel';
+import {allocateFuelAmount,summarizeFuelScope,summarizeFuelWorkMileage,type FuelTruckReview} from './oak-fuel';
 
 const columns = `id::text,vehicle_id as "vehicleId",category,date_from::text as "dateFrom",date_to::text as "dateTo",amount::float8,payee_type as "payeeType",note,version,request_key as "requestKey",source_review_id::text as "sourceReviewId",updated_at::text as "updatedAt",payroll_source as payroll`;
 export async function readVehicleAmounts(client: PoolClient, range?: VehicleRange): Promise<VehicleAmount[]> {
@@ -51,7 +51,12 @@ export async function listVehicleAmounts(params: URLSearchParams) {
     const hasRepairOverlap=category==='maintenance'&&records.some(record=>record.source!=='repair'&&record.sourceReviewId!=null&&records.some(invoice=>invoice.source==='repair'&&invoice.vehicleId===record.vehicleId&&invoice.dateFrom<=record.dateTo&&invoice.dateTo>=record.dateFrom));
     const last = Math.max(1, Math.ceil(records.length / 100)); page = Math.min(page, last);
     const start=(page-1)*100,end=page*100;
-    const fuelMileage=category==='fuel'?await readFuelMileage(vehicles,records):undefined;
+    // A missing truck cannot be attributed to a vehicle filter. Only list it for the fleet.
+    const reviews: FuelTruckReview[] | undefined = category==='fuel' && !vehicleId && !search ? [] : undefined;
+    const fuelMileage=category==='fuel'?await readFuelMileage(client,vehicles,records,{reviews}):undefined;
+    const fuelReviews=reviews?.filter(({workDate}) =>
+      (!range || (range.dateFrom <= workDate && workDate <= range.dateTo)) &&
+      records.some(r => r.dateFrom <= workDate && workDate <= r.dateTo));
     const allocated=records.map(record=>({...record,allocation:range?(category==='fuel'?allocateFuelAmount(record,range,fuelMileage?.[record.vehicleId]):allocateVehicleAmount(record,range)):null}));
     const pageRecords=allocated.slice(start,end).map(record=>category==='fuel'?{...record,workMileage:summarizeFuelWorkMileage(record,range,fuelMileage?.[record.vehicleId])}:record);
     const fuelSummary=fuelMileage?summarizeFuelScope(records,fuelMileage,range):undefined;
@@ -60,7 +65,7 @@ export async function listVehicleAmounts(params: URLSearchParams) {
       where i.income_archived_at is null group by i.id`)).rows;
     const latest = imports.map(item => item.period_from && item.period_to ? { from: item.period_from, to: item.period_to } : resolveDriverBatchPeriod(item.file_name, item.first_date)).sort((a,b) => b.to.localeCompare(a.to))[0];
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: transportTimeZone() }).format(new Date());
-    return { vehicles, records:pageRecords,fuelMileage:range?fuelMileage:undefined,fuelSummary,
+    return { vehicles, records:pageRecords,fuelMileage:range?fuelMileage:undefined,fuelSummary,fuelReviews,
       totalCount: records.length,page,pageSize:100,hasRepairOverlap,totalAmount:hasRepairOverlap||allocated.some(record=>record.allocation?.allocatedAmount===null)?null:allocated.reduce((sum,record) => sum + Math.round((record.allocation?.allocatedAmount??record.amount)*100),0)/100,
       defaultRange: { dateFrom: latest?.from || today, dateTo: latest?.to || today },repairStatus:repairFeed?.status };
   });

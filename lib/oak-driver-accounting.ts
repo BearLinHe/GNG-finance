@@ -11,7 +11,7 @@ import { oakVehicleSeeds, vehicleSubjectKey, type OakVehicle } from './oak-vehic
 import { workflowDate } from './oak-workflow';
 import { payopsEligible, type PayopsStatement } from './payops';
 import type { DriverWork, WorkLeg, WorkPosting } from './payops-work';
-import { matchedTripTrucks, truckKey } from './payops-trucks';
+import { matchedTripTrucks, oakTripTrucks, truckKey } from './payops-trucks';
 
 export const davidDriverKey = 'davidgao';
 export const davidTrialRange = { dateFrom: '2026-08-01', dateTo: '2026-10-25' };
@@ -139,7 +139,7 @@ export function hasSharedUse(uses: DriverUse[], other: DriverUse[]) {
 // A single truck evidenced by the whole posted week can estimate that week only.
 // Never persist this as a fixed assignment or overwrite a manual release.
 export function postedWeekUses(range: VehicleRange, vehicles: OakVehicle[], timelines: DriverTimeline[],
-  driverIds: Map<string, string>, postings: WorkPosting[], legs: WorkLeg[]) {
+  driverIds: Map<string, string>, postings: WorkPosting[], legs: WorkLeg[], site: 'OAK' | 'SAV' = 'OAK') {
   const result = new Map<string,DriverUse>();
   if (Date.parse(range.dateTo) - Date.parse(range.dateFrom) !== 6 * 86400000) return result;
   const keys = new Map([...driverIds].map(([key,id]) => [id,key]));
@@ -152,8 +152,13 @@ export function postedWeekUses(range: VehicleRange, vehicles: OakVehicle[], time
     drivers.get(truck)!.add(id);
   }
   const week = postings.filter(p => p.weekStart === range.dateFrom && p.snapshot.lines.length);
-  for (const {snapshot} of week) for (const truck of matchedTripTrucks(snapshot.lines)) record(snapshot.id, truck);
-  matchedTripTrucks(legs).forEach((truck, index) => record(legs[index].driverId, truck));
+  // A live correction must not silently fill a different day's posted snapshot.
+  const posted = week.flatMap(({snapshot}) => snapshot.lines.map(line => ({...line, driverId:snapshot.id})));
+  for (const routes of [posted, legs]) {
+    const matches = site === 'OAK' ? oakTripTrucks(routes, vehicles, timelines, driverIds).map(m => m.truck)
+      : matchedTripTrucks(routes);
+    matches.forEach((truck, index) => record(routes[index].driverId, truck));
+  }
   for (const {snapshot} of week) {
     const key = keys.get(snapshot.id);
     if (!key || timelines.some(t => t.driverKey === key)) continue;

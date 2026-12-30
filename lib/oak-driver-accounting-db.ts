@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
-import { effectiveDriverTimelines, payopsDriverDirectory, driverProfit, DriverHandoffRequired, planDriverHandoffs, postedWeekUses, validateDriverUses, type DriverTimeline, type DriverAccountingResponse } from './oak-driver-accounting';
+import { payopsDriverDirectory, driverProfit, DriverHandoffRequired, planDriverHandoffs, postedWeekUses, validateDriverUses, type DriverAccountingResponse } from './oak-driver-accounting';
+import { getTimelines } from './oak-driver-timelines-db';
 import { readRepairFeed } from './oak-repair-db';
 import { readFuelMileage } from './oak-fuel-db';
 import { IncomeInputError } from './oak-income-db';
@@ -8,18 +9,13 @@ import { allDriversKey, fleetRow, summarizeFleet, type FleetResponse } from './o
 import type { ProfitSettlement } from './oak-period-profit';
 import { vehicleRange, type VehicleRange } from './oak-vehicle-accounting';
 import type { OakVehicle } from './oak-vehicles';
-import { isSavTransport, transportSite, transportTimeZone, withTransportClient } from './transport-db';
+import { transportSite, transportTimeZone, withTransportClient } from './transport-db';
 import { workWeekWages, type PayopsStatement } from './payops';
 import { readConfirmedPayroll, readPayopsDrivers } from './payops-db';
 import { readDriverWorkScope, readWorkPrices } from './payops-work-db';
 import { postingExemption, weeklyDriverWork, withPostedWork } from './payops-work';
 
 const getVehicles = async (client: PoolClient) => (await client.query<OakVehicle>(`select id,vehicle_number as "vehicleNumber",driver_name as "driverName",aliases,version from oak_vehicles order by id`)).rows;
-export async function getTimelines(client: PoolClient, vehicles: OakVehicle[]): Promise<DriverTimeline[]> {
-  const exists = (await client.query<{ present: boolean }>(`select to_regclass('oak_driver_vehicle_timelines') is not null as present`)).rows[0].present;
-  const timelines = exists ? (await client.query<DriverTimeline>(`select driver_key as "driverKey",version,uses from oak_driver_vehicle_timelines`)).rows : [];
-  return isSavTransport() ? timelines : effectiveDriverTimelines(timelines, vehicles);
-}
 
 type PayrollPreview = { sheet: PayopsStatement; week: PayopsStatement[] };
 export function readDriverAccounting(params: URLSearchParams, preview?: PayrollPreview): Promise<DriverAccountingResponse>;
@@ -58,10 +54,10 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: Pa
     const settlements = (await client.query<ProfitSettlement>(`select s.id::text,s.subject,s.week_start::text as "weekStart",s.week_end::text as "weekEnd",
       s.payee_type as "payeeType",s.base_amount::float8 as "baseAmount",s.adjustments,s.status,'[]'::jsonb as "taskIds"
       from oak_weekly_settlements s where s.status='confirmed' and s.week_start<=$2::date and s.week_end>=$1::date`, [range.dateFrom, range.dateTo])).rows;
-    const inferred = postedWeekUses(range, vehicles, timelines, driverIds, postings, workLegs);
+    const inferred = postedWeekUses(range, vehicles, timelines, driverIds, postings, workLegs, site);
     const uses = inferred.has(driverKey) ? [inferred.get(driverKey)!] : timelineFor(driverKey).uses;
     const fuel = amounts.filter(item => item.category === 'fuel' && (all || uses.some(use => use.vehicleId === item.vehicleId && (!use.dateFrom || use.dateFrom <= item.dateTo) && (!use.dateTo || use.dateTo >= item.dateFrom))));
-    const vehicleMileage = await readFuelMileage(vehicles, fuel);
+    const vehicleMileage = await readFuelMileage(client, vehicles, fuel, { timelines });
     const repair = await repairPromise;
     const invoices = repair.records.filter(r => r.dateFrom <= range.dateTo && r.dateTo >= range.dateFrom);
     const shared = { site, range, timelines, vehicles, tasks, amounts: [...amounts, ...invoices], repairStatus: repair.status, sources, keyFor, settlements, vehicleMileage };

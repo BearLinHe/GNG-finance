@@ -62,7 +62,10 @@ test('weekly truck fallback requires exclusive posted and current evidence witho
   const use = {...range,vehicleId};
   const match = (legs:WorkLeg[]) => postedWeekUses(range,oakVehicleSeeds,[],ids,postings,legs);
   assert.deepEqual(match(week).get('luke'),use);
-  assert.equal(match([...week,{...mce,truck:null}]).size,0);
+  const blankReturn = [...week,{...mce,truck:null}];
+  assert.deepEqual(match(blankReturn).get('luke'),use);
+  assert.equal(postedWeekUses(range,oakVehicleSeeds,[],ids,postings,blankReturn,'SAV').size,0);
+  assert.equal(match([...week,{...mce,truck:null,date:'2026-11-08'}]).size,0);
   assert.equal(match([...week,{...mce,truck:'905'}]).size,0);
   assert.equal(match([...week,{...mce,driverId:'other',truck:'608'}]).size,0);
   assert.equal(postedWeekUses(range,oakVehicleSeeds,[],ids,[],week).size,0);
