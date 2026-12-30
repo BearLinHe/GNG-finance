@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { effectiveDriverTimelines, payopsDriverDirectory, driverProfit, DriverHandoffRequired, planDriverHandoffs, validateDriverUses, type DriverTimeline, type DriverAccountingResponse } from './oak-driver-accounting';
+import { effectiveDriverTimelines, payopsDriverDirectory, driverProfit, DriverHandoffRequired, planDriverHandoffs, postedWeekUses, validateDriverUses, type DriverTimeline, type DriverAccountingResponse } from './oak-driver-accounting';
 import { readRepairFeed } from './oak-repair-db';
 import { readFuelMileage } from './oak-fuel-db';
 import { IncomeInputError } from './oak-income-db';
@@ -42,7 +42,8 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: Pa
     const vehicles = await getVehicles(client);
     const site = transportSite();
     const byId = new Map(roster.map(driver => [driver.driverId, driver]));
-    const working = new Set(legs.filter(l => !postingExemption(site, l.name)).map(l => l.driverId));
+    const workLegs = legs.filter(l => !postingExemption(site, l.name));
+    const working = new Set(workLegs.map(l => l.driverId));
     const { keyFor, drivers, driverIds, defaultKey } = payopsDriverDirectory(vehicles, roster, site, working);
     const driverKey = preview ? keyFor(preview.sheet.name) : params.get('driverKey') || defaultKey;
     if (driverKey === null || (preview && preview.week.filter(row => keyFor(row.name) === driverKey).length !== 1)) {
@@ -57,7 +58,8 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: Pa
     const settlements = (await client.query<ProfitSettlement>(`select s.id::text,s.subject,s.week_start::text as "weekStart",s.week_end::text as "weekEnd",
       s.payee_type as "payeeType",s.base_amount::float8 as "baseAmount",s.adjustments,s.status,'[]'::jsonb as "taskIds"
       from oak_weekly_settlements s where s.status='confirmed' and s.week_start<=$2::date and s.week_end>=$1::date`, [range.dateFrom, range.dateTo])).rows;
-    const uses = timelineFor(driverKey).uses;
+    const inferred = postedWeekUses(range, vehicles, timelines, driverIds, postings, workLegs);
+    const uses = inferred.has(driverKey) ? [inferred.get(driverKey)!] : timelineFor(driverKey).uses;
     const fuel = amounts.filter(item => item.category === 'fuel' && (all || uses.some(use => use.vehicleId === item.vehicleId && (!use.dateFrom || use.dateFrom <= item.dateTo) && (!use.dateTo || use.dateTo >= item.dateFrom))));
     const vehicleMileage = await readFuelMileage(vehicles, fuel);
     const repair = await repairPromise;
@@ -70,7 +72,7 @@ export async function readDriverAccounting(params: URLSearchParams, preview?: Pa
       const rosterType = byId.get(postedDriverId ?? '')?.payeeType;
       const archivedWork = archived.has(key);
       const activeWork = tasks.some(task => task.postedWork ? task.postedWork.driverId === postedDriverId : keyFor(task.driverName) === key);
-      const profit = driverProfit({ ...shared, payops, rosterType, postedDriverId, archivedWork, timeline });
+      const profit = driverProfit({ ...shared, payops, rosterType, postedDriverId, archivedWork, timeline, weekUse: inferred.get(key) });
       return { timeline, postedDriverId, archivedWork, activeWork, profit };
     };
     if (all) {

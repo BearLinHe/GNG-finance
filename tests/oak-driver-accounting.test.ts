@@ -215,6 +215,10 @@ test('OAK split-payroll owner trucks have zero insurance for the driver, only du
     assert.equal(result.insurance.amount,0);
     assert.match(result.insurance.sources[0].label,/车主车辆/);
     assert.equal(result.net,7058.96);
+    const fromWork = driverProfit({...input,timeline:{...driver,uses:[]},timelines:[],weekUse:driver.uses[0]});
+    assert.equal(fromWork.net,result.net);
+    assert.equal(fromWork.periods[0].fromWork,true);
+    assert.equal(fleetRow({name,key:driver.driverKey},fromWork,[number],true).status,'暂估');
     assert.equal(driverProfit({...input,site:'SAV'}).insurance.amount,null);
     const mixed = {...driver,uses:[{...driver.uses[0],dateTo:'2026-11-09'},
       {vehicleId:vehicle('16'),...date('2026-11-10',range.dateTo)}]};

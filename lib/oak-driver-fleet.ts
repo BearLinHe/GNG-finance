@@ -9,6 +9,7 @@ export type FleetRow = DriverChoice & Amounts & {
   trucks: string[];
   pending: Column[];
   estimated: boolean;
+  fromWork: boolean;
   insuranceNote?: string;
   status: '无作业' | '未入账' | '待核对' | '暂估' | '已核算';
 };
@@ -23,15 +24,16 @@ export function fleetRow(driver: DriverChoice, profit: DriverProfit, trucks: str
   const { income, labor, fuel, insurance, maintenance, other, net } = profit;
   const pending = (['income', ...costs] as const).filter(key => profit[key]?.pending.length);
   const estimated = !!fuel.estimated;
+  const fromWork = profit.periods.some(period => period.fromWork);
   const hasExpense = costs.some(key => profit[key]?.sources.some(s => s.amount !== 0)) || labor.subtotal != null;
   const idle = !hasWork && income.subtotal == null && !hasExpense;
   const expense = knownSum(costs.map(key => profit[key]?.subtotal ?? null));
   return {
-    ...driver, trucks, pending, estimated, insuranceNote: insurance.note,
+    ...driver, trucks, pending, estimated, fromWork, insuranceNote: insurance.note,
     income: income.subtotal, labor: labor.subtotal, fuel: fuel.subtotal, insurance: insurance.subtotal,
     maintenance: maintenance.subtotal, other: other?.subtotal ?? null, net,
     expense: idle || (expense === 0 && !hasExpense && pending.some(k => k !== 'income')) ? null : expense,
-    status: idle ? '无作业' : net != null ? estimated ? '暂估' : '已核算'
+    status: idle ? '无作业' : net != null ? estimated || fromWork ? '暂估' : '已核算'
       : hasWork && income.subtotal == null ? '未入账' : '待核对',
   };
 }

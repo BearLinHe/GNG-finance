@@ -6,7 +6,8 @@ import {workPendingCount,workPostingStatus} from '../lib/payops';
 import {runSavTransport} from '../lib/transport-db';
 import {weeklyDriverWork, withPostedWork, workSourceKey, type WorkLeg, type WorkFreight} from '../lib/payops-work';
 import {mergePostedTasks} from '../lib/active-driver-ledger';
-import {payopsDriverDirectory} from '../lib/oak-driver-accounting';
+import {payopsDriverDirectory,postedWeekUses} from '../lib/oak-driver-accounting';
+import {oakVehicleSeeds} from '../lib/oak-vehicles';
 import {buildDriverIncomeRows, summarizeVehicleIncome} from '../lib/oak-vehicle-income';
 import {validateIncomeRule,type IncomeRule} from '../lib/oak-income';
 
@@ -50,6 +51,26 @@ const mce = {...appointment, name:'刘志豪', truck:'0608', date:'2026-11-07', 
 const empty = {...mce, id:'2', operation:'EMPTY', from:'MCE1', to:'HW', reference:''};
 const mceRate = {...rule, name:'亚马逊 MCE1', workLabel:'MCE1 直送', amount:506, billingBasis:'trip' as const};
 const emptyRate = {...rule, id:2, name:'带空柜', workLabel:'带空柜', amount:0};
+
+test('weekly truck fallback requires exclusive posted and current evidence without a saved timeline',()=>{
+  const range = {dateFrom:'2026-11-07',dateTo:'2026-11-13'};
+  const week = [mce,empty];
+  const [snapshot] = weeklyDriverWork(week,'OAK',[mceRate,emptyRate],oakVehicleSeeds);
+  const postings = [{weekStart:range.dateFrom,confirmedAt:'2026-11-14',snapshot}];
+  const ids = new Map([['luke',mce.driverId]]);
+  const vehicleId = oakVehicleSeeds.find(v=>v.vehicleNumber==='0608')!.id;
+  const use = {...range,vehicleId};
+  const match = (legs:WorkLeg[]) => postedWeekUses(range,oakVehicleSeeds,[],ids,postings,legs);
+  assert.deepEqual(match(week).get('luke'),use);
+  assert.equal(match([...week,{...mce,truck:null}]).size,0);
+  assert.equal(match([...week,{...mce,truck:'905'}]).size,0);
+  assert.equal(match([...week,{...mce,driverId:'other',truck:'608'}]).size,0);
+  assert.equal(postedWeekUses(range,oakVehicleSeeds,[],ids,[],week).size,0);
+  assert.equal(postedWeekUses({...range,dateTo:'2026-11-12'},oakVehicleSeeds,[],ids,postings,week).size,0);
+  const saved = {driverKey:'luke',version:1,uses:[{...use,dateFrom:null,dateTo:'2026-11-06'}]};
+  assert.equal(postedWeekUses(range,oakVehicleSeeds,[saved],ids,postings,week).size,0);
+  assert.equal(postedWeekUses(range,oakVehicleSeeds,[{...saved,driverKey:'other',uses:[use]}],ids,postings,week).size,0);
+});
 
 const sckRate={...mceRate,id:6,name:'亚马逊 SCK8',workLabel:'SCK8直送',amount:440};
 const sckOut={...mce,date:'2026-11-12',name:'Don',truck:'168',reference:'167614027988',from:'SHIPPER',to:'SCK8'};

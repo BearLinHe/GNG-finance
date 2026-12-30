@@ -155,6 +155,7 @@ const sign = (n: number | null) => n == null || n === 0 ? undefined : n > 0 ? 'p
 
 function FleetTable({ fleet, onSelect }: { fleet: FleetResponse['fleet']; onSelect: (key: string) => void }) {
   const { rows, totals, calculatedCount, calculatedNet, pendingCount, estimatedCount } = fleet;
+  const hasEstimate = rows.some(r => r.status === '暂估');
   const columns = categories.filter(c => c.key !== 'other' || totals.other != null);
   if (!rows.length) return <p className={styles.state}>本部门暂无核算司机</p>;
   return <>
@@ -165,7 +166,7 @@ function FleetTable({ fleet, onSelect }: { fleet: FleetResponse['fleet']; onSele
       <div><dt>{pendingCount ? '已知支出' : '支出合计'}</dt><dd>{money(totals.expense)}</dd>
         {!!estimatedCount && <small>{estimatedCount} 人油费按天暂估</small>}</div>
       <div><dt>{pendingCount ? '净盈亏（可核算部分）' : '车队净盈亏'}</dt><dd data-sign={sign(calculatedNet)}>{money(calculatedNet)}</dd>
-        <small>计入 {calculatedCount} 人{rows.some(r => r.status === '暂估') ? ' · 含暂估' : ''}</small></div>
+        <small>计入 {calculatedCount} 人{hasEstimate ? ' · 含暂估' : ''}</small></div>
     </dl>
     <div className={styles.fleetTable}>
       <table aria-label="全部司机周期盈亏">
@@ -173,7 +174,7 @@ function FleetTable({ fleet, onSelect }: { fleet: FleetResponse['fleet']; onSele
           <th scope="col">支出合计</th><th scope="col">净盈亏</th><th scope="col">状态</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.key}>
           <th scope="row"><button type="button" onClick={() => onSelect(row.key)} aria-label={row.name}>
-            <span>{row.name}<small>{row.trucks.join(' / ') || '未登记用车'}</small></span><ChevronRight size={15} aria-hidden/>
+            <span>{row.name}<small>{row.trucks.join(' / ') || '未登记用车'}{row.fromWork && ' · 工单暂估'}</small></span><ChevronRight size={15} aria-hidden/>
           </button></th>
           {columns.map(({key}) => {
             const note = key === 'fuel' && row.estimated ? '按天暂估' : key === 'insurance' ? row.insuranceNote : null;
@@ -189,7 +190,7 @@ function FleetTable({ fleet, onSelect }: { fleet: FleetResponse['fleet']; onSele
         <tfoot><tr><th scope="row">车队合计{pendingCount > 0 && <small>仅已知金额</small>}</th>
           {columns.map(({key}) => <td key={key}>{money(totals[key])}</td>)}
           <td>{money(totals.expense)}</td><td data-sign={sign(totals.net)}>{money(totals.net)}</td>
-          <td>{pendingCount ? pendingCount + ' 人待核对' : estimatedCount ? '含暂估' : calculatedCount ? '已核算' : '无作业'}</td>
+          <td>{pendingCount ? pendingCount + ' 人待核对' : hasEstimate ? '含暂估' : calculatedCount ? '已核算' : '无作业'}</td>
         </tr></tfoot>
       </table>
     </div>
@@ -250,7 +251,7 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
   const name = result?.drivers.find(item => item.key === result.timeline.driverKey)?.name ?? '';
   const number = (id: string | null) => result?.vehicles.find(item => item.id === id)?.vehicleNumber ?? '未登记';
   const net = result?.profit.net;
-  const estimated = result?.profit.fuel.estimated;
+  const estimated = result?.profit.fuel.estimated || result?.profit.periods.some(p => p.fromWork);
   const lines = categories.filter(c => result?.profit[c.key]);
   useFinancePageFacts('vehicles',()=>result?{司机:name,核算开始:query.dateFrom,核算结束:query.dateTo,净盈亏:net,
     盈亏含暂估:!!estimated,收支:lines.map(c=>({项目:c.label,核算金额:result.profit[c.key]!.amount,含暂估:!!result.profit[c.key]!.estimated,已知小计:result.profit[c.key]!.subtotal,待核对数:result.profit[c.key]!.pending.length})),
@@ -293,7 +294,7 @@ export default function OakDriverAccounting({ active }: { active: boolean }) {
       </div>
       <section className={styles.usage}><header><h3>周期内用车</h3><button className="button ghost" disabled={!result.vehicles.length} onClick={() => setEditing(true)}><ArrowLeftRight size={15}/>换车记录</button></header>
         {result.profit.periods.length?<ol>{result.profit.periods.map((period,i)=><li key={period.dateFrom}><div className={styles.truck}><Truck size={16}/><b>{number(period.vehicleId)}{period.vehicleId?' 号车':''}</b><small>{String(i+1).padStart(2,'0')}</small></div>
-          <span>{period.dateFrom} 至 {period.dateTo}</span>{period.shared&&<em>用车日期重叠</em>}</li>)}</ol>:<p>本周期暂无用车记录</p>}
+          <span>{period.dateFrom} 至 {period.dateTo}</span>{period.shared&&<em>用车日期重叠</em>}{period.fromWork && <em>本周用车按已入账工单暂估</em>}</li>)}</ol>:<p>本周期暂无用车记录</p>}
       </section>
     </> : !error && <p className={styles.state} role="status">{loading?'正在核算…':'暂无核算结果'}</p>}
     {result && editing ? <TimelineEditor data={result} name={name} dateFrom={query.dateFrom} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); refresh(); }}/> : null}

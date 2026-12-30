@@ -10,14 +10,14 @@ import type { VehicleRange } from './oak-vehicle-accounting';
 import { oakVehicleSeeds, vehicleSubjectKey, type OakVehicle } from './oak-vehicles';
 import { workflowDate } from './oak-workflow';
 import { payopsEligible, type PayopsStatement } from './payops';
-import type { DriverWork } from './payops-work';
+import type { DriverWork, WorkLeg, WorkPosting } from './payops-work';
 
 export const davidDriverKey = 'davidgao';
 export const davidTrialRange = { dateFrom: '2026-08-01', dateTo: '2026-10-25' };
 export type DriverUse = { dateFrom: string | null; dateTo: string | null; vehicleId: string };
 export type DriverTimeline = { driverKey: string; version: number; uses: DriverUse[] };
 export type DriverChoice = { key: string; name: string };
-export type DriverUsePeriod = VehicleRange & { vehicleId: string | null; shared?: boolean };
+export type DriverUsePeriod = VehicleRange & { vehicleId: string | null; shared?: boolean; fromWork?: boolean };
 type Source = VehicleRange & { amount: number; label: string; vehicleId?: string; estimateReason?: string };
 type Line = { amount: number | null; subtotal: number | null; pending: string[]; sources: Source[]; estimated?: boolean; note?: string };
 export type DriverProfit = { income: Line; labor: Line; fuel: Line; insurance: Line; maintenance: Line; other?: Line; net: number | null; periods: DriverUsePeriod[] };
@@ -135,6 +135,40 @@ export function hasSharedUse(uses: DriverUse[], other: DriverUse[]) {
   return uses.some(use => sharedUse(use, other));
 }
 
+// A single truck evidenced by the whole posted week can estimate that week only.
+// Never persist this as a fixed assignment or overwrite a manual release.
+export function postedWeekUses(range: VehicleRange, vehicles: OakVehicle[], timelines: DriverTimeline[],
+  driverIds: Map<string, string>, postings: WorkPosting[], legs: WorkLeg[]) {
+  const result = new Map<string,DriverUse>();
+  if (Date.parse(range.dateTo) - Date.parse(range.dateFrom) !== 6 * 86400000) return result;
+  const keys = new Map([...driverIds].map(([key,id]) => [id,key]));
+  const trucks = new Map<string, Set<string>>();
+  const drivers = new Map<string, Set<string>>();
+  const code = (value: string | null) => (value ?? '').trim().toUpperCase().replace(/^0+(?=\d+$)/,'');
+  function record(id: string, number: string | null) {
+    const truck = code(number);
+    if (!trucks.has(id)) trucks.set(id, new Set());
+    if (!drivers.has(truck)) drivers.set(truck, new Set());
+    trucks.get(id)!.add(truck);
+    drivers.get(truck)!.add(id);
+  }
+  const week = postings.filter(p => p.weekStart === range.dateFrom && p.snapshot.lines.length);
+  for (const {snapshot} of week) for (const line of snapshot.lines) record(snapshot.id, line.truck);
+  for (const leg of legs) record(leg.driverId, leg.truck);
+  for (const {snapshot} of week) {
+    const key = keys.get(snapshot.id);
+    if (!key || timelines.some(t => t.driverKey === key)) continue;
+    const numbers = trucks.get(snapshot.id)!;
+    const [number] = numbers;
+    if (numbers.size !== 1 || !number || drivers.get(number)?.size !== 1) continue;
+    const matches = vehicles.filter(v => code(v.vehicleNumber) === number);
+    if (matches.length !== 1) continue;
+    const use = { ...range, vehicleId: matches[0].id };
+    if (!timelines.some(t => sharedUse(use, t.uses))) result.set(key, use);
+  }
+  return result;
+}
+
 export type DriverHandoff = {
   driverKey: string; version: number; vehicleId: string; dateFrom: string | null; takeover: string;
 };
@@ -232,7 +266,7 @@ const davidInsurance = [
   { dateFrom: '2026-10-20', dateTo: '2026-10-25', amount: 2485.63 * 6 / 30, number: '3033', label: '财务核对 · 10 月账期，3033 号车 6/30 天' },
 ];
 
-export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; rosterType?: PayopsStatement['payeeType']; postedDriverId?: string; archivedWork?: boolean; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; vehicles: OakVehicle[];
+export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsStatement; rosterType?: PayopsStatement['payeeType']; postedDriverId?: string; archivedWork?: boolean; range: VehicleRange; timeline: DriverTimeline; timelines: DriverTimeline[]; weekUse?: DriverUse; vehicles: OakVehicle[];
   tasks: DriverTask[]; amounts: VehicleAmount[]; sources: IncomeActivitySource[]; keyFor: (name: string) => string | null;
   repairStatus: RepairFeedStatus; settlements?: ProfitSettlement[]; vehicleMileage?: Record<string, FuelMileageContext> }): DriverProfit {
   const { range, timeline, timelines, vehicles, tasks, amounts, sources, keyFor, settlements = [], vehicleMileage = {} } = input;
@@ -247,7 +281,8 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
   const income = line(rated.pricedCount ? [{ ...range, amount: rated.amount, label: `${rated.pricedCount} 段已计价作业` }] : [], incomeIssues, !!work.length && !rated.pendingCount);
   const laborSources = wages.map(record => ({ ...overlap(record, range)!, label: `${record.payroll!.fileName} · ${record.payroll!.sheetName}`, amount: allocateVehicleAmount(record, range).allocatedAmount }));
   const laborCover: VehicleRange[] = [...wages];
-  const periods = usePeriods(timeline, range, timelines);
+  const periods: DriverUsePeriod[] = input.weekUse && !timeline.uses.length
+    ? [{ ...range, vehicleId: input.weekUse.vehicleId, fromWork: true }] : usePeriods(timeline, range, timelines);
   const manualWages: VehicleAmount[] = [];
   const otherSources: Source[] = [];
   const laborIssues: string[] = [];
@@ -255,7 +290,7 @@ export function driverProfit(input: { site?: 'OAK' | 'SAV'; payops?: PayopsState
   // days on the truck. Prorate against the original entry, never the clipped one.
   if (input.site === 'SAV') {
     for (const period of periods) {
-      if (!period.vehicleId || period.shared) continue;
+      if (!period.vehicleId || period.shared || period.fromWork) continue;
       for (const item of amounts) {
         if (item.vehicleId !== period.vehicleId || item.payroll || !['labor', 'other'].includes(item.category)) continue;
         const dates = overlap(period, item);
